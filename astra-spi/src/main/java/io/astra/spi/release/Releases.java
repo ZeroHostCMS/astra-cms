@@ -13,6 +13,12 @@ public interface Releases {
     String pod();
 
     /**
+     * Names of the kernel pods alive now, sorted, this one included. Background jobs use it to split their work by pod,
+     * so a canary pod gets its share of job calls the way the load balancer gives it a share of requests.
+     */
+    default java.util.List<String> livePods() { return java.util.List.of(pod()); }
+
+    /**
      * The Tier 1 plugin serving {@code slot}, as its SPI interface. Calls through the returned target run in the
      * plugin's bulkhead and count towards the release's health; failures surface as
      * {@link io.astra.spi.app.PluginException}.

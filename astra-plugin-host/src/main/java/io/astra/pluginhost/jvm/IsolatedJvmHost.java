@@ -32,6 +32,8 @@ public class IsolatedJvmHost {
 
     private static final Logger LOG = Logger.getLogger(IsolatedJvmHost.class);
     private static final int MAX_JAR_BYTES = 16 * 1024 * 1024;
+    static final long MAX_EXPANDED_BYTES = 4L * MAX_JAR_BYTES;
+    static final int MAX_ENTRIES = 10_000;
 
     private final Map<String, LoadedPlugin> loaded = new ConcurrentHashMap<>();
     private final List<Unloaded> unloaded = new CopyOnWriteArrayList<>();
@@ -109,12 +111,18 @@ public class IsolatedJvmHost {
         long total = 0;
         try (JarInputStream in = new JarInputStream(new ByteArrayInputStream(jar))) {
             JarEntry e;
+            byte[] buffer = new byte[8192];
             while ((e = in.getNextJarEntry()) != null) {
                 if (e.isDirectory()) continue;
+                // Count while inflating, not after: one small compressed entry can expand to gigabytes, and the jar
+                // reaches this method from a draft save (an AI token may propose it), before anyone approved it.
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
-                in.transferTo(out);
-                total += out.size();
-                if (total > 4L * MAX_JAR_BYTES) throw new IllegalArgumentException("plugin jar expands beyond " + 4 * MAX_JAR_BYTES + " bytes");
+                for (int n; (n = in.read(buffer)) > 0; ) {
+                    total += n;
+                    if (total > MAX_EXPANDED_BYTES) throw new IllegalArgumentException("plugin jar expands beyond " + MAX_EXPANDED_BYTES + " bytes");
+                    out.write(buffer, 0, n);
+                }
+                if (entries.size() >= MAX_ENTRIES) throw new IllegalArgumentException("plugin jar has more than " + MAX_ENTRIES + " entries");
                 entries.put(e.getName(), out.toByteArray());
             }
         } catch (IOException e) {

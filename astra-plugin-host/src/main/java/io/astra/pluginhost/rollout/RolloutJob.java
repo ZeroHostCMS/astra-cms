@@ -34,6 +34,7 @@ public class RolloutJob {
     @Inject IsolatedJvmHost jvm;
 
     private int leakChecks;
+    private final Set<String> reportedLeaks = new java.util.HashSet<>();
 
     @Scheduled(every = "${astra.rollout.every:2s}", concurrentExecution = Scheduled.ConcurrentExecution.SKIP,
             skipExecutionIf = Scheduled.ApplicationNotRunning.class)
@@ -64,7 +65,14 @@ public class RolloutJob {
             int slash = key.indexOf('/');
             String tenant = key.substring(0, slash);
             String release = key.substring(slash + 1);
-            TenantContext.run(tenant, () -> store.addHealth(release, window[0], window[1], window[2] / 1000.0));
+            try {
+                TenantContext.run(tenant, () -> store.addHealth(release, window[0], window[1], window[2] / 1000.0));
+            } catch (RuntimeException e) {
+                // Keep the window for the next tick: losing a canary's errors could let a bad build promote. One
+                // release failing to write does not stop the others, nor the rest of the tick.
+                h.restore(window);
+                LOG.warnf("rollout: could not record health of %s, kept for the next tick: %s", key, e.toString());
+            }
         });
     }
 
@@ -96,7 +104,7 @@ public class RolloutJob {
         if (calls >= MIN_CALLS_TO_JUDGE && (double) errors / calls > budget) {
             String reason = String.format("error rate %.1f%% (%d of %d calls) exceeded budget %.1f%%", 100.0 * errors / calls,
                     errors, calls, 100 * budget);
-            store.patch(r.name(), Map.of("stage", "Rolled back", "canary_pods", "", "stage_reason", reason));
+            if (!store.patchIf(r.name(), "Canary", Map.of("stage", "Rolled back", "canary_pods", "", "stage_reason", reason))) return;
             LOG.warnf("rollout %s: %s rolled back on pods %s: %s", tenant, id, canaryPods, reason);
             return;
         }
@@ -122,22 +130,32 @@ public class RolloutJob {
             LOG.infof("rollout %s: %s is Live on %d/%d pods", tenant, id, pods.size(), pods.size());
         } else {
             canaryPods.add(next.getFirst());
-            store.patch(r.name(), Map.of("canary_pods", String.join(",", canaryPods),
+            // Guarded like the go-Live patch: a canary an admin cancelled meanwhile must not gain pods.
+            if (!store.patchIf(r.name(), "Canary", Map.of("canary_pods", String.join(",", canaryPods),
                     "target_pods", canaryPods.size() + "/" + pods.size(),
-                    "stage_reason", calls + " healthy calls; canary extended to " + next.getFirst()));
+                    "stage_reason", calls + " healthy calls; canary extended to " + next.getFirst()))) return;
             LOG.infof("rollout %s: %s canary on %d/%d pods %s", tenant, id, canaryPods.size(), pods.size(), canaryPods);
         }
     }
 
-    /** After unloads, nudges the GC a few times so a collected class loader is reported promptly. */
+    /**
+     * After unloads, nudges the GC a few times so a collected class loader is reported promptly, then warns once about
+     * each loader still reachable. A new leak next to an already reported one is nudged and reported again.
+     */
     private void checkLeaks() {
-        List<String> alive = jvm.leakCheck();
-        if (alive.isEmpty()) {
+        Set<String> alive = Set.copyOf(jvm.leakCheck());
+        reportedLeaks.retainAll(alive);                 // collected since: forget them
+        Set<String> unreported = new java.util.HashSet<>(alive);
+        unreported.removeAll(reportedLeaks);
+        if (unreported.isEmpty()) {
             leakChecks = 0;
-        } else if (leakChecks++ < 5) {
+        } else if (leakChecks < 5) {
+            leakChecks++;
             System.gc();
-        } else if (leakChecks == 6) {
-            LOG.warnf("class loaders still reachable after unload: %s", alive);
+        } else {
+            LOG.warnf("class loaders still reachable after unload: %s", unreported);
+            reportedLeaks.addAll(unreported);
+            leakChecks = 0;
         }
     }
 

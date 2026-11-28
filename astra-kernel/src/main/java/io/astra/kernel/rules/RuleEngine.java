@@ -10,6 +10,7 @@ import io.astra.spi.script.ScriptException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.drools.kiesession.rulebase.InternalKnowledgeBase;
 import org.drools.kiesession.rulebase.KnowledgeBaseFactory;
 import org.jboss.logging.Logger;
@@ -50,12 +51,22 @@ import java.util.concurrent.TimeoutException;
 public class RuleEngine implements PricingEngine {
 
     private static final Logger LOG = Logger.getLogger(RuleEngine.class);
-    static final long DEADLINE_MS = 50;
+    /**
+     * Wall-clock budget of one quote. Not the safety boundary (the validator admits no loops and {@link #MAX_FIRED}
+     * caps the rules fired), so it is sized for the worst stop-the-world GC pause of a busy pod: measured up to 40 ms
+     * on a 2 GB heap under full load (docs/benchmark.md), where a 50 ms budget dropped orders to the fallback tariff.
+     */
+    static final long DEFAULT_DEADLINE_MS = 200;
+
+    @ConfigProperty(name = "astra.rules.deadline-ms", defaultValue = "200")
+    long deadlineMs = DEFAULT_DEADLINE_MS;
     /** First fire of a new KieBase builds its network memories; done once at compile time, off the deadline. */
     static final long WARMUP_DEADLINE_MS = 5_000;
     private static final QuoteRequest WARMUP = new QuoteRequest("Remote", "Express", 2.5, 40, 30, 30, 500_000, null, null, null);
     static final int MAX_FIRED = 500;
     private static final int CACHE = 16;
+    /** Drafts (backtests, saves) get their own small cache, so they can never push a live rule set out of {@link #bases}. */
+    private static final int DRAFT_CACHE = 4;
 
     static {
         // ECJ ships with drools-engine-classic; the server image is a JRE without javax.tools, so use ECJ everywhere.
@@ -64,11 +75,25 @@ public class RuleEngine implements PricingEngine {
 
     @Inject Instance<Releases> releases;
 
-    private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
-    private final Map<String, Compiled> bases = new LinkedHashMap<>(CACHE, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Compiled> eldest) { return size() > CACHE; }
-    };
+    /**
+     * Platform threads, not virtual ones. Drools and MVEL load and initialise classes lazily (a constraint is compiled on
+     * its first evaluation); class loading runs through native frames that pin a virtual thread to its carrier. With
+     * many quotes at once right after a pod starts, every carrier ended up pinned waiting for a class-loading lock held
+     * by a virtual thread that had no carrier left to run on: the JVM hung and held its database connections
+     * (docs/benchmark.md). Threads idle for a minute are retired.
+     */
+    private final ExecutorService threads = Executors.newCachedThreadPool(Thread.ofPlatform().name("rules-", 0).daemon().factory());
+    /** One compile per SHA-256 at a time: concurrent quotes of a rule set not yet compiled wait for the same build. */
+    private final Map<String, java.util.concurrent.CompletableFuture<Compiled>> building = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Compiled> bases = lru(CACHE);
+    private final Map<String, Compiled> drafts = lru(DRAFT_CACHE);
+
+    private static Map<String, Compiled> lru(int max) {
+        return new LinkedHashMap<>(max, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Compiled> eldest) { return size() > max; }
+        };
+    }
 
     private record Compiled(KieBase base, int rules) { }
 
@@ -80,7 +105,7 @@ public class RuleEngine implements PricingEngine {
         Releases.Artifact a = ruleset.get();
         long started = System.nanoTime();
         try {
-            RuleQuote q = run(compiled(a.bytes()), request, a.app() + "@" + a.version(), DEADLINE_MS);
+            RuleQuote q = run(compiled(a.bytes(), bases), request, a.app() + "@" + a.version(), deadlineMs);
             releases.get().record(a, true, System.nanoTime() - started);
             return Optional.of(q);
         } catch (RuntimeException e) {
@@ -91,20 +116,74 @@ public class RuleEngine implements PricingEngine {
 
     @Override
     public RuleQuote quote(byte[] drl, QuoteRequest request) {
-        return run(compiled(drl), request, "draft", DEADLINE_MS);
+        return run(compiled(drl, draftCache(drl)), request, "draft", deadlineMs);
     }
 
     @Override
     public int validate(byte[] drl) {
-        return compiled(drl).rules();
+        return compiled(drl, draftCache(drl)).rules();
     }
 
-    private Compiled compiled(byte[] drl) {
-        String sha = sha256(drl);
+    /** A draft that is already live is served from the live cache; any other draft only ever enters the draft cache. */
+    private Map<String, Compiled> draftCache(byte[] drl) {
         synchronized (bases) {
-            Compiled c = bases.get(sha);
+            return bases.containsKey(sha256(drl)) ? bases : drafts;
+        }
+    }
+
+    private Compiled compiled(byte[] drl, Map<String, Compiled> cache) {
+        String sha = sha256(drl);
+        synchronized (cache) {
+            Compiled c = cache.get(sha);
             if (c != null) return c;
         }
+        if (cache == bases) {
+            // A release just approved was compiled (and warmed up) when its draft was saved: move it, do not rebuild.
+            Compiled draft;
+            synchronized (drafts) {
+                draft = drafts.remove(sha);
+            }
+            if (draft != null) {
+                synchronized (bases) {
+                    bases.put(sha, draft);
+                }
+                return draft;
+            }
+        }
+        java.util.concurrent.CompletableFuture<Compiled> mine = new java.util.concurrent.CompletableFuture<>();
+        java.util.concurrent.CompletableFuture<Compiled> other = building.putIfAbsent(sha, mine);
+        if (other != null) return await(other);
+        try {
+            // Compile on a platform thread too: the knowledge builder loads the Java compiler and MVEL on first use.
+            Compiled c = await(java.util.concurrent.CompletableFuture.supplyAsync(() -> build(drl, sha), threads));
+            synchronized (cache) {
+                cache.put(sha, c);
+            }
+            mine.complete(c);
+            return c;
+        } catch (RuntimeException e) {
+            mine.completeExceptionally(e);
+            throw e;
+        } finally {
+            building.remove(sha, mine);
+        }
+    }
+
+    private static Compiled await(java.util.concurrent.CompletableFuture<Compiled> build) {
+        try {
+            return build.get(WARMUP_DEADLINE_MS * 6, TimeUnit.MILLISECONDS);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException re) throw re;
+            throw new ScriptException("trap", "rule set failed to compile: " + e.getCause(), e.getCause());
+        } catch (TimeoutException e) {
+            throw new ScriptException("timeout", "rule set did not compile in " + WARMUP_DEADLINE_MS * 6 + " ms", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ScriptException("timeout", "interrupted", e);
+        }
+    }
+
+    private Compiled build(byte[] drl, String sha) {
         String text = new String(drl, StandardCharsets.UTF_8);
         int rules = RuleValidator.check(text);
         KnowledgeBuilder builder = KnowledgeBuilderFactory.newKnowledgeBuilder();
@@ -121,11 +200,35 @@ public class RuleEngine implements PricingEngine {
         base.addPackages(builder.getKnowledgePackages());
         Compiled c = new Compiled(base, rules);
         run(c, WARMUP, "warm-up", WARMUP_DEADLINE_MS);
-        synchronized (bases) {
-            bases.put(sha, c);
-        }
         LOG.infof("rule set %s compiled: %d rules", sha.substring(0, 12), rules);
         return c;
+    }
+
+    /** A rule set that touches every kind of constraint the allowlist admits, compiled once at boot. */
+    private static final String BOOT_DRL = """
+            package astra.boot
+            import io.astra.spi.pricing.QuoteRequest
+            global io.astra.spi.pricing.QuoteLines lines
+            rule "boot"
+            when
+                QuoteRequest(zone in ("Remote", "Domestic"), express == true, $kg : weightKg, codAmount > 0)
+            then
+                lines.add("base", "boot", 1000 + (long) Math.ceil(Math.max(0, $kg - 1) / 0.5));
+            end
+            """;
+
+    /**
+     * Loads Drools, MVEL and the Java compiler before the pod takes traffic (readiness waits for startup), so the
+     * first orders after a rolling update do not all pay for, and contend on, lazy class initialisation.
+     */
+    void warmUp(@jakarta.enterprise.event.Observes io.quarkus.runtime.StartupEvent event) {
+        long started = System.nanoTime();
+        try {
+            quote(BOOT_DRL.getBytes(StandardCharsets.UTF_8), WARMUP);
+            LOG.infof("rule engine warmed up in %d ms", (System.nanoTime() - started) / 1_000_000);
+        } catch (RuntimeException e) {
+            LOG.warnf("rule engine warm-up failed (rule sets compile on first use instead): %s", e.toString());
+        }
     }
 
     private RuleQuote run(Compiled c, QuoteRequest request, String ruleset, long deadlineMs) {

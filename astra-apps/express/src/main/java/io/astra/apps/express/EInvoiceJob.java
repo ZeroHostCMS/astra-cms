@@ -36,23 +36,24 @@ public class EInvoiceJob implements TenantJob {
 
     @Override
     public void run() {
-        List<Document> waiting = new ArrayList<>(docs.find("CustomerOrder", Map.of("einvoice_status", "Pending", "docstatus", "1"), 25));
+        List<Document> waiting = new ArrayList<>(docs.find("CustomerOrder", Map.of("einvoice_status", "Pending", "docstatus", "1"), CarrierBookingJob.BATCH));
         Optional<Releases.Bound<EInvoiceProvider>> provider = releases.plugin(SLOT, null, EInvoiceProvider.class);
         if (provider.isPresent()) {
-            waiting.addAll(docs.find("CustomerOrder", Map.of("einvoice_status", NO_PROVIDER, "docstatus", "1"), 25));
+            waiting.addAll(docs.find("CustomerOrder", Map.of("einvoice_status", NO_PROVIDER, "docstatus", "1"), CarrierBookingJob.BATCH));
             // An order left "Issuing" by a pod that died mid-call is retried after a grace period (a successful issue
-            // moves it to "Issued"). The sandbox tax service returns a fresh number each call, so a demo re-issue is harmless.
-            docs.find("CustomerOrder", Map.of("einvoice_status", "Issuing", "docstatus", "1"), 25).stream()
+            // moves it to "Issued"). The retry is safe only because the request carries the order name and the tax
+            // service is idempotent on it (it answers a repeat with the first invoice); a provider plugin for a service
+            // that is not idempotent must look the order up before issuing again.
+            docs.find("CustomerOrder", Map.of("einvoice_status", "Issuing", "docstatus", "1"), CarrierBookingJob.BATCH).stream()
                     .filter(o -> o.modifiedAt().isBefore(java.time.Instant.now().minus(java.time.Duration.ofSeconds(30))))
                     .forEach(waiting::add);
         }
-        for (Document order : waiting) {
-            if (provider.isEmpty()) {
-                SystemFields.claim(docs, order, Map.of("einvoice_status", NO_PROVIDER));
-                continue;
-            }
-            SystemFields.claim(docs, order, Map.of("einvoice_status", "Issuing")).ifPresent(o -> issue(o, provider.get()));
+        if (provider.isEmpty()) {
+            for (Document order : waiting) SystemFields.claim(docs, order, Map.of("einvoice_status", NO_PROVIDER));
+            return;
         }
+        JobBatches.forEach(JobBatches.share(waiting, releases), CarrierBookingJob.PARALLEL,
+                order -> SystemFields.claim(docs, order, Map.of("einvoice_status", "Issuing")).ifPresent(o -> issue(o, provider.get())));
     }
 
     /** Minor units to text: cents for USD, đồng for VND. */

@@ -61,6 +61,14 @@ public class SeataTransactions implements GlobalTransactions, GlobalTransactionC
         TMClient.init(applicationId, txGroup);
         RMClient.init(applicationId, txGroup);
         bmsProxy = new DataSourceProxy(bms.get());
+        // Initialise the undo-log parsers now, on this platform thread. Left lazy, the first AT branches after a restart
+        // loaded them concurrently on virtual threads; class initialisation pins its carrier, and under load every
+        // carrier ended up pinned behind a class-loading lock, hanging the JVM with BMS connections open.
+        try {
+            org.apache.seata.rm.datasource.undo.UndoLogParserFactory.getInstance();
+        } catch (RuntimeException | LinkageError e) {
+            LOG.warnf("Seata undo-log parser warm-up failed (loaded on first use instead): %s", e.toString());
+        }
         tcc = ProxyUtil.createProxy(new AstraTccDispatcher(participants.stream().toList(), json));
         ready = true;
         LOG.infof("Seata connected: TM/RM %s in group %s via %s; AT on datasource bms; TCC participants %s",

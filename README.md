@@ -198,12 +198,17 @@ Recorded from the running demo: real Desk screens and terminal output. Videos 8 
 > **Runs today:** a Maven multi-module build, tenancy by `ScopedValue` and PostgreSQL row-level security
 > (the kernel refuses to start as a superuser), a zero-DDL JSONB DocType store with generated REST, the
 > submit/cancel/amend lifecycle, an append-only ledger, per-tenant overlays, a WebAssembly sandbox, an MCP server,
-> a Rust CDC worker, Seata AT/TCC, Keycloak sign-in, a metadata-driven Desk, and a k3d deployment with two kernel
-> pods. See [Run the thin slice today](#run-the-thin-slice-today) and the [Demo videos](#demo-videos).
+> a Rust CDC worker, Seata AT/TCC, Keycloak sign-in, a metadata-driven Desk, a k3d deployment with two kernel
+> pods, and the **plugin tiers core**: Tier 1 isolated-JVM plugins, one release path for Tier 1, Tier 2 and price
+> rules (admin approval, canary by pod, automatic rollback, pins) and price rules as data (Drools). See
+> [Run the thin slice today](#run-the-thin-slice-today), the [Demo videos](#demo-videos) and, to work on the core,
+> [docs/plugin-tiers.md](docs/plugin-tiers.md).
 >
 > **Not yet:** everything else below describes the **target architecture and the intended public API**; those
 > code samples do not compile yet. The table under Performance lists **design targets**; what has been measured
-> so far (DocType storage and the full system over HTTP) is in the [DocType JSONB benchmark](docs/benchmark-doctype-jsonb-the-right-way.md).
+> so far is in the [DocType JSONB benchmark](docs/benchmark-doctype-jsonb-the-right-way.md) (storage and the full system
+> over HTTP) and the [plugin tiers benchmark](docs/benchmark.md) (cost per tier, layered pricing, hot swap, rollout
+> under traffic on two pods).
 >
 > **Clean-room notice.** Astra is inspired by the architecture of Frappe Framework (MIT) and ERPNext (GPL-3.0).
 > It shares **no code, schema, or assets** with either. Concepts such as "DocType" are used as common vocabulary;
@@ -425,6 +430,13 @@ Overlays are data, versioned, pinned per tenant, and applied at metadata-load ti
 
 An **app** is a plugin that ships DocTypes, lifecycle hooks, extension-point implementations, fixtures, patches, and Desk assets. Astra CMS and Astra ERP modules are apps; so is a tenant's custom module.
 
+> **What runs today** is the thin slice of this section: the three tiers, five slots in the Express app
+> (`carrier.booking`, `einvoice.issue`, `pricing.base`, `pricing.customer`, `ops.anomaly`), the `AppRelease` /
+> `AppPin` release path with canary by pod and automatic rollback, and the manifest fields listed in
+> [docs/plugin-tiers.md](docs/plugin-tiers.md#write-a-tier-1-plugin). That guide is where to start as a contributor:
+> code map, life of a release, how to add a slot or write a plugin, tests, and known limits. Measured costs are in
+> [docs/benchmark.md](docs/benchmark.md). The rest of this section is the target design.
+
 ### 1. Typed extension points
 
 Typed Java interfaces in `astra-spi` with JSON Schema projections, validated at load, dispatched without reflection.
@@ -455,7 +467,7 @@ Typed Java interfaces in `astra-spi` with JSON Schema projections, validated at 
 | | **Tier 0: Shared (build-time)** | **Tier 1: Isolated JVM (runtime)** | **Tier 2: Wasm sandbox (runtime)** |
 | --- | --- | --- | --- |
 | **Loading** | Compiled into the image by `astra build`; Quarkus `@BuildStep` + Jandex | Isolated `PluginClassLoader` per app version | Chicory module, pooled; Extism-compatible ABI |
-| **Dispatch cost** | Direct call | `MethodHandle` bound at load | Compiled Wasm→bytecode on JVM; interpreter on native image |
+| **Dispatch cost** | Direct call | `MethodHandle` bound at load, called on a virtual thread with a deadline | Chicory interpreter today (module parsed once per SHA-256, fresh instance per call); Wasm→bytecode compilation is the planned speed-up |
 | **Change requires** | Image rebuild + rolling deploy | Hot-swap | Hot-swap |
 | **Capabilities** | Everything, including ledgers and new extension points | DocTypes, hooks, workflows, reports, routes, events, jobs, TCC, tools, agents | Server scripts, script reports, enrichers, validators, tools, pure functions over granted host calls |
 | **Failure blast radius** | Pod | Bulkhead: timeout, concurrency limit, circuit breaker | Hard sandbox: memory pages, deadline, interrupt, no ungranted host access |
@@ -492,7 +504,9 @@ rollout: { strategy: canary, steps: [ 10%, 50%, 100% ], health: { error-budget: 
 
 ### 4. Cluster rollout
 
-Publish (artifact + manifest + Sigstore signature + SBOM to S3/MinIO or OCI) → verify (signature, SPI range, provenance policy) → announce (Redis Pub/Sub) → canary by pod percentage with health gates → side-by-side load, warm-up, atomic dispatch re-point, drain, leak check → automatic cluster-wide rollback on health failure → late-joining HPA pods pull current state at boot.
+**Today:** an `AppRelease` document carries the artifact (base64, pinned by SHA-256); an admin's submit puts it on one pod as a canary; pods converge by re-reading PostgreSQL every two seconds; one pod, holding a PostgreSQL advisory lock, promotes pod by pod or rolls back on the error budget. See [docs/plugin-tiers.md](docs/plugin-tiers.md#3-life-of-a-release).
+
+**Target:** publish (artifact + manifest + Sigstore signature + SBOM to S3/MinIO or OCI) → verify (signature, SPI range, provenance policy) → announce (Redis Pub/Sub) → canary by pod percentage with health gates → side-by-side load, warm-up, atomic dispatch re-point, drain, leak check → automatic cluster-wide rollback on health failure → late-joining HPA pods pull current state at boot.
 
 ### 5. Security
 
@@ -743,7 +757,7 @@ Platform features that ERP needs and the kernel already provides:
 * The Seata transaction coordinator is a central component. It is kept off the hot path by smart bypass (most requests never touch it) and is **sharded by transaction service group** (per app or per tenant shard, each a Raft cluster) so coordinator throughput scales with the number of groups, not the number of kernel pods.
 * Plugin host memory is budgeted where the JVM allows it: Metaspace per ClassLoader is tracked and capped by `keep-previous`; Wasm linear memory is a hard cap per instance; **JVM heap per Tier 1 app is observable (per-plugin allocation metrics) but not enforceable**, which is one more reason untrusted code belongs in Tier 2.
 
-Every target is stated with the conditions under which it is measured. Measured results so far, with the harnesses to reproduce them: [docs/benchmark-doctype-jsonb-the-right-way.md](docs/benchmark-doctype-jsonb-the-right-way.md).
+Every target is stated with the conditions under which it is measured. Measured results so far, with the harnesses to reproduce them: [docs/benchmark-doctype-jsonb-the-right-way.md](docs/benchmark-doctype-jsonb-the-right-way.md) (storage, full system over HTTP) and [docs/benchmark.md](docs/benchmark.md) (plugin tiers, layered pricing, rollout under traffic).
 
 | Metric | Condition | Target (to be validated by public benchmarks) |
 | --- | --- | --- |
@@ -934,7 +948,12 @@ make demo-seed       # two tenants of orders, waybills, tickets, ledger and over
 open http://localhost:8080/desk/                  # metadata-driven Desk UI (+ /desk/compare.html)
 make demo-express    # 15 scenes, one per video; SCENES="4 5" PAUSE=0 to pick and skip pauses
 make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM (Videos 19–21)
+make demo-tiers      # Video 22: plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
 scripts/mcp-claude.sh tuan saigon-express          # register Astra's MCP server with Claude Code
+
+# Benchmarks of the plugin tiers (docs/benchmark.md)
+scripts/bench/plugin-tiers/run-jvm.sh              # in-process: cost per tier, pricing layers, hot swap, leaks (no Docker)
+scripts/bench/plugin-tiers/run-cluster.sh          # on k3d: orders/s through layered pricing, rollouts under traffic
 ```
 
 What the demo exercises, all from real code in this repository:
@@ -1040,7 +1059,7 @@ The most useful contributions right now are challenges to the DocType model (sto
 
 **Contributors must not copy code, schema, fixtures, or UI assets from ERPNext (GPL-3.0) or any GPL project.** Frappe concepts may be referenced; implementations must be original.
 
-Development setup and pull request guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md). Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in public issues. All participants follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Development setup and pull request guidelines are in [CONTRIBUTING.md](CONTRIBUTING.md); to work on the plugin tiers, the release path or price rules, start with [docs/plugin-tiers.md](docs/plugin-tiers.md). Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in public issues. All participants follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ---
 

@@ -52,7 +52,7 @@ Luật chạy trong JVM lõi, nên trước khi biên dịch, `RuleValidator` ki
 
 Vì vậy những thứ sau bị từ chối khi lưu: `System`, `Runtime`, `Class`, reflection, `new`, tên đầy đủ (`java.lang…`), `eval`, `from`, `accumulate`, `function`, `query`, `declare`, `insert`/`modify`/`delete`, `drools`, `kcontext`, `.class`, `dialect "mvel"`, `matches` (biểu thức chính quy không dừng ở deadline). Kiểm thử: `RuleValidatorTest`.
 
-Khi chạy: mỗi đơn một session mới trên virtual thread, **deadline 50 ms**, tối đa 500 luật được kích hoạt, `KieBase` cache theo SHA-256 (16 bộ gần nhất) và được làm nóng một lần ngay sau khi biên dịch. Luật lỗi lúc chạy không định giá đơn: đơn lấy bảng cước dự phòng, `priced_by` ghi lý do, release bị đếm lỗi (đủ nhiều thì canary tự rollback).
+Khi chạy: mỗi đơn một session mới trên virtual thread, **deadline 200 ms** (cấu hình `astra.rules.deadline-ms`; đủ chỗ cho một lần GC pause của pod đang tải nặng, xem [benchmark.md](benchmark.md)), tối đa 500 luật được kích hoạt, `KieBase` cache theo SHA-256 (16 bộ gần nhất đang chạy; bản nháp và backtest dùng cache riêng 4 bộ nên không đẩy luật đang chạy ra khỏi cache) và được làm nóng một lần ngay sau khi biên dịch. Luật lỗi lúc chạy không định giá đơn: đơn lấy bảng cước dự phòng, `priced_by` ghi lý do, release bị đếm lỗi (đủ nhiều thì canary tự rollback).
 
 ## Thứ tự các tầng giá
 

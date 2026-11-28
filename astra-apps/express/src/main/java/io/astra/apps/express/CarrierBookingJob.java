@@ -29,6 +29,9 @@ public class CarrierBookingJob implements TenantJob {
 
     static final String SLOT = "carrier.booking";
     private static final Duration STALE_CLAIM = Duration.ofSeconds(30);
+    /** Waybills read per tick and pod, and booked at once: the carrier plugin's bulkhead allows 32 per tenant. */
+    static final int BATCH = 200;
+    static final int PARALLEL = 16;
 
     @Inject DocumentService docs;
     @Inject Releases releases;
@@ -38,14 +41,15 @@ public class CarrierBookingJob implements TenantJob {
 
     @Override
     public void run() {
-        List<Document> waiting = new ArrayList<>(docs.find("Waybill", Map.of("carrier_status", "Pending"), 25));
-        docs.find("Waybill", Map.of("carrier_status", "Booking"), 25).stream()
+        List<Document> waiting = new ArrayList<>(docs.find("Waybill", Map.of("carrier_status", "Pending"), BATCH));
+        docs.find("Waybill", Map.of("carrier_status", "Booking"), BATCH).stream()
                 .filter(w -> w.modifiedAt().isBefore(Instant.now().minus(STALE_CLAIM)))   // a pod died mid-booking
                 .forEach(waiting::add);
-        for (Document waybill : waiting) {
-            if ("Cancelled".equals(waybill.getString("ops_status"))) continue;
-            SystemFields.claim(docs, waybill, Map.of("carrier_status", "Booking")).ifPresent(this::book);
-        }
+        waiting.removeIf(w -> "Cancelled".equals(w.getString("ops_status")));
+        // Without a carrier for the tenant, only a customer-scoped release could book: look at a small slice, so a
+        // tenant with no carrier does not rewrite its whole queue every tick.
+        if (releases.plugin(SLOT, null, CarrierAdapter.class).isEmpty() && waiting.size() > 25) waiting = waiting.subList(0, 25);
+        JobBatches.forEach(JobBatches.share(waiting, releases), PARALLEL, waybill -> SystemFields.claim(docs, waybill, Map.of("carrier_status", "Booking")).ifPresent(this::book));
     }
 
     private void book(Document waybill) {

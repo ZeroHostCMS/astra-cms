@@ -207,12 +207,16 @@ Quay từ bản demo đang chạy: màn hình Desk và output terminal thật. C
 > **Đã chạy được:** build Maven nhiều module, tenancy bằng `ScopedValue` và row-level security của PostgreSQL
 > (kernel từ chối khởi động nếu kết nối bằng superuser), kho DocType JSONB kèm REST sinh tự động, vòng đời
 > submit/cancel/amend, sổ cái append-only, overlay theo tenant, sandbox WebAssembly, MCP server, worker CDC bằng
-> Rust, Seata AT/TCC, đăng nhập Keycloak, Desk sinh từ metadata, và bản triển khai k3d hai kernel pod. Xem
-> [Chạy lát cắt mỏng ngay hôm nay](#chạy-lát-cắt-mỏng-ngay-hôm-nay) và phần [Video demo](#video-demo).
+> Rust, Seata AT/TCC, đăng nhập Keycloak, Desk sinh từ metadata, bản triển khai k3d hai kernel pod, và **lõi plugin
+> tiers**: plugin Tier 1 chạy JVM cô lập, một đường phát hành chung cho Tier 1, Tier 2 và luật giá (admin duyệt,
+> canary theo pod, tự rollback, ghim theo tenant/khách) và luật giá là dữ liệu (Drools). Xem
+> [Chạy lát cắt mỏng ngay hôm nay](#chạy-lát-cắt-mỏng-ngay-hôm-nay), phần [Video demo](#video-demo) và, để làm việc
+> trên lõi, [docs/plugin-tiers.md](docs/plugin-tiers.md).
 >
 > **Chưa có:** các phần còn lại bên dưới mô tả **kiến trúc mục tiêu và public API dự kiến**; code mẫu ở đó chưa
 > compile được. Bảng hiệu năng ở mục Hiệu năng là **mục tiêu thiết kế**; phần đã đo (lưu trữ DocType và toàn hệ
-> thống qua HTTP) nằm trong [Benchmark DocType JSONB](docs/benchmark-doctype-jsonb-the-right-way.md).
+> thống qua HTTP) nằm trong [Benchmark DocType JSONB](docs/benchmark-doctype-jsonb-the-right-way.md); chi phí từng
+> tier, định giá xếp tầng, hot-swap và rollout dưới tải trên hai pod nằm trong [Benchmark plugin tiers](docs/benchmark.md).
 >
 > **Thông báo clean-room.** Astra lấy cảm hứng từ kiến trúc của Frappe Framework (MIT) và ERPNext (GPL-3.0).
 > Astra **không dùng chung code, schema hay asset** nào với hai dự án này. Các khái niệm như "DocType" chỉ được dùng như từ vựng chung;
@@ -434,6 +438,13 @@ Overlay là dữ liệu, có phiên bản, được ghim theo tenant và áp d�
 
 Một **app** là một plugin mang theo DocType, hook vòng đời, phần cài đặt extension point, fixture, patch và asset Desk. Astra CMS và các module Astra ERP đều là app; module riêng của tenant cũng vậy.
 
+> **Phần chạy được hôm nay** là lát cắt mỏng của mục này: ba tier, năm slot trong app Express (`carrier.booking`,
+> `einvoice.issue`, `pricing.base`, `pricing.customer`, `ops.anomaly`), đường phát hành `AppRelease` / `AppPin` với
+> canary theo pod và tự rollback, và các field manifest liệt kê trong
+> [docs/plugin-tiers.md](docs/plugin-tiers.md#write-a-tier-1-plugin). Người đóng góp bắt đầu từ tài liệu đó: bản đồ
+> code, vòng đời một release, cách thêm slot hay viết plugin, test, và giới hạn đã biết. Số đo nằm trong
+> [docs/benchmark.md](docs/benchmark.md). Phần còn lại của mục này là thiết kế mục tiêu.
+
 ### 1. Extension point có kiểu
 
 Interface Java có kiểu trong `astra-spi` kèm JSON Schema projection, được kiểm tra lúc nạp, dispatch không dùng reflection.
@@ -464,7 +475,7 @@ Interface Java có kiểu trong `astra-spi` kèm JSON Schema projection, đượ
 | | **Tier 0: Shared (build-time)** | **Tier 1: Isolated JVM (runtime)** | **Tier 2: Wasm sandbox (runtime)** |
 | --- | --- | --- | --- |
 | **Nạp** | Compile vào image bằng `astra build`; Quarkus `@BuildStep` + Jandex | `PluginClassLoader` riêng cho mỗi phiên bản app | Module Chicory, dùng pool; ABI tương thích Extism |
-| **Chi phí dispatch** | Gọi trực tiếp | `MethodHandle` bind lúc nạp | Wasm compile sang bytecode trên JVM; interpreter trên native image |
+| **Chi phí dispatch** | Gọi trực tiếp | `MethodHandle` bind lúc nạp, gọi trên virtual thread có deadline | Hôm nay là interpreter Chicory (module parse một lần theo SHA-256, instance mới mỗi lần gọi); compile Wasm sang bytecode là bước tăng tốc dự kiến |
 | **Thay đổi cần** | Rebuild image + rolling deploy | Hot-swap | Hot-swap |
 | **Capability** | Tất cả, kể cả ledger và extension point mới | DocType, hook, workflow, report, route, event, job, TCC, tool, agent | Server script, script report, enricher, validator, tool, hàm thuần trên các host call được cấp |
 | **Bán kính ảnh hưởng khi lỗi** | Pod | Bulkhead: timeout, giới hạn đồng thời, circuit breaker | Sandbox cứng: memory page, deadline, interrupt, không truy cập host khi chưa được cấp |
@@ -501,7 +512,9 @@ rollout: { strategy: canary, steps: [ 10%, 50%, 100% ], health: { error-budget: 
 
 ### 4. Rollout trên cụm
 
-Publish (artifact + manifest + chữ ký Sigstore + SBOM lên S3/MinIO hoặc OCI) → xác minh (chữ ký, khoảng SPI, policy về provenance) → announce (Redis Pub/Sub) → canary theo tỷ lệ pod với health gate → nạp song song, warm-up, trỏ lại dispatch một cách nguyên tử, drain, kiểm tra rò rỉ → tự động rollback toàn cụm khi health check thất bại → pod HPA khởi động sau kéo trạng thái hiện tại lúc boot.
+**Hôm nay:** một tài liệu `AppRelease` mang artifact (base64, ghim bằng SHA-256); admin submit thì release chạy canary trên một pod; các pod đồng bộ bằng cách đọc lại PostgreSQL mỗi hai giây; một pod giữ advisory lock của PostgreSQL nâng canary từng pod hoặc rollback khi vượt ngân sách lỗi. Xem [docs/plugin-tiers.md](docs/plugin-tiers.md#3-life-of-a-release).
+
+**Mục tiêu:** publish (artifact + manifest + chữ ký Sigstore + SBOM lên S3/MinIO hoặc OCI) → xác minh (chữ ký, khoảng SPI, policy về provenance) → announce (Redis Pub/Sub) → canary theo tỷ lệ pod với health gate → nạp song song, warm-up, trỏ lại dispatch một cách nguyên tử, drain, kiểm tra rò rỉ → tự động rollback toàn cụm khi health check thất bại → pod HPA khởi động sau kéo trạng thái hiện tại lúc boot.
 
 ### 5. Bảo mật
 
@@ -752,7 +765,7 @@ Những tính năng nền tảng mà ERP cần và kernel đã có sẵn:
 * Seata transaction coordinator là thành phần tập trung. Nó được giữ ngoài đường nóng nhờ smart bypass (phần lớn request không bao giờ chạm tới nó) và được **shard theo transaction service group** (theo app hoặc theo shard tenant, mỗi nhóm là một cụm Raft), nên throughput của coordinator tăng theo số nhóm chứ không theo số pod kernel.
 * Bộ nhớ của plugin host được cấp ngân sách ở những chỗ JVM cho phép: Metaspace theo từng ClassLoader được theo dõi và giới hạn bởi `keep-previous`; bộ nhớ tuyến tính Wasm là giới hạn cứng cho mỗi instance; **heap JVM theo từng app Tier 1 quan sát được (metric cấp phát theo plugin) nhưng không cưỡng chế được**, thêm một lý do để code không tin cậy thuộc về Tier 2.
 
-Mọi mục tiêu đều được nêu kèm điều kiện đo. Kết quả đo đến nay, kèm bộ đo để chạy lại: [docs/benchmark-doctype-jsonb-the-right-way.md](docs/benchmark-doctype-jsonb-the-right-way.md).
+Mọi mục tiêu đều được nêu kèm điều kiện đo. Kết quả đo đến nay, kèm bộ đo để chạy lại: [docs/benchmark-doctype-jsonb-the-right-way.md](docs/benchmark-doctype-jsonb-the-right-way.md) (lưu trữ, toàn hệ thống qua HTTP) và [docs/benchmark.md](docs/benchmark.md) (plugin tiers, định giá xếp tầng, rollout dưới tải).
 
 | Chỉ số | Điều kiện | Mục tiêu (sẽ kiểm chứng bằng benchmark công khai) |
 | --- | --- | --- |
@@ -943,7 +956,12 @@ make demo-seed       # two tenants of orders, waybills, tickets, ledger and over
 open http://localhost:8080/desk/                  # metadata-driven Desk UI (+ /desk/compare.html)
 make demo-express    # 15 scenes, one per video; SCENES="4 5" PAUSE=0 to pick and skip pauses
 make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM (Videos 19–21)
+make demo-tiers      # Video 22: plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
 scripts/mcp-claude.sh tuan saigon-express          # register Astra's MCP server with Claude Code
+
+# Benchmark plugin tiers (docs/benchmark.md)
+scripts/bench/plugin-tiers/run-jvm.sh              # trong JVM: chi phí từng tier, các tầng giá, hot-swap, rò bộ nhớ (không cần Docker)
+scripts/bench/plugin-tiers/run-cluster.sh          # trên k3d: đơn/giây qua định giá xếp tầng, rollout dưới tải
 ```
 
 Những gì demo kiểm chứng, tất cả từ code thật trong repository này:
@@ -1049,7 +1067,7 @@ Những đóng góp hữu ích nhất lúc này là phản biện mô hình DocT
 
 **Người đóng góp không được sao chép code, schema, fixture hay UI asset từ ERPNext (GPL-3.0) hoặc bất kỳ dự án GPL nào.** Có thể tham chiếu khái niệm của Frappe; mọi cài đặt phải là nguyên bản.
 
-Hướng dẫn cài đặt môi trường và gửi pull request nằm ở [CONTRIBUTING.md](CONTRIBUTING.md). Lỗ hổng bảo mật xin báo riêng theo [SECURITY.md](SECURITY.md), không mở issue công khai. Mọi người tham gia tuân theo [Quy tắc ứng xử](CODE_OF_CONDUCT.md).
+Hướng dẫn cài đặt môi trường và gửi pull request nằm ở [CONTRIBUTING.md](CONTRIBUTING.md); để làm việc trên plugin tiers, đường phát hành hay luật giá, bắt đầu từ [docs/plugin-tiers.md](docs/plugin-tiers.md). Lỗ hổng bảo mật xin báo riêng theo [SECURITY.md](SECURITY.md), không mở issue công khai. Mọi người tham gia tuân theo [Quy tắc ứng xử](CODE_OF_CONDUCT.md).
 
 ---
 

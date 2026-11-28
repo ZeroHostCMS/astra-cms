@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** {@link PartnerHttp} for one plugin version: only the origins in its manifest, within its call deadline. */
 final class GrantedPartnerHttp implements PartnerHttp {
@@ -18,9 +19,13 @@ final class GrantedPartnerHttp implements PartnerHttp {
     private static final Logger LOG = Logger.getLogger(GrantedPartnerHttp.class);
     private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
 
+    /** A partner answer larger than this is refused: a plugin runs in the server JVM and must not buffer gigabytes. */
+    static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
+
     private final String identity;
     private final Set<String> granted;
     private final Duration timeout;
+    private final Set<String> deniedOnce = ConcurrentHashMap.newKeySet();
 
     GrantedPartnerHttp(PluginManifest manifest) {
         this.identity = manifest.identity();
@@ -49,17 +54,27 @@ final class GrantedPartnerHttp implements PartnerHttp {
         }
         if (!granted.contains(origin)) {
             String caller = ScopedPluginIdentity.current().orElse(identity);
-            LOG.warnf("PartnerHttp denied %s for %s (granted: %s)", url, caller, granted);
+            // WARN once per origin and plugin version, then DEBUG: a plugin that tries an ungranted host on every call
+            // (FastShip 1.1 does, by design of the demo) must not flood the log.
+            if (deniedOnce.add(origin)) LOG.warnf("PartnerHttp denied %s for %s (granted: %s); further denials of this origin log at DEBUG", url, caller, granted);
+            else LOG.debugf("PartnerHttp denied %s for %s", url, caller);
             throw new CapabilityDeniedException(caller + " may not call " + origin + "; capabilities.network grants " + granted);
         }
-        return URI.create(url);
+        return URI.create(url.trim());
     }
 
     private Response send(String url, HttpRequest.Builder request) {
         try {
-            HttpResponse<String> response = CLIENT.send(request.timeout(timeout).header("X-Astra-Plugin", identity).build(),
-                    HttpResponse.BodyHandlers.ofString());
-            return new Response(response.statusCode(), response.body());
+            HttpResponse<java.io.InputStream> response = CLIENT.send(request.timeout(timeout).header("X-Astra-Plugin", identity).build(),
+                    HttpResponse.BodyHandlers.ofInputStream());
+            byte[] body;
+            try (java.io.InputStream in = response.body()) {
+                body = in.readNBytes(MAX_BODY_BYTES + 1);
+            }
+            if (body.length > MAX_BODY_BYTES) {
+                throw new UncheckedPartnerException(identity + ": answer from " + url + " exceeds " + MAX_BODY_BYTES + " bytes", null);
+            }
+            return new Response(response.statusCode(), new String(body, java.nio.charset.StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new UncheckedPartnerException(identity + " could not reach " + url + ": " + e.getMessage(), e);
         } catch (InterruptedException e) {

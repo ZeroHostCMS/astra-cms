@@ -78,11 +78,13 @@ public final class TestPlugins {
     public static byte[] jar(String manifest, Map<String, String> sources) {
         Map<String, byte[]> classes = compile(sources);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        // Entries carry a fixed time and a stable order, so building the same plugin twice gives the same bytes (and
+        // the same SHA-256): the host keys loaded jars by content, and a timestamp would make that depend on the clock.
         try (JarOutputStream jar = new JarOutputStream(bytes)) {
-            jar.putNextEntry(new JarEntry(PluginManifest.PATH));
+            jar.putNextEntry(entry(PluginManifest.PATH));
             jar.write(manifest.getBytes(StandardCharsets.UTF_8));
-            for (var e : classes.entrySet()) {
-                jar.putNextEntry(new JarEntry(e.getKey().replace('.', '/') + ".class"));
+            for (var e : new java.util.TreeMap<>(classes).entrySet()) {
+                jar.putNextEntry(entry(e.getKey().replace('.', '/') + ".class"));
                 jar.write(e.getValue());
             }
         } catch (java.io.IOException e) {
@@ -90,6 +92,14 @@ public final class TestPlugins {
         }
         return bytes.toByteArray();
     }
+
+    private static JarEntry entry(String name) {
+        JarEntry e = new JarEntry(name);
+        e.setTime(FIXED_TIME);
+        return e;
+    }
+
+    private static final long FIXED_TIME = java.time.Instant.parse("2026-01-01T00:00:00Z").toEpochMilli();
 
     private static Map<String, byte[]> compile(Map<String, String> sources) {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();

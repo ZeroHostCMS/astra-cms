@@ -120,6 +120,26 @@ public class WasmSandbox implements ScriptRuntime {
         }
     }
 
+    /** {@code (module (func (export "f") (result i64) i64.const 42))}: the smallest module that runs code. */
+    static final byte[] BOOT_MODULE = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+            0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7e,
+            0x03, 0x02, 0x01, 0x00,
+            0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+            0x0a, 0x06, 0x01, 0x04, 0x00, 0x42, 0x2a, 0x0b};
+
+    /**
+     * Loads Chicory's parser, runtime and interpreter before the pod takes traffic, one call at a time, so the first
+     * Wasm calls after a rolling update do not initialise those classes concurrently on virtual threads (class
+     * initialisation pins the carrier; see RuleEngine for the hang that caused).
+     */
+    void warmUp(@jakarta.enterprise.event.Observes io.quarkus.runtime.StartupEvent event) {
+        try {
+            if (callLong(BOOT_MODULE, "f", 1_000) != 42) LOG.warn("Wasm sandbox warm-up returned an unexpected value");
+        } catch (RuntimeException e) {
+            LOG.warnf("Wasm sandbox warm-up failed (loaded on first use instead): %s", e.toString());
+        }
+    }
+
     private static long single(long[] result, String function) {
         if (result == null || result.length != 1) throw new ScriptException("invalid", "function '" + function + "' must return exactly one value", null);
         return result[0];

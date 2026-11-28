@@ -1,0 +1,19 @@
+date:      2026-11-27T13:58:03+07:00
+git:       78cb3b7 (working tree has changes)
+host:      Apple M1 Pro, 10 cpus, 32 GB
+docker:    29.9.2, 10 cpus, 16745824256 bytes
+k6:        k6 v1.6.1 (commit/devel, go1.26.0, darwin/arm64)
+pods:
+  NAME                               READY   STATUS        RESTARTS   AGE     IP            NODE                 NOMINATED NODE   READINESS GATES
+  astra-cdc-7db6696dc7-l89tx         1/1     Running       0          8m18s   10.42.0.121   k3d-astra-server-0   <none>           <none>
+  astra-server-7848cf7949-j8whj      1/1     Running       0          4m29s   10.42.0.122   k3d-astra-server-0   <none>           <none>
+  astra-server-7848cf7949-tq8kg      1/1     Running       0          4m22s   10.42.1.133   k3d-astra-agent-0    <none>           <none>
+  keycloak-64db945bd7-d6gkj          1/1     Running       0          9m20s   10.42.0.119   k3d-astra-server-0   <none>           <none>
+  partner-sandbox-5c8755898c-f5czc   1/1     Running       0          19s     10.42.0.124   k3d-astra-server-0   <none>           <none>
+  partner-sandbox-7cdcb88f7f-qrk2f   1/1     Terminating   0          55s     10.42.0.123   k3d-astra-server-0   <none>           <none>
+  postgres-0                         1/1     Running       0          95m     10.42.0.106   k3d-astra-server-0   <none>           <none>
+  redis-5c8c984564-mhr26             1/1     Running       13         36d     10.42.1.118   k3d-astra-agent-0    <none>           <none>
+  seata-server-7b7d46fb4-zp66b       1/1     Running       16         36d     10.42.1.122   k3d-astra-agent-0    <none>           <none>
+kernel resources:
+  2 replicas · requests {"cpu":"250m","memory":"512Mi"} · limits {"memory":"2Gi"}
+image:     sha256:dee411e55f9a598d59c493b3666fca036dc5624a4df7bc87acde4a38498ef635

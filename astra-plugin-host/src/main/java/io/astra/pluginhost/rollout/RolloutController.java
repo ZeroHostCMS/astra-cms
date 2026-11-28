@@ -59,6 +59,27 @@ public class RolloutController implements Releases {
     @Override
     public String pod() { return pod.name(); }
 
+    private volatile List<String> livePods = List.of();
+    private volatile long livePodsAt;
+
+    /** Pods with a heartbeat in the last ten seconds, re-read at most every two seconds; this pod is always included. */
+    @Override
+    public List<String> livePods() {
+        if (System.nanoTime() - livePodsAt > REFRESH_NANOS) {
+            List<String> pods = new ArrayList<>();
+            try {
+                pods.addAll(store.livePods());
+            } catch (RuntimeException e) {
+                pods.addAll(livePods);   // keep the last answer on a database hiccup
+            }
+            if (!pods.contains(pod.name())) pods.add(pod.name());
+            pods.sort(null);
+            livePods = List.copyOf(new java.util.LinkedHashSet<>(pods));
+            livePodsAt = System.nanoTime();
+        }
+        return livePods;
+    }
+
     @Override
     public <T> Optional<Bound<T>> plugin(String slot, String customer, Class<T> spi) {
         String tenant = TenantContext.require();
@@ -91,7 +112,12 @@ public class RolloutController implements Releases {
         TenantState state = state(TenantContext.require());
         boolean forCustomer = customer != null && !customer.isBlank();
         for (Pin pin : state.pins()) {
-            if (pin.slot().equals(slot) && forCustomer && customer.equals(pin.customer())) return pinned(state, pin);
+            // A customer pin to a version that no longer serves (missing, rolled back) falls through to the tenant's
+            // pin and then canary/live, exactly like a tenant pin does: the slot never goes dark for that customer.
+            if (pin.slot().equals(slot) && forCustomer && customer.equals(pin.customer())) {
+                Optional<Rel> r = pinned(state, pin);
+                if (r.isPresent()) return r;
+            }
         }
         for (Pin pin : state.pins()) {
             if (pin.slot().equals(slot) && blank(pin.customer())) {
@@ -218,6 +244,12 @@ public class RolloutController implements Releases {
             calls++;
             if (!ok) errors++;
             if (nanos.size() < 10_000) nanos.add(elapsed);
+        }
+
+        /** Puts back a drained window that could not be written, so its calls and errors still count. */
+        synchronized void restore(long[] window) {
+            calls += window[0];
+            errors += window[1];
         }
 
         /** Returns {calls, errors, p99 in µs} and starts a new window. */

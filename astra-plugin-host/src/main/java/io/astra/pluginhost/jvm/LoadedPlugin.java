@@ -29,6 +29,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * then goes through the bulkhead: a {@link Semaphore} of {@code max-concurrency} permits (a full bulkhead rejects at
  * once instead of queueing), a circuit breaker on the failure rate in the manifest's window, and a deadline enforced
  * on a virtual thread that is interrupted when it passes. The plugin's identity is bound as a {@link ScopedValue}.
+ *
+ * <p>The bulkhead and the breaker belong to each view returned by {@link #as} (the rollout keeps one view per tenant
+ * and release), not to the loaded jar: one tenant filling the permits or opening the breaker never rejects another
+ * tenant's calls, nor counts against that tenant's release health. The plugin instance itself is shared by every view
+ * of the same jar, so a plugin must not keep per-tenant state in fields.
  */
 public final class LoadedPlugin {
 
@@ -36,11 +41,9 @@ public final class LoadedPlugin {
     private final String sha256;
     private final Class<?> spi;
     private volatile Object instance; // dropped on unload with the handles and the loader
-    private final Map<Method, MethodHandle> handles = new HashMap<>();
-    private final Semaphore permits;
+    private volatile Map<Method, MethodHandle> handles; // immutable; replaced by an empty map on unload
     private final ExecutorService threads;
     private final AtomicInteger inFlight = new AtomicInteger();
-    private final CircuitBreaker breaker;
     private volatile ClassLoader loader; // dropped on unload so only the WeakReference in the host remains
 
     LoadedPlugin(PluginManifest manifest, String sha256, PluginClassLoader loader, ExecutorService threads) {
@@ -48,8 +51,6 @@ public final class LoadedPlugin {
         this.sha256 = sha256;
         this.loader = loader;
         this.threads = threads;
-        this.permits = new Semaphore(Math.max(1, manifest.maxConcurrency()));
-        this.breaker = new CircuitBreaker(manifest.failureRate(), manifest.failureWindow());
         try {
             this.spi = Class.forName(manifest.spi(), false, loader);
             if (!spi.isInterface() || !spi.getName().startsWith(PluginClassLoader.SPI_PACKAGE)) {
@@ -61,10 +62,12 @@ public final class LoadedPlugin {
             }
             this.instance = entry.getConstructor().newInstance();
             MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+            Map<Method, MethodHandle> bound = new HashMap<>();
             for (Method m : spi.getMethods()) {
                 if (m.isDefault() || java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
-                handles.put(m, lookup.unreflect(m).bindTo(instance));
+                bound.put(m, lookup.unreflect(m).bindTo(instance));
             }
+            this.handles = Map.copyOf(bound);
         } catch (ReflectiveOperationException | LinkageError e) {
             throw new IllegalArgumentException("cannot load " + manifest.identity() + ": " + e, e);
         }
@@ -101,16 +104,18 @@ public final class LoadedPlugin {
     ClassLoader loader() { return loader; }
 
     /**
-     * A view of the plugin as its SPI interface, for kernel and app code. Each call on the view goes through
-     * {@link #invoke}; {@code onOutcome} sees every call's result for health accounting.
+     * A view of the plugin as its SPI interface, for kernel and app code, with its own bulkhead and circuit breaker.
+     * Each call on the view goes through {@link #invoke}; {@code onOutcome} sees every call's result for health
+     * accounting.
      */
     public <T> T as(Class<T> type, Outcome onOutcome) {
         if (!type.getName().equals(spi.getName())) throw new IllegalArgumentException(identity() + " implements " + spi.getName());
+        Guard guard = new Guard(manifest);
         InvocationHandler handler = (proxy, method, args) -> {
             if (method.getDeclaringClass() == Object.class) return method.invoke(this, args);
             long started = System.nanoTime();
             try {
-                Object result = invoke(method, args == null ? new Object[0] : args);
+                Object result = invoke(guard, method, args == null ? new Object[0] : args);
                 onOutcome.record(this, true, null, System.nanoTime() - started);
                 return result;
             } catch (PluginException e) {
@@ -121,10 +126,12 @@ public final class LoadedPlugin {
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler));
     }
 
-    /** Calls an SPI method through the bulkhead. */
-    Object invoke(Method method, Object[] args) {
+    /** Calls an SPI method through the view's bulkhead. */
+    Object invoke(Guard guard, Method method, Object[] args) {
         MethodHandle handle = handles.get(method);
         if (handle == null) throw new PluginException("failed", identity() + " has no method " + method.getName(), null);
+        CircuitBreaker breaker = guard.breaker;
+        Semaphore permits = guard.permits;
         if (!breaker.allows()) throw new PluginException("open", identity() + ": circuit breaker open after repeated failures", null);
         if (!permits.tryAcquire()) {
             throw new PluginException("rejected", identity() + ": max-concurrency " + manifest.maxConcurrency() + " reached", null);
@@ -193,11 +200,13 @@ public final class LoadedPlugin {
         if (instance instanceof AstraPlugin plugin && pluginLoader != null) {
             try {
                 onPluginLoader(pluginLoader, () -> ScopedValue.where(ScopedPluginIdentity.CURRENT, identity()).run(plugin::stop));
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException e) {
                 // a plugin that fails to stop is unloaded anyway
+                System.getLogger(LoadedPlugin.class.getName()).log(System.Logger.Level.WARNING,
+                        "plugin " + identity() + " failed to stop; unloading it anyway: " + e);
             }
         }
-        handles.clear();
+        handles = Map.of();
         instance = null;
         loader = null;
     }
@@ -214,6 +223,17 @@ public final class LoadedPlugin {
         @Override public String identity() { return manifest.identity(); }
         @Override public Map<String, String> config() { return manifest.config(); }
         @Override public System.Logger log() { return System.getLogger("plugin." + manifest.id()); }
+    }
+
+    /** The bulkhead and breaker of one view: separate per tenant, so one tenant's load cannot reject another's calls. */
+    static final class Guard {
+        final Semaphore permits;
+        final CircuitBreaker breaker;
+
+        Guard(PluginManifest manifest) {
+            this.permits = new Semaphore(Math.max(1, manifest.maxConcurrency()));
+            this.breaker = new CircuitBreaker(manifest.failureRate(), manifest.failureWindow());
+        }
     }
 
     /** Opens when the failure rate in the current window reaches the threshold (after at least 10 calls), for one window. */

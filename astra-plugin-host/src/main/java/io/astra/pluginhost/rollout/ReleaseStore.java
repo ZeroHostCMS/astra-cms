@@ -42,9 +42,11 @@ public class ReleaseStore {
             String app = pin.getString("app_id");
             String version = pin.getString("version");
             if (out.stream().anyMatch(r -> app.equals(r.getString("app_id")) && version.equals(r.getString("version")))) continue;
-            docs.find(RELEASE, Map.of("app_id", app, "version", version, "docstatus", "1"), 5).stream()
+            // Several approved releases may share an app and version (a Wasm module or rule set re-proposed); pick the
+            // newest one by name (names are monotonic) so every pod resolves the same release for the pin.
+            docs.find(RELEASE, Map.of("app_id", app, "version", version, "docstatus", "1"), 20).stream()
                     .filter(r -> !"Rolled back".equals(r.getString("stage")))
-                    .findFirst().ifPresent(out::add);
+                    .max(java.util.Comparator.comparing(Document::name)).ifPresent(out::add);
         }
         return out;
     }

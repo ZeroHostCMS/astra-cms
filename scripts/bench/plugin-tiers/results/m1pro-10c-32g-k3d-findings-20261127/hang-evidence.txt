@@ -1,0 +1,56 @@
+# Evidence of the hang found by the first capacity run (before the fix), 2026-11-27 12:26-12:36 +07
+
+## pg_stat_activity, ten minutes after k6 started at 5-10 orders/s (one customer)
+astra_app|idle in transaction|30 connections|oldest 00:05:53
+astra_bms|idle in transaction|10 connections|oldest 00:05:50
+astra_bms|active|Lock tuple|9 connections (blocked by the idle BMS transaction of the other pod)
+Pod astra-server-...-xvc5r held its whole pool: 20 app + 10 BMS connections, idle in transaction.
+
+## jcmd Thread.dump_to_file on that pod: every carrier thread BLOCKED
+#78 "ForkJoinPool-1-worker-2" BLOCKED 2026-11-27T05:36:39.228592592Z
+#81 "ForkJoinPool-1-worker-3" BLOCKED 2026-11-27T05:36:39.228724425Z
+#89 "ForkJoinPool-1-worker-4" BLOCKED 2026-11-27T05:36:39.228820467Z
+#90 "ForkJoinPool-1-worker-5" BLOCKED 2026-11-27T05:36:39.228886050Z
+#92 "ForkJoinPool-1-worker-6" BLOCKED 2026-11-27T05:36:39.228930550Z
+#93 "ForkJoinPool-1-worker-7" BLOCKED 2026-11-27T05:36:39.228990384Z
+#95 "ForkJoinPool-1-worker-8" BLOCKED 2026-11-27T05:36:39.229018009Z
+#101 "ForkJoinPool-1-worker-9" BLOCKED 2026-11-27T05:36:39.229065425Z
+#102 "ForkJoinPool-1-worker-10" BLOCKED 2026-11-27T05:36:39.229112342Z
+#103 "ForkJoinPool-1-worker-11" BLOCKED 2026-11-27T05:36:39.229176842Z
+
+## Virtual threads parked behind class loading (counts of the top frames)
+  12  > at io.astra.kernel.rules.RuleEngine.run(RuleEngine.java:187) > at io.astra.kernel.rules.RuleEngine.compiled(RuleEngine.java:159)
+  12  > at io.astra.kernel.rules.RuleEngine.lambda$run$0(RuleEngine.java:181)
+   9  > at org.apache.seata.rm.datasource.undo.UndoLogParserFactory.getInstance(UndoLogParserFactory.java:60) > at org.apache.seata.rm.datasource.undo.AbstractUndoLogManager.undo(AbstractUndoLogManager.java:410)
+   8  > at io.agroal.pool.ConnectionPool.waitAvailableHandler(ConnectionPool.java:429) > at io.agroal.pool.ConnectionPool.handlerFromSharedCache(ConnectionPool.java:405)
+   6  > at io.astra.kernel.rules.RuleEngine.compiled(RuleEngine.java:147) > at io.astra.kernel.rules.RuleEngine.quote(RuleEngine.java:99)
+   1  > at org.apache.seata.rm.datasource.undo.parser.ForyUndoLogParser.lambda$static$0(ForyUndoLogParser.java:44) > at org.apache.seata.rm.datasource.undo.parser.ForyUndoLogParser.<clinit>(ForyUndoLogParser.java:33)
+   1  > at org.apache.seata.core.rpc.netty.AbstractNettyRemotingClient$MergedSendRunnable.run(AbstractNettyRemotingClient.java:590)
+   1  > at org.apache.seata.config.FileConfiguration$FileListener.onChangeEvent(FileConfiguration.java:420) > at org.apache.seata.config.ConfigurationChangeListener.lambda$onProcessEvent$0(ConfigurationChangeListener.java:66)
+
+## The class-loading lock holder: RUNNABLE but unmounted (no free carrier)
+#111 "" virtual RUNNABLE 2026-11-27T05:36:39.239489759Z
+    at java.base/java.util.zip.ZipFile$Source.get(Unknown Source)
+    at java.base/java.util.zip.ZipFile$CleanableResource.<init>(Unknown Source)
+    at java.base/java.util.zip.ZipFile.<init>(Unknown Source)
+    at java.base/java.util.zip.ZipFile.<init>(Unknown Source)
+    at java.base/java.util.jar.JarFile.<init>(Unknown Source)
+    at io.smallrye.common.io.jar.JarFiles.create(JarFiles.java:50)
+    at io.quarkus.bootstrap.runner.JarFileReference.syncLoadAcquiredJarFile(JarFileReference.java:192)
+    at io.quarkus.bootstrap.runner.JarFileReference.withJarFile(JarFileReference.java:152)
+    at io.quarkus.bootstrap.runner.JarResource.getResourceData(JarResource.java:65)
+    at io.quarkus.bootstrap.runner.RunnerClassLoader.loadClass(RunnerClassLoader.java:127)
+    at java.base/java.lang.ClassLoader.loadClass(Unknown Source)
+    - locked <org.drools.wiring.dynamic.DynamicProjectClassLoader@27de1202>
+    at org.drools.wiring.api.classloader.ProjectClassLoader.internalLoadClass(ProjectClassLoader.java:163)
+
+## Its waiter: Seata initialising its undo-log parsers on a virtual thread
+#109 "quarkus-virtual-thread-12" virtual BLOCKED 2026-11-27T05:36:39.231413800Z
+    at java.base/java.util.zip.ZipFile$CleanableResource.run(Unknown Source)
+    - waiting to lock <java.util.zip.ZipFile$Source@32460ebe>
+    at java.base/jdk.internal.ref.CleanerImpl$PhantomCleanableRef.performCleanup(Unknown Source)
+    at java.base/jdk.internal.ref.PhantomCleanable.clean(Unknown Source)
+    at java.base/java.util.zip.ZipFile$CleanableResource.clean(Unknown Source)
+    at java.base/java.util.zip.ZipFile.close(Unknown Source)
+    - locked <java.util.jar.JarFile@3d9a100>
+    at io.quarkus.bootstrap.runner.JarFileReference.closeJarResources(JarFileReference.java:94)

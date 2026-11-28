@@ -1,0 +1,17 @@
+# Carrier booking job throughput (k3d, 2 kernel pods, FastShip 1.1.0 Live, partner sandbox 20-80 ms per call)
+# Measured by counting Waybill.carrier_status in PostgreSQL while a backlog of ~76,000 Pending waybills drained.
+
+Before (serial: 25 waybills per tick and pod, both pods reading the same 25):
+  06:05 UTC  487 booked in the minute
+  06:06 UTC  554 booked in the minute          -> about 9 waybills/s for the whole cluster
+
+After (JobBatches: 200 per tick, 16 at once per pod, shuffled):
+  start      12,763 Booked | 76,271 Pending
+  +120 s     27,990 Booked | 61,044 Pending     -> 126 waybills/s for the whole cluster
+
+After the per-pod share (JobBatches.share), the rollout scenario promoted fastship 1.0.0 and 1.1.0 with 0 errors and
+rolled back 1.2.0-bad in 6.1 s; see ../m1pro-10c-32g-k3d-rollout-20261127/rollout.md.
+
+Partner sandbox under 1/16/32 concurrent JDK HttpClient calls from a kernel pod (H.java, 40 calls per caller):
+  before (accept backlog 5, HTTP/1.0):  32 callers -> 30 "header parser received no bytes" + 26 "connect timed out"
+  after  (backlog 256, HTTP/1.1, TCP_NODELAY): 32 callers -> 1,280 ok, p50 51 ms, p99 85 ms, 0 errors

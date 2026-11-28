@@ -142,11 +142,12 @@ class IsolatedJvmHostTest {
         IsolatedJvmHost host = new IsolatedJvmHost();
         LoadedPlugin p = host.load(TestPlugins.carrier("1.0.0", NO_NETWORK, "2s", 1,
                 "Thread.sleep(500); return new Booking(\"x\", \"t\", 0, \"\", \"\");"));
+        CarrierAdapter tenantA = adapter(p);
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<Booking> first = pool.submit(() -> adapter(p).book(PARCEL));
+            Future<Booking> first = pool.submit(() -> tenantA.book(PARCEL));
             while (p.inFlight() == 0) Thread.onSpinWait();
             long started = System.nanoTime();
-            PluginException e = assertThrows(PluginException.class, () -> adapter(p).book(PARCEL));
+            PluginException e = assertThrows(PluginException.class, () -> tenantA.book(PARCEL));
             assertEquals("rejected", e.reason());
             assertTrue((System.nanoTime() - started) / 1_000_000 < 100, "rejection queued instead of failing fast");
             assertEquals("t", first.get().tracking());
@@ -185,9 +186,54 @@ class IsolatedJvmHostTest {
         IsolatedJvmHost host = new IsolatedJvmHost();
         LoadedPlugin p = host.load(TestPlugins.carrier("1.2.0-bad", NO_NETWORK, "300ms", 4,
                 "if (s.zone().equals(\"Remote\")) throw new IllegalStateException(\"no route\"); return null;"));
+        CarrierAdapter view = adapter(p);
         for (int i = 0; i < 10; i++) {
-            assertEquals("failed", assertThrows(PluginException.class, () -> adapter(p).book(PARCEL)).reason());
+            assertEquals("failed", assertThrows(PluginException.class, () -> view.book(PARCEL)).reason());
         }
-        assertEquals("open", assertThrows(PluginException.class, () -> adapter(p).book(PARCEL)).reason());
+        assertEquals("open", assertThrows(PluginException.class, () -> view.book(PARCEL)).reason());
+    }
+
+    @Test
+    void oneTenantFillingTheBulkheadDoesNotRejectAnother() throws Exception {
+        IsolatedJvmHost host = new IsolatedJvmHost();
+        LoadedPlugin p = host.load(TestPlugins.carrier("1.0.0", NO_NETWORK, "2s", 1,
+                "Thread.sleep(400); return new Booking(\"x\", \"t\", 0, \"\", \"\");"));
+        CarrierAdapter tenantA = adapter(p);   // the rollout keeps one view per tenant and release
+        CarrierAdapter tenantB = adapter(p);
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<Booking> busy = pool.submit(() -> tenantA.book(PARCEL));
+            while (p.inFlight() == 0) Thread.onSpinWait();
+            assertEquals("rejected", assertThrows(PluginException.class, () -> tenantA.book(PARCEL)).reason());
+            assertEquals("t", tenantB.book(PARCEL).tracking(), "tenant B was rejected by tenant A's load");
+            assertEquals("t", busy.get().tracking());
+        }
+    }
+
+    @Test
+    void oneTenantOpeningTheBreakerDoesNotOpenItForAnother() {
+        IsolatedJvmHost host = new IsolatedJvmHost();
+        LoadedPlugin p = host.load(TestPlugins.carrier("1.0.0", NO_NETWORK, "300ms", 4,
+                "if (s.zone().equals(\"Remote\")) throw new IllegalStateException(\"no route\"); return new Booking(\"x\", \"ok\", 0, \"\", \"\");"));
+        CarrierAdapter tenantA = adapter(p);
+        CarrierAdapter tenantB = adapter(p);
+        for (int i = 0; i < 10; i++) assertThrows(PluginException.class, () -> tenantA.book(PARCEL));
+        assertEquals("open", assertThrows(PluginException.class, () -> tenantA.book(PARCEL)).reason());
+        Shipment local = new Shipment("WB-3", "ORD-3", "CUS-2", "Same city", "Standard", 1, 0);
+        assertEquals("ok", tenantB.book(local).tracking());
+    }
+
+    @Test
+    void aJarThatInflatesPastTheCapIsRefusedWhileReading() throws Exception {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.util.jar.JarOutputStream jar = new java.util.jar.JarOutputStream(bytes)) {
+            jar.putNextEntry(new java.util.jar.JarEntry(PluginManifest.PATH));
+            jar.write("id: bomb\nversion: 1\ntier: isolated-jvm\nentrypoint: a.B\nspi: io.astra.spi.integration.CarrierAdapter\n".getBytes(StandardCharsets.UTF_8));
+            jar.putNextEntry(new java.util.jar.JarEntry("zeros.bin"));
+            byte[] mb = new byte[1 << 20];
+            for (long i = 0; i <= IsolatedJvmHost.MAX_EXPANDED_BYTES >> 20; i++) jar.write(mb);
+        }
+        assertTrue(bytes.size() < 1 << 20, "the test jar should be small compressed: " + bytes.size());
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> new IsolatedJvmHost().manifestOf(bytes.toByteArray()));
+        assertTrue(e.getMessage().contains("expands beyond"), e.getMessage());
     }
 }

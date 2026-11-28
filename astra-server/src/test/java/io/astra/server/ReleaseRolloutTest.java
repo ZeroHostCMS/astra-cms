@@ -161,6 +161,12 @@ class ReleaseRolloutTest {
         job.run();
         assertEquals("1.0.0 on pod-a", served(LOCAL, null), "tenant pin wins over live");
         assertEquals("1.1.0 on pod-a", served(LOCAL, "C009"), "customer pin wins over tenant pin");
+
+        // a customer pinned to the rolled-back build is not left without a carrier: the pin falls through
+        in().body("{\"slot\":\"test.carrier\",\"customer\":\"C010\",\"app_id\":\"test.carrier\",\"version\":\"1.2.0-bad\"}")
+                .post("/api/doc/AppPin").then().statusCode(201);
+        job.run();
+        assertEquals("1.0.0 on pod-a", served(LOCAL, "C010"), "a customer pin that serves nothing falls through to the tenant pin");
     }
 
     @Test
