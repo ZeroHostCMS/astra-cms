@@ -245,7 +245,7 @@ khi nâng cấp, hay mức độ sẵn sàng cho production. Những điều đ�
 - **Bạn đang đánh giá cái gì.** Một lát cắt mỏng chạy từ đầu đến cuối: DocType engine, hook, vòng đời,
   sổ cái, overlay, sandbox Wasm, MCP, CDC, Seata, Keycloak, hai pod kernel. Mục
   [Trạng thái dự án](../../README.vi.md#trạng-thái-dự-án) trong README là nguồn chuẩn về thứ đang chạy;
-  phần còn lại của README là kiến trúc mục tiêu.
+  các trang trong [docs/blueprint](../blueprint/README.vi.md) là kiến trúc mục tiêu.
 - **Chi phí vận hành.** Bảy pod cho một môi trường demo, trong đó Keycloak, Seata và worker CDC mỗi thứ
   là một hệ thống phải vá và giám sát. Nếu bạn không cần giao dịch phân tán hay bản replica để đọc, đó là
   chi phí không đem lại lợi ích; kernel chỉ dùng Seata khi một DocType khai báo `transaction: global` và

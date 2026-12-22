@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/ZeroHostCMS/astra-cms/security/advisories/new
+    about: Report security problems privately. Do not open a public issue.
+  - name: Documentation
+    url: https://github.com/ZeroHostCMS/astra-cms/blob/main/docs/README.md
+    about: What runs today, the demo videos, deep-dive articles and the target design.

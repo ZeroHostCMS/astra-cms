@@ -1,0 +1,61 @@
+name: Bug report
+description: Something in the running code does not behave as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Do not use this form for security problems: follow SECURITY.md instead.
+        Pages under docs/blueprint describe target design; code samples there not compiling is expected.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Commands or requests, starting from a clean checkout if you can.
+      render: shell
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - DocType engine (astra-doctype)
+        - Kernel and tenancy (astra-kernel)
+        - Plugin host and releases (astra-plugin-host)
+        - MCP server (astra-ai)
+        - Identity (astra-iam)
+        - Transactions (astra-tx-seata)
+        - CDC worker (astra-cdc-rust)
+        - An app (astra-apps)
+        - Desk UI
+        - Deploy and scripts
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: Output of `git rev-parse --short HEAD`
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, JDK version, Docker version, and how you ran it (tests, `make dev`, or `make k3d-up`)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant output. Remove tokens, passwords and personal data first.
+      render: shell

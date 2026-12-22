@@ -10,7 +10,7 @@
 
 > [!WARNING]
 > **Mọi thứ gắn nhãn "Đang phát triển" trong bài này đều chưa được xây.** Đó là thiết kế mục tiêu lấy từ
-> [use-case-01.md](../use-case-01.md) và [lộ trình trong README](../../README.vi.md#lộ-trình). Không video nào trình
+> [use-case-01.md](../use-case-01.md) và [lộ trình](../roadmap.vi.md). Không video nào trình
 > diễn chúng, và không đoạn code nào bên dưới hiện thực chúng. Các trích đoạn code trong bài lấy từ những thành phần
 > **đang chạy hôm nay**; chúng được đưa ra vì đó chính là chỗ các mảnh còn thiếu sẽ gắn vào.
 
@@ -295,7 +295,7 @@ make demo-express SCENES=8`. Kết quả mong đợi của từng cảnh đượ
 ## Nói đúng
 
 - Mọi hạng mục gắn nhãn **Đang phát triển** đều chưa được xây. Mô tả về chúng lấy từ [use-case-01.md](../use-case-01.md)
-  và [README](../../README.vi.md#lộ-trình), và có thể thay đổi khi bắt tay vào làm.
+  và [lộ trình](../roadmap.vi.md), và có thể thay đổi khi bắt tay vào làm.
 - Bảng trong video bao quát các khoảng trống chính, không phải mọi giới hạn. Danh sách đầy đủ của từng cơ chế nằm ở mục
   "Nói đúng" của video tương ứng trong [demo-video-series.md](../demo-video-series.md).
 - Các hạng mục "Đang chạy" là lát cắt mỏng: đủ để chứng minh cơ chế, không phải toàn bộ phạm vi của use case.
@@ -320,5 +320,5 @@ make demo-express SCENES=8`. Kết quả mong đợi của từng cảnh đượ
 
 - Trước: [Video 17 · Seata: một lần submit, ba tài nguyên](./17-seata.vi.md). Tiếp: [Video 19 · HRM: nhân sự và tiền lương](./19-hrm.vi.md).
 - Các lát cắt module mà lộ trình này xây tiếp: [Video 19 · HRM](./19-hrm.vi.md), [Video 20 · STMS](./20-stms.vi.md), [Video 21 · SAML SSO và SCIM](./21-sso.vi.md).
-- Thiết kế mục tiêu: [use-case-01.md](../use-case-01.md) (tiếng Việt; các module có ghi chú trạng thái ở chỗ đã có lát cắt chạy), [lộ trình trong README](../../README.vi.md#lộ-trình), [trạng thái dự án trong README](../../README.vi.md#trạng-thái-dự-án), lập luận thiết kế trong [explain.md](../explain.md).
+- Thiết kế mục tiêu: [use-case-01.md](../use-case-01.md) (tiếng Việt; các module có ghi chú trạng thái ở chỗ đã có lát cắt chạy), [lộ trình](../roadmap.vi.md), [trạng thái dự án trong README](../../README.vi.md#trạng-thái-dự-án), lập luận thiết kế trong [explain.md](../explain.md).
 - Các điểm nối đang chạy được trích ở trên: [`V3__ledger.sql`](../../astra-doctype/src/main/resources/db/migration/V3__ledger.sql), [`WasmSandbox`](../../astra-plugin-host/src/main/java/io/astra/pluginhost/WasmSandbox.java), [`astra-cdc-rust/src/main.rs`](../../astra-cdc-rust/src/main.rs), [`LlmClient`](../../astra-apps/stms/src/main/java/io/astra/apps/stms/copilot/LlmClient.java).

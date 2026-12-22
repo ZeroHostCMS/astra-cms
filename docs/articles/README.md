@@ -4,7 +4,7 @@ One article per demo video, written for developers and technical leaders. Each a
 video proves, how the mechanism works with code quoted from this repository, a real-world example, the trade-offs a
 technical leader should weigh, how to run it yourself, what is not built yet, and diagrams that explain the idea.
 
-The videos are listed in the [README](../../README.md#demo-videos); the scene-by-scene scripts are in
+The videos are listed in the [demo videos page](../demo-videos.md); the scene-by-scene scripts are in
 [demo-video-series.en.md](../demo-video-series.en.md). Bản tiếng Việt: [README.vi.md](./README.vi.md).
 
 ## Figures

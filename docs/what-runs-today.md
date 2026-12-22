@@ -1,0 +1,58 @@
+# What Runs Today
+
+Requirements: JDK 25, Docker Desktop, `kubectl`, and `k3d` (k3s in Docker). The Maven wrapper is included.
+
+```bash
+# Tests: starts a throwaway PostgreSQL via Dev Services and proves tenant isolation end to end
+./mvnw -pl astra-server -am test
+
+# Option A: local dev with live reload (PostgreSQL + Redis + Keycloak on :8180 via Docker Compose)
+make infra-up && make dev
+
+# Option B: local Kubernetes (k3d: 2 kernel pods, PostgreSQL, Redis, Keycloak, Seata, Rust CDC worker, Traefik ingress)
+make k3d-up          # API on http://localhost:8080/api, login page under /auth (ASTRA_PUBLIC_URL to change)
+make demo            # two tenants, hooks, naming series, row-level security, validation
+make demo-iam        # sign-in, tenant roles, permissions, member provisioning, self-join
+make k3d-down
+
+# Astra Express: the courier demo from docs/use-case-01.md (full feature set on Option B; scripts need Bash 5)
+make demo-seed       # two tenants of orders, waybills, tickets, ledger and overlays, through the REST API
+open http://localhost:8080/desk/                  # metadata-driven Desk UI (+ /desk/compare.html)
+make demo-express    # 15 scenes, one per video; SCENES="4 5" PAUSE=0 to pick and skip pauses
+make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM (Videos 19–21)
+make demo-tiers      # Video 22: plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
+scripts/mcp-claude.sh tuan saigon-express          # register Astra's MCP server with Claude Code
+
+# Benchmarks of the plugin tiers (docs/benchmark.md)
+scripts/bench/plugin-tiers/run-jvm.sh              # in-process: cost per tier, pricing layers, hot swap, leaks (no Docker)
+scripts/bench/plugin-tiers/run-cluster.sh          # on k3d: orders/s through layered pricing, rollouts under traffic
+```
+
+What the demo exercises, all from real code in this repository:
+
+| Mechanism | Where |
+| --- | --- |
+| Tenant resolved from `X-Astra-Tenant` or subdomain, bound in a `ScopedValue`, never a parameter | `astra-kernel` `TenantResolverFilter`, `astra-spi` `TenantContext` |
+| Row-level security on every statement via a transaction-local setting; kernel refuses to start as a superuser or `BYPASSRLS` role | `astra-doctype` `DocumentStore`, `RowLevelSecurityGuard`, Flyway `V1__astra_doc.sql` |
+| DocType loaded from app YAML, validated, served at `/api/doc/{doctype}` and `/api/doctype` | `astra-doctype` registry and resources |
+| Cluster-safe, per-tenant naming series (`ART-00001`): gap-free, or block-allocated with `gapless: false` | `SeriesService` |
+| Tier 0 app contributing a DocType and a lifecycle hook through `astra-spi` only | `astra-apps/cms` |
+| Virtual threads per request (`@RunOnVirtualThread`), Quarkus 3.39 on JDK 25 | `DocResource`, `astra-server` |
+| Sign-in through Keycloak 26 with the Astra login theme (vi/en); bearer tokens verified by the server; tenant roles from Keycloak groups `/tenants/<tenant>/<role>`; tenant admins provision members and public users self-join | `astra-iam`, `deploy/keycloak`, [docs/iam-mobile-integration.md](iam-mobile-integration.md) |
+| DocType permission rules per tenant role (`read`, `create`, `write`, `if-owner`), enforced by the generated API | `DocPermissions`, `article.doctype.yaml` |
+| Submittable lifecycle (draft → submitted → cancelled → amend) with hooks that write other documents in the same transaction | `DocumentStore.submit/cancel/amend`, `DocumentService`, `astra-apps/express` |
+| `projected: true` fields become online expression indexes (`CREATE INDEX CONCURRENTLY`) on the leakproof `astra_field` accessor, so list filters use them under row-level security; `projected: materialised` adds a typed column for range filters (`field__gt`, `__lt`) | `ProjectionIndexer`, `MaterialisedProjections`, `GET /api/doctype/{name}/projections` |
+| Link fields validated inside the tenant; read-only fields owned by hooks; dated series (`ORD-.YYYYMMDD.-.#######`) | `DocumentStore`, `DocumentValidator`, `SeriesService` |
+| Desk UI generated from DocType metadata, with an API inspector and a two-tenant compare view | `astra-server` `META-INF/resources/desk` |
+| Append-only ledger (trigger-enforced), monthly partitions, balanced double entry, reversals; maker/checker (segregation of duties) on submit | `V3__ledger.sql`, `LedgerStore`, `GeneralLedger` SPI, `DocPermissions` |
+| Per-tenant DocType overlays applied at runtime, without a restart | `Overlays`, `DocTypeOverlays`, `tenants/*/overlays` |
+| Tier 2 sandbox: tenant WebAssembly (Rust-built) on Chicory with memory cap and deadline | `astra-plugin-host`, `astra-apps/express/wasm` |
+| MCP server (Streamable HTTP) with the caller's token, tenant and permissions; `pii` fields masked; app-contributed tools | `astra-ai`, `McpTool` SPI |
+| Rust CDC worker decoding `pgoutput` into replica tables; Sync-Aware LSN (`X-Tx-LSN`, `X-Required-LSN` → `202 Sync Pending`) | `astra-cdc-rust`, `SyncAwareLsnFilter`, `ReplicaResource` |
+| Apache Seata 2.6 global transactions: AT branch on a module schema, TCC branch on Redis, kernel commits last | `astra-tx-seata`, `OrderCreditHook`, `PickupCapacity` |
+| HRM (HR and payroll) on Frappe HRMS concepts: attendance drives payment days, a Payroll Entry computes salary slips in parallel on virtual threads, the courier KPI bonus is tenant Wasm, and submit posts one accrual voucher through `GeneralLedger` in the same transaction | `astra-apps/hrm`, `PayrollEntryHook`, `SalaryCalculator` |
+| STMS: vehicle routing with Timefold Solver (capacity and time windows as hard constraints), re-solving on live events, MCP tools and a dispatch copilot (the language model is a scripted mock for the demo; the solver and tools are real) | `astra-apps/stms`, `RoutePlanner`, `Replanner`, `DispatchCopilot` |
+| SAML 2.0 SSO through Keycloak brokering (signed assertions, IdP groups become tenant roles) and per-tenant SCIM 2.0 Users/Groups at `/scim/v2`, with the tenant taken from the token | `deploy/keycloak/realm`, `astra-iam` `ScimResource`, `ScimDirectory` |
+| Tier 1 isolated-JVM plugins (a class loader per version that sees only the JDK and the SPI, bulkhead, `PartnerHttp` capability) and one release path for Tier 1, Tier 2 and rules: approval by an admin, canary by pod, automatic rollback, per-tenant and per-customer pins; prices as Drools rules that analysts edit (allowlist-checked), inherited by a customer's own Wasm pricing plugin | `astra-plugin-host` `jvm`, `rollout`; `astra-kernel` `rules`; `astra-apps/express-integrations`; `LayeredPricing` |
+
+Not in the thin slice yet: row-level permission conditions, signed artifacts and SBOM for releases, audit hash-chain, field encryption, Apache Doris, AI agents beyond MCP tools, and a full Desk (dashboards, reports). The [roadmap](roadmap.md) sequences them. The video series that walks through the demo is in [docs/demo-video-series.en.md](demo-video-series.en.md).

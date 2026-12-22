@@ -10,7 +10,7 @@
 
 > [!WARNING]
 > **Everything marked "In development" in this article is not built.** It is target design from
-> [use-case-01.md](../use-case-01.md) and the [README roadmap](../../README.md#roadmap). No video demonstrates it, and no
+> [use-case-01.md](../use-case-01.md) and the [roadmap](../roadmap.md). No video demonstrates it, and no
 > code sample below implements it. Code excerpts in this article are taken from components that **run today**; they are
 > shown because they are the places where the missing pieces are meant to attach.
 
@@ -292,7 +292,7 @@ make demo-express SCENES=8`. Each scene's expected output is described in its ar
 ## To be accurate
 
 - Every item marked **In development** is not built. Descriptions of it come from [use-case-01.md](../use-case-01.md)
-  and the [README](../../README.md#roadmap) and may change as the work is done.
+  and the [roadmap](../roadmap.md) and may change as the work is done.
 - The video's table covers the main gaps, not every limit. The full list for each mechanism is in that video's "To be
   accurate" section in [demo-video-series.en.md](../demo-video-series.en.md).
 - The "Running" items are thin slices: enough to prove the mechanism, not the full scope of the use case.
@@ -317,5 +317,5 @@ make demo-express SCENES=8`. Each scene's expected output is described in its ar
 
 - Previous: [Video 17 · Seata: one submit, three resources](./17-seata.md). Next: [Video 19 · HRM: attendance and payroll](./19-hrm.md).
 - Module slices this roadmap builds on: [Video 19 · HRM](./19-hrm.md), [Video 20 · STMS](./20-stms.md), [Video 21 · SAML SSO and SCIM](./21-sso.md).
-- Target design: [use-case-01.md](../use-case-01.md) (Vietnamese; modules carry status notes where a slice runs), [README roadmap](../../README.md#roadmap), [README project status](../../README.md#project-status), design reasoning in [explain.en.md](../explain.en.md).
+- Target design: [use-case-01.md](../use-case-01.md) (Vietnamese; modules carry status notes where a slice runs), [roadmap](../roadmap.md), [README project status](../../README.md#project-status), design reasoning in [explain.en.md](../explain.en.md).
 - Running seams quoted above: [`V3__ledger.sql`](../../astra-doctype/src/main/resources/db/migration/V3__ledger.sql), [`WasmSandbox`](../../astra-plugin-host/src/main/java/io/astra/pluginhost/WasmSandbox.java), [`astra-cdc-rust/src/main.rs`](../../astra-cdc-rust/src/main.rs), [`LlmClient`](../../astra-apps/stms/src/main/java/io/astra/apps/stms/copilot/LlmClient.java).

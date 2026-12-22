@@ -1,0 +1,39 @@
+name: Feature request or use case
+description: Propose a capability, or describe a real scenario Astra CMS should handle
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem or use case
+      description: Who needs this and what are they trying to do? A real scenario is more useful than a feature name.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: If you have a design in mind, describe it. Say which extension point, DocType or plugin tier it would touch.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and prior art
+      description: Other approaches you considered, or how another project solves this. Do not paste GPL-licensed code.
+  - type: dropdown
+    id: loop
+    attributes:
+      label: Which part of the change loop does this affect?
+      options:
+        - Agents understanding the business (MCP, tools)
+        - Creating a capability (DocTypes, rules, plugins)
+        - Testing a change
+        - Human approval
+        - Shipping and rollback
+        - Audit and compliance
+        - Something else
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to work on this

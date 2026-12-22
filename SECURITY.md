@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Astra has not had a release yet. Security fixes land on the `main` branch only.
+Astra CMS has not had a release yet. Security fixes land on the `main` branch only.
 
 ## Reporting a vulnerability
 

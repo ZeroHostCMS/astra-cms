@@ -1,15 +1,23 @@
-# Contributing to Astra
+# Contributing to Astra CMS
 
-Thank you for your interest in Astra. The project is early: the most useful contributions are design challenges and real use cases, as described in the [README](README.md#contributing), as well as fixes to the running thin slice.
+Thank you for your interest in Astra CMS. The project is pre-release, so the most useful contributions are real use cases that stress continuous change, challenges to the design, and fixes to the code that runs today.
+
+Astra CMS is built for a loop of agent-proposed, tested, human-approved change, and this repository works the same way. Contributions written with AI agents are welcome. A person is responsible for every pull request.
+
+## Ways to contribute
+
+- **Report a bug** in the running code with the [bug report form](https://github.com/ZeroHostCMS/astra-cms/issues/new?template=bug_report.yml).
+- **Propose a feature or a use case** with the [feature request form](https://github.com/ZeroHostCMS/astra-cms/issues/new?template=feature_request.yml). Real content, back-office and ERP scenarios are especially useful.
+- **Challenge the design.** The [blueprint](docs/blueprint/README.md) is a target, not a decision already made. Open an issue that names the page and the claim you disagree with. Prior art and benchmarks on Seata with Quarkus, Chicory sandboxing, JSONB projections at scale, ledger partitioning and MCP server patterns are welcome.
+- **Improve the documentation.** English and Vietnamese pages are kept in step; see [Documentation](#documentation).
 
 ## Clean-room rule
 
-Astra is inspired by Frappe Framework and ERPNext but shares no code with them. **Do not copy code, schema, fixtures or UI assets from ERPNext (GPL-3.0) or any other GPL project.** Frappe concepts may be referenced; implementations must be original.
+Astra is inspired by Frappe Framework and ERPNext but shares no code with them. **Do not copy code, schema, fixtures or UI assets from ERPNext (GPL-3.0) or any other GPL project.** Frappe concepts may be referenced; implementations must be original. This applies equally to code an AI model produces for you: if you cannot say where it came from, do not submit it.
 
 ## Development setup
 
-Requirements: JDK 25, Docker, and for the Kubernetes demo `kubectl` and `k3d`. The Maven wrapper is included. For the
-benchmarks and demo scripts: Bash 5, `jq` and `k6`.
+Requirements: JDK 25 and Docker. The Kubernetes demo also needs `kubectl` and `k3d`. The benchmarks and demo scripts need Bash 5, `jq` and `k6`. The Maven wrapper is included.
 
 ```bash
 ./mvnw test                          # every module (PostgreSQL, Redis and Seata via Dev Services)
@@ -17,7 +25,7 @@ make infra-up && make dev            # local dev with live reload
 make k3d-up && make demo-seed        # the two-pod cluster the demos and the cluster benchmark run on
 ```
 
-See [Run the thin slice today](README.md#run-the-thin-slice-today) for the full demo stack.
+Every demo command is listed in [docs/what-runs-today.md](docs/what-runs-today.md). The rules every change must keep are in [AGENTS.md](AGENTS.md), which is written for coding agents and is just as useful for people.
 
 ## Where things are
 
@@ -62,11 +70,26 @@ For a pull request that touches `astra-plugin-host`, `astra-kernel/rules`, `astr
 
 1. Open an issue first for anything larger than a small fix, so the design can be discussed.
 2. Keep each pull request focused on one change, and add or update tests for the behaviour you touch.
-3. Make sure `./mvnw test` passes (and the sample plugin build, if you changed `astra-spi`).
+3. Make sure `./mvnw test` passes (and the sample plugin build, if you changed `astra-spi`). Do not weaken or skip a test to make it pass.
 4. Write commit messages in the [Conventional Commits](https://www.conventionalcommits.org/) format, for example `fix(doctype): reject Links across tenants`.
 5. Business apps talk to the platform only through `astra-spi`; do not depend on kernel internals from `astra-apps/*`.
+6. Describe status honestly. If a document says something runs, it must run from this repository; target design belongs under `docs/blueprint`.
 
 By contributing you agree that your work is released under the [MIT License](LICENSE).
+
+## AI-assisted contributions
+
+- You may use any coding agent. Point it at [AGENTS.md](AGENTS.md) first.
+- Read and understand the change before you open the pull request. You answer review comments, not the agent.
+- Say in the pull request description which parts an agent wrote, so reviewers know where to look harder.
+- Run the tests yourself. A change that an agent reports as passing still has to pass on your machine.
+- Never paste secrets, tokens or customer data into a prompt or a pull request.
+
+## Documentation
+
+- The root [README](README.md) stays short. Long-form material lives in [`docs/`](docs/README.md).
+- A page that exists in both languages uses `name.md` for English and `name.vi.md` for Vietnamese. Change both in the same pull request, or say in the description which one still needs translating.
+- Follow the [brand guide](docs/brand.md) for names and descriptions.
 
 ## Security
 
@@ -74,4 +97,4 @@ Do not report vulnerabilities in public issues. See [SECURITY.md](SECURITY.md).
 
 ## Code of conduct
 
-This project follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).

@@ -244,8 +244,8 @@ behaviour, or production hardening. Those need their own tests.
 
 - **What you are evaluating.** A thin slice that runs end to end: DocType engine, hooks, lifecycle,
   ledger, overlays, Wasm sandbox, MCP, CDC, Seata, Keycloak, two kernel pods. The README's
-  [Project Status](../../README.md#project-status) is the authority on what runs; the rest of the README
-  is target architecture.
+  [Project Status](../../README.md#project-status) is the authority on what runs; the pages under
+  [docs/blueprint](../blueprint/README.md) are target architecture.
 - **Operational footprint.** Seven pods for one demo environment, with Keycloak, Seata and a CDC worker
   each being a system to patch and monitor. If you do not need distributed transactions or a read replica,
   that is cost without benefit; the kernel uses Seata only when a DocType declares `transaction: global`

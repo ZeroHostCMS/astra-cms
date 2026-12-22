@@ -4,7 +4,7 @@ Mỗi video demo có một bài viết dành cho developer và tech lead. Mỗi 
 cơ chế hoạt động kèm code trích từ chính repository này, một ví dụ thực tế, các đánh đổi mà tech lead cần cân nhắc,
 cách tự chạy thử, phần nào chưa làm, và hình minh hoạ ý tưởng.
 
-Danh sách video nằm trong [README](../../README.vi.md#video-demo); kịch bản từng cảnh nằm trong
+Danh sách video nằm trong [trang video demo](../demo-videos.vi.md); kịch bản từng cảnh nằm trong
 [demo-video-series.md](../demo-video-series.md). English version: [README.md](./README.md).
 
 ## Hình minh hoạ
