@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Scene-by-scene terminal demo of Astra Express (docs/demo-video-series.md). Each scene matches one video.
+# Scene-by-scene terminal demo of Astra Express (docs/tour.md).
 #   scripts/demo-express.sh [BASE] [SCENE...]     e.g. scripts/demo-express.sh http://localhost:8080 3 4
 # PAUSE=0 runs without waiting for Enter. Run scripts/demo-seed.sh first.
 # Bash 5 is required (associative arrays, EPOCHSECONDS); macOS ships 3.2, Homebrew has the current one.

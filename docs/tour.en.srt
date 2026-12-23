@@ -1,0 +1,407 @@
+1
+00:00:00,650 --> 00:00:03,811
+Most software is at its best on the day it ships.
+
+2
+00:00:03,811 --> 00:00:07,038
+Then the business changes, and the software waits.
+
+3
+00:00:07,440 --> 00:00:09,980
+Astra CMS is built to keep changing.
+
+4
+00:00:09,980 --> 00:00:13,791
+AI agents propose, tests check, and a person approves.
+
+5
+00:00:14,190 --> 00:00:19,307
+Here is the whole platform in one video, on real screens from the running demo.
+
+6
+00:00:20,716 --> 00:00:22,731
+It starts with one YAML file.
+
+7
+00:00:22,731 --> 00:00:28,567
+This is a complete content type, with its fields, its numbering and its permissions.
+
+8
+00:00:28,966 --> 00:00:33,807
+From a file like this, Astra generates the form, the list, the REST API,
+
+9
+00:00:33,807 --> 00:00:35,891
+the validation and the indexes.
+
+10
+00:00:36,296 --> 00:00:41,770
+Nobody drew this order form by hand, and adding a field needs no database migration.
+
+11
+00:00:43,183 --> 00:00:46,245
+Business rules are small hooks in plain Java.
+
+12
+00:00:46,245 --> 00:00:51,145
+Here the phone number and the weight are wrong, so the order is refused,
+
+13
+00:00:51,145 --> 00:00:52,915
+with both reasons at once.
+
+14
+00:00:53,313 --> 00:00:57,883
+With valid data, a hook sets the shipping fee, and the order is saved.
+
+15
+00:00:57,883 --> 00:01:01,605
+The same rule runs for the screen, the API, and an agent.
+
+16
+00:01:03,016 --> 00:01:04,910
+Every document has a life.
+
+17
+00:01:04,910 --> 00:01:06,658
+Submit it, and it locks.
+
+18
+00:01:07,056 --> 00:01:12,257
+The delivery record and the ledger entry are written in the same transaction,
+
+19
+00:01:12,257 --> 00:01:14,215
+so nothing is left half done.
+
+20
+00:01:14,616 --> 00:01:16,938
+Cancel it, and nothing is deleted.
+
+21
+00:01:16,938 --> 00:01:20,078
+Astra posts a reversal, and the history stays.
+
+22
+00:01:21,483 --> 00:01:25,086
+The delivery team scans every parcel along its route.
+
+23
+00:01:25,483 --> 00:01:27,229
+A step cannot be skipped.
+
+24
+00:01:27,229 --> 00:01:31,838
+A parcel that was only just created cannot be marked as delivered.
+
+25
+00:01:32,243 --> 00:01:35,241
+And when a customer reports a broken parcel,
+
+26
+00:01:35,241 --> 00:01:40,692
+a hook raises the ticket to high priority, and sets a deadline for the next day.
+
+27
+00:01:42,083 --> 00:01:44,438
+One server holds many companies.
+
+28
+00:01:44,438 --> 00:01:47,456
+The address and the screens are the same.
+
+29
+00:01:47,456 --> 00:01:48,634
+The data is not.
+
+30
+00:01:49,033 --> 00:01:51,533
+PostgreSQL itself enforces that line.
+
+31
+00:01:51,533 --> 00:01:55,114
+If no company is set, the application sees zero rows.
+
+32
+00:01:55,513 --> 00:02:01,169
+And if somebody starts Astra with a database superuser, who could bypass that rule,
+
+33
+00:02:01,169 --> 00:02:02,396
+it refuses to run.
+
+34
+00:02:03,816 --> 00:02:09,533
+People sign in through Keycloak, or with their own company's account, over SAML.
+
+35
+00:02:09,936 --> 00:02:12,871
+Roles then decide what each person may do.
+
+36
+00:02:12,871 --> 00:02:17,972
+This accountant prepared a payment, so the same person cannot approve it.
+
+37
+00:02:18,366 --> 00:02:19,926
+A second accountant can.
+
+38
+00:02:21,316 --> 00:02:25,110
+Money goes into a double entry ledger that only ever grows.
+
+39
+00:02:25,506 --> 00:02:29,076
+Try to change an old line, and the database refuses.
+
+40
+00:02:29,076 --> 00:02:31,478
+A correction is always a new entry.
+
+41
+00:02:32,883 --> 00:02:38,282
+AI agents connect through a built-in MCP server, with the token of a real user.
+
+42
+00:02:38,282 --> 00:02:42,998
+They get that user's company, data and permissions, and nothing more.
+
+43
+00:02:43,403 --> 00:02:46,606
+Personal data is masked before the model sees it.
+
+44
+00:02:47,003 --> 00:02:51,505
+This user cannot create orders, so the agent cannot create them either.
+
+45
+00:02:52,916 --> 00:02:54,051
+Now a real task.
+
+46
+00:02:54,051 --> 00:02:57,102
+A customer has signed a new price contract,
+
+47
+00:02:57,102 --> 00:03:00,010
+and Claude Code is asked to implement it.
+
+48
+00:03:00,406 --> 00:03:03,480
+It reads the contract, writes a small plugin,
+
+49
+00:03:03,480 --> 00:03:07,714
+and tests it on one thousand four hundred and ten past orders.
+
+50
+00:03:08,116 --> 00:03:09,810
+Then it proposes a release.
+
+51
+00:03:10,216 --> 00:03:14,240
+When it tries to approve that release itself, the answer is no.
+
+52
+00:03:15,650 --> 00:03:17,665
+Approval belongs to a person.
+
+53
+00:03:17,665 --> 00:03:23,227
+The administrator sees who wrote the change, who it is for, and the test result.
+
+54
+00:03:23,630 --> 00:03:27,613
+One click, and the plugin is live, for that one customer only.
+
+55
+00:03:29,016 --> 00:03:31,342
+But what if the approver is wrong?
+
+56
+00:03:31,342 --> 00:03:33,668
+This version is faulty on purpose.
+
+57
+00:03:33,668 --> 00:03:35,583
+It starts on one pod of two.
+
+58
+00:03:35,986 --> 00:03:38,986
+It tries to remove a price line that is locked.
+
+59
+00:03:38,986 --> 00:03:42,178
+One call in six fails, and that is over the limit.
+
+60
+00:03:42,576 --> 00:03:46,768
+So the release rolls back on its own, and not one order fails.
+
+61
+00:03:49,016 --> 00:03:52,303
+Where code runs depends on how much we trust it.
+
+62
+00:03:52,303 --> 00:03:57,508
+Tier zero is the core, together with price rules that analysts edit as data.
+
+63
+00:03:57,906 --> 00:04:02,157
+Tier one is for integrations, such as carriers and tax invoices.
+
+64
+00:04:02,157 --> 00:04:05,411
+Each one is isolated behind its own class loader.
+
+65
+00:04:05,816 --> 00:04:09,659
+Tier two is a WebAssembly sandbox, for customers and AI.
+
+66
+00:04:09,659 --> 00:04:13,638
+It has no files, no network, and a deadline on every call.
+
+67
+00:04:15,050 --> 00:04:17,429
+Each company can shape the same app.
+
+68
+00:04:17,429 --> 00:04:20,933
+An administrator adds a field, for this company only.
+
+69
+00:04:21,329 --> 00:04:26,308
+The field appears at once, with no restart, and no separate copy of the code.
+
+70
+00:04:26,710 --> 00:04:31,835
+Side by side, the two companies now have different forms, from the same code.
+
+71
+00:04:33,250 --> 00:04:36,812
+Language, time and money belong to each company too.
+
+72
+00:04:36,812 --> 00:04:42,225
+The same mistake is explained in English or in Vietnamese, with one error code.
+
+73
+00:04:42,630 --> 00:04:46,451
+At the same moment, two companies book on two different dates.
+
+74
+00:04:46,850 --> 00:04:51,614
+And a dollar order is kept in dollars, and in the company's own currency,
+
+75
+00:04:51,614 --> 00:04:53,115
+at the rate of the day.
+
+76
+00:04:54,516 --> 00:04:57,239
+Whole applications run on this platform.
+
+77
+00:04:57,239 --> 00:05:00,301
+In payroll, attendance sets the working days,
+
+78
+00:05:00,301 --> 00:05:03,568
+and the salary slips are calculated in parallel.
+
+79
+00:05:03,966 --> 00:05:08,915
+With one submit, the salary slips and the ledger entry are saved together.
+
+80
+00:05:10,316 --> 00:05:14,853
+The dispatch app plans the routes of every vehicle, with a real solver.
+
+81
+00:05:15,256 --> 00:05:19,274
+When a van breaks down, its ten stops move to another vehicle,
+
+82
+00:05:19,274 --> 00:05:20,700
+in just over a second.
+
+83
+00:05:21,096 --> 00:05:24,012
+The chat model on this screen is simulated.
+
+84
+00:05:24,012 --> 00:05:26,520
+The solver, and its results, are not.
+
+85
+00:05:27,916 --> 00:05:30,274
+Some work crosses several systems.
+
+86
+00:05:30,274 --> 00:05:34,573
+This order is over the customer's credit limit, so the credit,
+
+87
+00:05:34,573 --> 00:05:38,248
+the pickup slot and the documents all stay unchanged.
+
+88
+00:05:38,646 --> 00:05:42,820
+A worker written in Rust copies every change to read replicas.
+
+89
+00:05:42,820 --> 00:05:45,446
+Here, it is thirty milliseconds behind.
+
+90
+00:05:46,850 --> 00:05:48,522
+Astra runs on Kubernetes.
+
+91
+00:05:48,522 --> 00:05:52,671
+We changed it under load, with four releases, one of them bad,
+
+92
+00:05:52,671 --> 00:05:54,477
+and a restart of both pods.
+
+93
+00:05:54,477 --> 00:05:58,492
+All one thousand six hundred and ninety orders went through.
+
+94
+00:05:58,890 --> 00:06:04,228
+And behind it are two hundred and forty-six tests, against a real PostgreSQL.
+
+95
+00:06:05,616 --> 00:06:08,387
+To be accurate, Astra CMS is pre-release.
+
+96
+00:06:08,786 --> 00:06:13,531
+The content app is still small, and the Desk is not fully translated.
+
+97
+00:06:13,531 --> 00:06:18,757
+Signed releases, and a tamper-evident audit trail, are still on the roadmap.
+
+98
+00:06:20,150 --> 00:06:21,584
+Agents propose.
+
+99
+00:06:21,584 --> 00:06:22,731
+Tests check.
+
+100
+00:06:22,731 --> 00:06:24,166
+People approve.
+
+101
+00:06:24,570 --> 00:06:27,866
+Astra CMS is open source, under the MIT license.
+
+102
+00:06:27,866 --> 00:06:31,301
+Get the code, start the demo, and try to break it.

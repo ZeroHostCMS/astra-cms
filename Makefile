@@ -51,7 +51,7 @@ demo-hrm:         ## HR and payroll scenes (attendance, payroll entry, slips, le
 demo-stms:        ## STMS routing demo (Timefold, live replanning, mock-LLM copilot); SCENES="3 4", PAUSE=0, STMS_DATE=YYYY-MM-DD
 	scripts/demo-stms.sh $(or $(BASE),http://localhost:8080) $(SCENES)
 
-demo-tiers:       ## video 22: plugin tiers 0/1/2 on k3d (T0 T0b T1a T1b T2a T2b); SCENES="T1a" picks scenes, PAUSE=0 runs straight through
+demo-tiers:       ## plugin tiers 0/1/2 on k3d (T0 T0b T1a T1b T2a T2b); SCENES="T1a" picks scenes, PAUSE=0 runs straight through
 	scripts/demo-tiers.sh $(or $(BASE),http://localhost:8080) $(SCENES)
 
 demo-traffic:     ## steady demo traffic with the serving pod per line; MODE=orders|ops RATE=4 DURATION=60

@@ -1,13 +1,5 @@
 # Roadmap
 
-<table>
-<tr><th colspan="2" align="left">Roadmap video: the rest of use-case-01 <sub>(1:36)</sub></th></tr>
-<tr>
-<td width="330"><a target="_blank" rel="noopener noreferrer" href="https://media.zerohostcms.com/astra-cms/astra-video-18-roadmap-en.mp4"><img src="video-thumbs/video-18-en.jpg" width="320" alt="Watch the roadmap video: the rest of use-case-01"></a></td>
-<td>What videos 1 to 17 and 19 to 21 already run for real (including HRM, STMS, SAML and SCIM) and what is still in development: multi-schema, Tier 1, streaming CDC, autonomous agents, audit hash-chain, field encryption.<br><a target="_blank" rel="noopener noreferrer" href="https://media.zerohostcms.com/astra-cms/astra-video-18-roadmap-en.mp4">▶ Watch</a> · <a href="articles/18-roadmap.md">Read the article</a></td>
-</tr>
-</table>
-
 **Done** (see [Run the thin slice today](what-runs-today.md)): tenancy with row-level security and a fail-closed guard, zero-DDL JSONB storage with generated REST and Desk, materialised projections for range filters, opt-in monthly partitioning, the submittable lifecycle, an append-only ledger, per-tenant overlays, a Tier 2 Wasm sandbox, an MCP server, a Rust CDC worker with Sync-Aware LSN, Seata AT + TCC, Keycloak with SAML SSO and SCIM, a Tier 1 thin slice with canary rollout by pod and automatic rollback, price rules as data (Drools), and two kernel pods on k3d.
 
 **Next:** signed artifacts and SBOM for releases, row-level permission conditions, the audit hash-chain, field encryption, streaming CDC and agents beyond MCP tools. The phases below sequence the full platform; the compliance work is a set of **profiles enabled over time**, not a single Phase 5 deliverable.

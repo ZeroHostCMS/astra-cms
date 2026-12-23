@@ -18,9 +18,9 @@ make k3d-down
 # Astra Express: the courier demo from docs/use-case-01.md (full feature set on Option B; scripts need Bash 5)
 make demo-seed       # two tenants of orders, waybills, tickets, ledger and overlays, through the REST API
 open http://localhost:8080/desk/                  # metadata-driven Desk UI (+ /desk/compare.html)
-make demo-express    # 15 scenes, one per video; SCENES="4 5" PAUSE=0 to pick and skip pauses
-make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM (Videos 19–21)
-make demo-tiers      # Video 22: plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
+make demo-express    # 15 scenes; SCENES="4 5" PAUSE=0 to pick and skip pauses
+make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM
+make demo-tiers      # plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
 scripts/mcp-claude.sh tuan saigon-express          # register Astra's MCP server with Claude Code
 
 # Benchmark plugin tiers (docs/benchmark.md)
@@ -55,4 +55,4 @@ Những gì demo kiểm chứng, tất cả từ code thật trong repository n�
 | SAML 2.0 SSO qua Keycloak brokering (assertion có chữ ký, nhóm của IdP thành role của tenant) và SCIM 2.0 Users/Groups theo tenant tại `/scim/v2`, tenant lấy từ token | `deploy/keycloak/realm`, `astra-iam` `ScimResource`, `ScimDirectory` |
 | Plugin Tier 1 JVM riêng (mỗi phiên bản một class loader chỉ thấy JDK và SPI, bulkhead, capability `PartnerHttp`) và một đường phát hành chung cho Tier 1, Tier 2 và luật: admin duyệt, canary theo pod, tự rollback, ghim theo tenant và theo khách; giá là luật Drools do BA sửa (kiểm theo danh sách cho phép), plugin giá Wasm riêng của khách kế thừa giá đó | `astra-plugin-host` `jvm`, `rollout`; `astra-kernel` `rules`; `astra-apps/express-integrations`; `LayeredPricing` |
 
-Chưa có trong lát cắt mỏng: điều kiện quyền theo dòng, chữ ký và SBOM cho release, audit hash-chain, mã hoá trường, Apache Doris, AI agent ngoài các tool MCP và Desk đầy đủ (dashboard, báo cáo). [Lộ trình](roadmap.vi.md) sắp thứ tự cho các phần này. Bộ kịch bản video đi qua bản demo nằm ở [docs/demo-video-series.md](demo-video-series.md).
+Chưa có trong lát cắt mỏng: điều kiện quyền theo dòng, chữ ký và SBOM cho release, audit hash-chain, mã hoá trường, Apache Doris, AI agent ngoài các tool MCP và Desk đầy đủ (dashboard, báo cáo). [Lộ trình](roadmap.vi.md) sắp thứ tự cho các phần này. [Tour](tour.md) giới thiệu bản demo trong một video (tiếng Anh).

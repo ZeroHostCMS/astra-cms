@@ -1,13 +1,5 @@
 # Lộ trình
 
-<table>
-<tr><th colspan="2" align="left">Video lộ trình: phần còn lại của use-case-01 <sub>(1:36)</sub></th></tr>
-<tr>
-<td width="330"><a target="_blank" rel="noopener noreferrer" href="https://media.zerohostcms.com/astra-cms/astra-video-18-roadmap-vi.mp4"><img src="video-thumbs/video-18.jpg" width="320" alt="Xem video lộ trình: phần còn lại của use-case-01"></a></td>
-<td>Những gì video 1–17 và 19–21 đã chạy thật (gồm HRM, STMS, SAML và SCIM) và những gì còn đang phát triển: multi-schema, Tier 1, streaming CDC, agent tự hành, audit hash-chain, mã hoá trường.<br><a target="_blank" rel="noopener noreferrer" href="https://media.zerohostcms.com/astra-cms/astra-video-18-roadmap-vi.mp4">▶ Xem video</a> · <a href="articles/18-roadmap.vi.md">Đọc bài viết</a></td>
-</tr>
-</table>
-
 **Đã xong** (xem [Chạy lát cắt mỏng ngay hôm nay](what-runs-today.vi.md)): tenancy với row-level security và guard fail-closed, lưu trữ JSONB zero-DDL kèm REST và Desk sinh tự động, projection materialised cho lọc khoảng, partition theo tháng (tuỳ chọn), vòng đời submittable, sổ cái append-only, overlay theo tenant, sandbox Wasm Tier 2, MCP server, worker CDC Rust với Sync-Aware LSN, Seata AT + TCC, Keycloak với SAML SSO và SCIM, lát mỏng Tier 1 với canary theo pod và tự rollback, luật giá là dữ liệu (Drools), hai kernel pod trên k3d.
 
 **Tiếp theo:** chữ ký và SBOM cho release, điều kiện quyền theo dòng, audit hash-chain, mã hoá trường, CDC streaming và agent ngoài các tool MCP. Các phase dưới đây sắp thứ tự cho toàn bộ nền tảng; phần tuân thủ là các **profile được bật dần theo thời gian**, không phải một deliverable duy nhất của Phase 5.

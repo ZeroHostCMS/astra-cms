@@ -18,9 +18,7 @@ Hãy bắt đầu từ [README của dự án](../README.vi.md). Trang này li�
 | Trang | Nội dung |
 | --- | --- |
 | [Những gì đang chạy](what-runs-today.vi.md) | Mọi lệnh demo, và từng cơ chế kèm vị trí code hiện thực |
-| [Video demo](demo-videos.vi.md) | Toàn bộ loạt video, quay từ bản demo đang chạy |
-| [Bài viết chuyên sâu](articles/README.vi.md) | Mỗi video một bài, có code, ví dụ thực tế và hình minh hoạ |
-| [Kịch bản video](demo-video-series.md) | Kịch bản từng cảnh của loạt video |
+| [Tour](tour.md) | Toàn bộ nền tảng trong một video và một trang, kèm lệnh chạy và giới hạn (tiếng Anh) |
 | [Benchmark DocType JSONB](benchmark-doctype-jsonb-the-right-way.md) | Giới hạn đã đo của mô hình lưu trữ |
 | [Benchmark các tầng plugin](benchmark.md) | Chi phí từng tầng, giá nhiều lớp, hot swap, rollout khi đang có tải |
 
@@ -35,7 +33,6 @@ Hãy bắt đầu từ [README của dự án](../README.vi.md). Trang này li�
 | [Luật giá là dữ liệu](pricing-rules.md) | Luật Drools do BA sửa và bộ kiểm tra theo danh sách cho phép |
 | [Build-time và run-time](build-time-run-time.md) | Ba tầng plugin trải từ build-time sang run-time ra sao |
 | [Overlay và Wasm](overlay-wasm.md) | Tùy biến theo tenant mà không fork code |
-| [Code snippet](demo-code-snippets.md) | Code xuất hiện trong các video |
 | [Use case 01](use-case-01.md) | Công ty chuyển phát mà bản demo mô phỏng |
 
 ## Thiết kế mục tiêu

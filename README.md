@@ -8,10 +8,10 @@
 [![Status](https://img.shields.io/badge/Status-Demo%20running%20%C2%B7%20pre--release-yellow.svg)](#project-status)
 [![Java 25](https://img.shields.io/badge/Java-25-2c2f3a.svg)](https://openjdk.org/projects/jdk/25/)
 [![Quarkus 3.39](https://img.shields.io/badge/Quarkus-3.39-4695EB.svg)](https://quarkus.io/)
-[![MCP server](https://img.shields.io/badge/MCP-server%20built%20in-e09a1a.svg)](docs/articles/15-mcp.md)
+[![MCP server](https://img.shields.io/badge/MCP-server%20built%20in-e09a1a.svg)](docs/tour.md#agents)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[Quick start](#quick-start) · [Demo videos](#demo-videos) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Contributing](#contributing)
+[Quick start](#quick-start) · [Demo video](#demo-video) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
 </div>
 
@@ -51,28 +51,15 @@ Each step of the loop maps to a part of the platform. The status column says how
 
 <sub>● running in the demo &nbsp;·&nbsp; ◐ partly running &nbsp;·&nbsp; ○ roadmap &nbsp;·&nbsp; details in <a href="#project-status">Project Status</a></sub>
 
-## Demo videos
+## Demo video
 
-Recorded from the running demo: real screens and terminal output, not mock-ups.
+The whole platform in one video, on real screens and terminals from the running demo.
 
-<a href="https://media.zerohostcms.com/astra-cms/astra-intro.en.mp4" title="Watch: Astra in 5 minutes">
-  <img src="docs/astra-intro-poster-en.jpg" width="820" alt="Watch: Astra in 5 minutes (English subtitles)">
+<a href="https://media.zerohostcms.com/astra-cms/astra-cms-tour-en.mp4" title="Watch: Astra CMS in one video">
+  <img src="docs/tour-poster.jpg" width="820" alt="Watch: Astra CMS in one video">
 </a>
 
-<table>
-<tr>
-<td width="33%"><a href="https://media.zerohostcms.com/astra-cms/astra-video-15-mcp-en.mp4"><img src="docs/video-thumbs/video-15-en.jpg" alt="Watch video 15 · MCP: AI agents use Astra with the user's permissions"></a></td>
-<td width="33%"><a href="https://media.zerohostcms.com/astra-cms/astra-video-22d-live-en.mp4"><img src="docs/video-thumbs/video-22d-live-en.jpg" alt="Watch video 22d · Per-customer prices, changed the same day"></a></td>
-<td width="33%"><a href="https://media.zerohostcms.com/astra-cms/astra-video-2-doctype-en.mp4"><img src="docs/video-thumbs/video-02-en.jpg" alt="Watch video 2 · DocType: from one YAML file to API, UI and indexes"></a></td>
-</tr>
-<tr>
-<td valign="top"><b>Agents use the app.</b> Claude calls tools over MCP: PII is masked and the agent can do only what its user can. <a href="docs/articles/15-mcp.md">Article</a></td>
-<td valign="top"><b>Agents change the app.</b> Claude Code writes a Wasm pricing plugin and cannot approve it (403). A faulty version rolls back on its own. <a href="docs/articles/22-plugin-tiers.md">Article</a></td>
-<td valign="top"><b>One YAML file.</b> A DocType generates the form, REST API, validation and indexes, with no <code>ALTER TABLE</code>. <a href="docs/articles/02-doctype.md">Article</a></td>
-</tr>
-</table>
-
-The full video series with a deep-dive article for each: **[docs/demo-videos.md](docs/demo-videos.md)**.
+Chapters, commands to run each part yourself, and the limits: **[docs/tour.md](docs/tour.md)**.
 
 ## Quick start
 
@@ -129,9 +116,9 @@ The target design, section by section: [docs/blueprint](docs/blueprint/README.md
 
 | You are | What Astra CMS gives you | Start with |
 | --- | --- | --- |
-| **Building with AI agents** | Tasks small enough for an agent to finish, a pass/fail loop against a real database, and an MCP surface that carries the user's permissions. | [AGENTS.md](AGENTS.md) · [MCP article](docs/articles/15-mcp.md) · [Plugin tiers](docs/articles/22-plugin-tiers.md) |
-| **A developer looking for a CMS** | One YAML file gives you a REST API, form, list, permissions and indexes. No migration when you add a field. Hooks are plain Java classes. | [Quick start](#quick-start) · [DocType article](docs/articles/02-doctype.md) · [Writing an app](docs/articles/09-developer.md) |
-| **A tech lead** | Multi-tenancy by row-level security, Keycloak with per-tenant roles, an append-only ledger, distributed transactions, Kubernetes. Each current limit is written down. | [What runs today](docs/what-runs-today.md) · [Multi-tenancy](docs/articles/07-tenants.md) · [Fail-closed security](docs/articles/08-failclosed.md) |
+| **Building with AI agents** | Tasks small enough for an agent to finish, a pass/fail loop against a real database, and an MCP surface that carries the user's permissions. | [AGENTS.md](AGENTS.md) · [Agents in the tour](docs/tour.md#agents) · [Plugin tiers](docs/plugin-tiers.md) |
+| **A developer looking for a CMS** | One YAML file gives you a REST API, form, list, permissions and indexes. No migration when you add a field. Hooks are plain Java classes. | [Quick start](#quick-start) · [DocTypes and hooks](docs/tour.md#build) |
+| **A tech lead** | Multi-tenancy by row-level security, Keycloak with per-tenant roles, an append-only ledger, distributed transactions, Kubernetes. Each current limit is written down. | [What runs today](docs/what-runs-today.md) · [Tenants, identity and ledger](docs/tour.md#protect) |
 | **A researcher** | Design choices you can check: zero-DDL JSONB storage with expression indexes, fail-closed RLS, read-after-write by LSN, time-bounded Wasm. | [Design reasoning](docs/explain.en.md) · [Design references](docs/vision.md#design-references) · [Benchmark](docs/benchmark-doctype-jsonb-the-right-way.md) |
 
 ## Documentation
@@ -141,7 +128,7 @@ The target design, section by section: [docs/blueprint](docs/blueprint/README.md
 | [Documentation index](docs/README.md) | Everything in `docs/`, grouped by purpose |
 | [Vision](docs/vision.md) | Software After Software, why Astra exists, design references |
 | [What runs today](docs/what-runs-today.md) | Commands, mechanisms and where each one lives in the code |
-| [Deep-dive articles](docs/articles/README.md) | One article per demo video, with code and diagrams |
+| [Tour](docs/tour.md) | The one demo video, with commands and limits for each chapter |
 | [Plugin tiers guide](docs/plugin-tiers.md) | Where to start on the plugin tiers, the release path and price rules |
 | [Blueprint](docs/blueprint/README.md) | Target design: DocType engine, plugins, compatibility, tenancy, compliance, AI |
 | [Roadmap](docs/roadmap.md) | Phases and what comes next |

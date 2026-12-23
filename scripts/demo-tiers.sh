@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Video 22, "software that evolves": the three plugin tiers on the k3d cluster (2 pods), scene by scene.
+# "Software that evolves": the three plugin tiers on the k3d cluster (2 pods), scene by scene.
 #   scripts/demo-tiers.sh [BASE] [SCENE...]     scenes: T0 T0b T1a T1b T2a T2b (default: all, in order)
 # PAUSE=0 runs straight through. Needs scripts/demo-seed.sh first; this script writes the 30-day history itself and
 # builds the plugin jars if they are missing. Each scene leaves what later scenes build on (the rule set of T0b is
 # what Shop ABC's plugin inherits in T2a), so run them in order on a fresh seed.
-# The AI sessions themselves are recorded separately (docs/video/v22-tiers); T2a and T2b replay what follows them:
+# The AI sessions themselves are recorded separately; T2a and T2b replay what follows them:
 # the AI token proposes (release_propose), cannot approve (403), an admin approves, traffic shows the result.
 if (( BASH_VERSINFO[0] < 5 )); then
   for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [[ -x $b ]] && exec "$b" "$0" "$@"; done
@@ -95,7 +95,7 @@ order() { # TENANT JSON -> submits, leaves the order in LAST
 kernel_log() { kubectl -n astra logs -l app=astra-server --since="${2:-120s}" --prefix --tail=-1 2>/dev/null | grep -E "$1" | sed -E 's/^\[pod\/([^/]+)\/[^]]+\]/\1/' | tail -n "${3:-8}"; }
 redis_cli() { kubectl -n astra exec -i deploy/redis -- redis-cli "$@" 2>/dev/null; }
 
-# The courier's daily pickup pool (Seata TCC, 200 slots/day, shown in video 17) is a real limit, not this video's point:
+# The courier's daily pickup pool (Seata TCC, 200 slots/day, scene 15 of demo-express.sh) is a real limit, not the point here:
 # the background load here would exhaust it and swamp the hot-swap signal with "no pickup slot" errors. Keep today's
 # pool open for the duration of the demo by clearing its Redis counters every few seconds; it is restored on exit.
 PICKUP_DAY=$(TZ=Asia/Ho_Chi_Minh date +%F)
