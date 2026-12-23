@@ -28,12 +28,13 @@ login() {
 }
 
 # http USER TENANT METHOD PATH [BODY] — sets HTTP_CODE, HTTP_BODY and TX_LSN (X-Tx-LSN of a write); TENANT may be
-# empty; CT overrides the JSON body type; REQUIRED_LSN sends X-Required-LSN
+# empty; CT overrides the JSON body type; REQUIRED_LSN sends X-Required-LSN; ACCEPT_LANGUAGE sends Accept-Language
 http() {
   local user=$1 tenant=$2 method=$3 path=$4 body=${5:-}
   login "$user"
   local args=(-sS -w $'\n%{http_code}\n%header{x-tx-lsn}|' -X "$method" "${BASE}${path}" -H "Authorization: Bearer ${TOKENS[$user]}")
   [[ -n ${REQUIRED_LSN:-} ]] && args+=(-H "X-Required-LSN: ${REQUIRED_LSN}")
+  [[ -n ${ACCEPT_LANGUAGE:-} ]] && args+=(-H "Accept-Language: ${ACCEPT_LANGUAGE}")
   [[ -n $tenant ]] && args+=(-H "X-Astra-Tenant: ${tenant}")
   [[ -n $body ]] && args+=(-H "Content-Type: ${CT:-application/json}" --data-binary "$body")
   local out attempt

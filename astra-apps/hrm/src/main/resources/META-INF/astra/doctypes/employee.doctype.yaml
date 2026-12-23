@@ -19,3 +19,17 @@ permissions:
   - { role: hr,         read: true, create: true, write: true }
   - { role: accountant, read: true }
   - { role: ops,        read: true }     # hub supervisors record attendance and delivered pieces
+
+translations:
+  vi:
+    label: Nhân viên
+    fields:
+      employee_id: Mã nhân viên
+      employee_name: Tên nhân viên
+      designation: { label: Chức danh, options: { Courier: Bưu tá, Driver: Tài xế, Hub Staff: Nhân viên bưu cục, Office: Văn phòng } }
+      department: Phòng ban
+      date_of_joining: Ngày vào làm
+      relieving_date: Ngày nghỉ việc
+      status: { label: Trạng thái, options: { Active: Đang làm việc, Left: Đã nghỉ } }
+      phone: Điện thoại
+      bank_account: Tài khoản ngân hàng

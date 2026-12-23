@@ -129,6 +129,7 @@ Thiết kế mục tiêu theo từng phần: [docs/blueprint](docs/blueprint/REA
 | [Tầm nhìn](docs/vision.vi.md) | Software After Software, vì sao có Astra, tham chiếu thiết kế |
 | [Những gì đang chạy](docs/what-runs-today.vi.md) | Lệnh, cơ chế và vị trí của từng cơ chế trong code |
 | [Tour](docs/tour.md) | Video demo duy nhất, kèm lệnh chạy và giới hạn của từng chương (tiếng Anh) |
+| [Ngôn ngữ, múi giờ và tiền tệ](docs/internationalisation.vi.md) | Ngôn ngữ, ngày nghiệp vụ, tiền tệ theo tenant và sổ cái hai loại tiền |
 | [Hướng dẫn các tầng plugin](docs/plugin-tiers.md) | Điểm bắt đầu khi làm việc với các tầng plugin, đường phát hành và luật giá |
 | [Blueprint](docs/blueprint/README.vi.md) | Thiết kế mục tiêu: DocType engine, plugin, tương thích, tenancy, tuân thủ, AI |
 | [Lộ trình](docs/roadmap.vi.md) | Các phase và việc tiếp theo |

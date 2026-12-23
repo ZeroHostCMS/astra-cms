@@ -17,3 +17,15 @@ permissions:
   - { role: admin, read: true, create: true, write: true, submit: true, cancel: true }
   - { role: hr,    read: true, create: true, write: true, submit: true, cancel: true }
   - { role: ops,   read: true, create: true, write: true, if-owner: true, submit: true }
+
+translations:
+  vi:
+    label: Chấm công
+    fields:
+      employee: Nhân viên
+      employee_name: Tên nhân viên
+      attendance_date: Ngày công
+      month: Tháng
+      status: { label: Trạng thái, options: { Present: Có mặt, Absent: Vắng mặt, Half Day: Nửa ngày, On Leave: Nghỉ phép } }
+      leave_type: { label: Loại nghỉ, options: { Paid Leave: Nghỉ có lương, Leave Without Pay: Nghỉ không lương } }
+      delivered_pieces: Số kiện đã giao

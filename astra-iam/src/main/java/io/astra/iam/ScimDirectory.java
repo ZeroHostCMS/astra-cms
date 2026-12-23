@@ -1,6 +1,7 @@
 package io.astra.iam;
 
 import io.astra.kernel.security.Memberships;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.WebApplicationException;
@@ -90,7 +91,7 @@ public class ScimDirectory {
     public User create(String tenant, UserInput in) {
         requireUserName(in.userName());
         if (!directory.realm().users().search(in.userName().toLowerCase(Locale.ROOT), true).isEmpty()) {
-            throw ScimException.uniqueness("userName " + in.userName() + " is already taken");
+            throw ScimException.uniqueness(Message.of("iam.scim.username.taken", "username", in.userName()));
         }
         UserRepresentation rep = new UserRepresentation();
         rep.setUsername(in.userName());
@@ -98,8 +99,8 @@ public class ScimDirectory {
         Response response = directory.realm().users().create(rep);
         if (response.getStatus() == 409 || response.getStatus() == 400) {
             try (response) {
-                if (response.getStatus() == 409) throw ScimException.uniqueness("userName or email is already in use");
-                throw ScimException.invalidValue("rejected by the identity provider: " + response.readEntity(String.class));
+                if (response.getStatus() == 409) throw ScimException.uniqueness(Message.of("iam.scim.user.exists"));
+                throw ScimException.invalidValue(Message.of("iam.scim.rejected", "cause", response.readEntity(String.class)));
             }
         }
         String id = KeycloakDirectory.createdId(response);
@@ -119,7 +120,7 @@ public class ScimDirectory {
         Loaded current = load(tenant, id);
         requireUserName(in.userName());
         if (!in.userName().equalsIgnoreCase(current.rep().getUsername())) {
-            throw ScimException.mutability("userName cannot be changed (the realm does not allow editing usernames)");
+            throw ScimException.mutability(Message.of("iam.scim.username.fixed"));
         }
         UserRepresentation rep = current.rep();
         boolean wasActive = Boolean.TRUE.equals(rep.isEnabled());
@@ -161,7 +162,7 @@ public class ScimDirectory {
         GroupRepresentation g = roleGroup(tenant, groupId);
         Set<String> owned = ownedIds(tenant);
         for (String id : desired) {
-            if (!owned.contains(id)) throw ScimException.invalidValue("member " + id + " is not a user of this tenant");
+            if (!owned.contains(id)) throw ScimException.invalidValue(Message.of("iam.scim.member.unknown", "id", id));
         }
         GroupResource group = directory.realm().groups().group(g.getId());
         Set<String> all = group.members(0, MAX, true).stream().map(UserRepresentation::getId).collect(Collectors.toSet());
@@ -174,7 +175,7 @@ public class ScimDirectory {
             Set<String> remaining = new HashSet<>(all);
             remaining.removeAll(remove);
             remaining.addAll(add);
-            if (remaining.isEmpty()) throw IamException.conflict("tenant " + tenant + " must keep at least one admin");
+            if (remaining.isEmpty()) throw IamException.conflict(Message.of("iam.tenant.last-admin", "tenant", tenant));
         }
         for (String id : add) directory.realm().users().get(id).joinGroup(g.getId());
         for (String id : remove) directory.realm().users().get(id).leaveGroup(g.getId());
@@ -189,11 +190,11 @@ public class ScimDirectory {
         try {
             rep = directory.realm().users().get(id).toRepresentation();
         } catch (WebApplicationException e) {
-            if (e.getResponse().getStatus() == 404) throw ScimException.notFound("User " + id + " not found");
+            if (e.getResponse().getStatus() == 404) throw ScimException.notFound(Message.of("iam.scim.user.not-found", "id", id));
             throw e;
         }
         List<GroupRepresentation> groups = groupsOf(id);
-        if (!isOwned(tenant, groups)) throw ScimException.notFound("User " + id + " not found");
+        if (!isOwned(tenant, groups)) throw ScimException.notFound(Message.of("iam.scim.user.not-found", "id", id));
         return new Loaded(rep, toUser(tenant, rep, groups));
     }
 
@@ -219,7 +220,7 @@ public class ScimDirectory {
 
     private GroupRepresentation roleGroup(String tenant, String groupId) {
         return roleGroups(tenant).stream().filter(g -> g.getId().equals(groupId)).findFirst()
-                .orElseThrow(() -> ScimException.notFound("Group " + groupId + " not found"));
+                .orElseThrow(() -> ScimException.notFound(Message.of("iam.scim.group.not-found", "id", groupId)));
     }
 
     private Group toGroup(GroupRepresentation g, boolean withMembers, Set<String> owned) {
@@ -249,7 +250,7 @@ public class ScimDirectory {
     }
 
     private GroupRepresentation tenantGroupRep(String tenant) {
-        return directory.group(tenantPath(tenant)).orElseThrow(() -> ScimException.forbidden("tenant " + tenant + " does not exist"));
+        return directory.group(tenantPath(tenant)).orElseThrow(() -> ScimException.forbidden(Message.of("iam.scim.tenant.not-found", "tenant", tenant)));
     }
 
     private static String tenantPath(String tenant) {
@@ -265,7 +266,7 @@ public class ScimDirectory {
     }
 
     private static void requireUserName(String userName) {
-        if (userName == null || userName.isBlank()) throw ScimException.invalidValue("userName is required");
+        if (userName == null || userName.isBlank()) throw ScimException.invalidValue(Message.of("iam.scim.username.required"));
     }
 
     private static void setPassword(UserResource user, String password) {
@@ -276,15 +277,15 @@ public class ScimDirectory {
         try {
             user.resetPassword(cred);
         } catch (WebApplicationException e) {
-            throw ScimException.invalidValue("password rejected by the realm password policy");
+            throw ScimException.invalidValue(Message.of("iam.password.rejected"));
         }
     }
 
     private static ScimException fromKeycloak(WebApplicationException e) {
         int status = e.getResponse().getStatus();
-        if (status == 409) return ScimException.uniqueness("userName or email is already in use");
-        if (status == 400) return ScimException.invalidValue("rejected by the identity provider: " + keycloakError(e));
-        if (status == 404) return ScimException.notFound("resource no longer exists");
+        if (status == 409) return ScimException.uniqueness(Message.of("iam.scim.user.exists"));
+        if (status == 400) return ScimException.invalidValue(Message.of("iam.scim.rejected", "cause", keycloakError(e)));
+        if (status == 404) return ScimException.notFound(Message.of("iam.scim.resource.gone"));
         throw e;
     }
 

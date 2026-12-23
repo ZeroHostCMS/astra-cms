@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.astra.kernel.tenant.TenantResolverFilter;
 import io.astra.kernel.tenant.WithoutTenant;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.i18n.Messages;
 import io.quarkus.security.identity.SecurityIdentity;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
@@ -74,6 +76,7 @@ public class ScimResource {
     private static final String TENANT_ID = "[a-z0-9][a-z0-9-]{0,62}";
     private static final Logger LOG = Logger.getLogger(ScimResource.class);
 
+    @Inject Messages messages;
     @Inject ScimDirectory scim;
     @Inject SecurityIdentity identity;
     @Inject JsonWebToken jwt;
@@ -113,7 +116,7 @@ public class ScimResource {
     @Path("/ResourceTypes/{id}")
     public Response resourceType(@PathParam("id") String id) {
         return ok(resourceTypeList().stream().filter(r -> r.get("id").equals(id)).findFirst()
-                .orElseThrow(() -> ScimException.notFound("ResourceType " + id + " not found")));
+                .orElseThrow(() -> ScimException.notFound(Message.of("iam.scim.resource-type.not-found", "id", id))));
     }
 
     @GET
@@ -127,7 +130,7 @@ public class ScimResource {
     @Path("/Schemas/{id}")
     public Response schema(@PathParam("id") String id) {
         return ok(schemaList().stream().filter(s -> s.get("id").equals(id)).findFirst()
-                .orElseThrow(() -> ScimException.notFound("Schema " + id + " not found")));
+                .orElseThrow(() -> ScimException.notFound(Message.of("iam.scim.schema.not-found", "id", id))));
     }
 
     // ---- Users ----
@@ -219,15 +222,15 @@ public class ScimResource {
         ScimDirectory.Group g = scim.group(tenant, id, false);
         String name = ScimPatch.text(b.get("displayName"));
         if (name != null && !name.equalsIgnoreCase(g.role())) {
-            throw ScimException.mutability("group names are the tenant's roles and cannot be changed");
+            throw ScimException.mutability(Message.of("iam.scim.group.name-fixed"));
         }
         JsonNode members = b.get("members");
         Set<String> desired = new LinkedHashSet<>();
         if (members != null && !members.isNull()) {
-            if (!members.isArray()) throw ScimException.invalidValue("members must be an array");
+            if (!members.isArray()) throw ScimException.invalidValue(Message.of("iam.scim.members.not-an-array"));
             for (JsonNode m : members) {
                 String v = ScimPatch.text(m.get("value"));
-                if (v == null || v.isBlank()) throw ScimException.invalidValue("every member needs a value (the user id)");
+                if (v == null || v.isBlank()) throw ScimException.invalidValue(Message.of("iam.scim.member.value-required"));
                 desired.add(v);
             }
         }
@@ -238,38 +241,38 @@ public class ScimResource {
     @Path("/Groups")
     public Response createGroup() {
         tenant();
-        throw ScimException.notImplemented("groups are the tenant's roles; roles are defined by Astra, not by SCIM");
+        throw ScimException.notImplemented(Message.of("iam.scim.group.fixed"));
     }
 
     @DELETE
     @Path("/Groups/{id}")
     public Response deleteGroup(@PathParam("id") String id) {
         tenant();
-        throw ScimException.notImplemented("groups are the tenant's roles; roles are defined by Astra, not by SCIM");
+        throw ScimException.notImplemented(Message.of("iam.scim.group.fixed"));
     }
 
     // ---- errors (RFC 7644 section 3.12), scoped to this resource ----
 
     @ServerExceptionMapper
     public Response mapScim(ScimException e) {
-        return error(e.status(), e.scimType(), e.getMessage());
+        return error(e.status(), e.scimType(), e.localized());
     }
 
     @ServerExceptionMapper
     public Response mapIam(IamException e) {
-        return error(e.status(), null, e.getMessage());
+        return error(e.status(), null, e.localized());
     }
 
     @ServerExceptionMapper
     public Response mapUpstream(WebApplicationException e) {
         LOG.warnf("SCIM: Keycloak admin call failed with HTTP %d", e.getResponse().getStatus());
-        return error(500, null, "identity provider call failed (HTTP " + e.getResponse().getStatus() + ")");
+        return error(500, null, Message.of("iam.scim.upstream", "status", e.getResponse().getStatus()));
     }
 
     @ServerExceptionMapper
     public Response mapUnexpected(RuntimeException e) {
         LOG.error("SCIM request failed", e);
-        return error(500, null, "internal error");
+        return error(500, null, Message.of("iam.scim.internal"));
     }
 
     // ---- helpers ----
@@ -277,41 +280,41 @@ public class ScimResource {
     /** The tenant this request acts for, taken only from the verified token. */
     private String tenant() {
         if (identity.isAnonymous()) {
-            throw ScimException.unauthorized("a bearer token of the tenant's SCIM client is required");
+            throw ScimException.unauthorized(Message.of("iam.scim.token.required"));
         }
-        if (!identity.hasRole(SCIM_ROLE)) throw ScimException.forbidden("the token lacks the " + SCIM_ROLE + " role");
+        if (!identity.hasRole(SCIM_ROLE)) throw ScimException.forbidden(Message.of("iam.scim.token.role-missing", "role", SCIM_ROLE));
         Object claim = jwt.getClaim(TENANT_CLAIM);
         String tenant = claim instanceof JsonString s ? s.getString() : claim == null ? null : claim.toString();
         if (tenant == null || !tenant.matches(TENANT_ID)) {
-            throw ScimException.forbidden("the token is not bound to a tenant (claim " + TENANT_CLAIM + ")");
+            throw ScimException.forbidden(Message.of("iam.scim.token.not-bound", "claim", TENANT_CLAIM));
         }
         String requested = headers.getHeaderString(TenantResolverFilter.TENANT_HEADER);
         if (requested != null && !requested.isBlank() && !requested.trim().equals(tenant)) {
-            throw ScimException.forbidden("this SCIM token is bound to tenant " + tenant + " and cannot act on " + requested.trim());
+            throw ScimException.forbidden(Message.of("iam.scim.token.other-tenant", "tenant", tenant, "requested", requested.trim()));
         }
-        if (!scim.tenantExists(tenant)) throw ScimException.forbidden("tenant " + tenant + " does not exist");
+        if (!scim.tenantExists(tenant)) throw ScimException.forbidden(Message.of("iam.scim.tenant.not-found", "tenant", tenant));
         return tenant;
     }
 
     private JsonNode parse(String body) {
-        if (body == null || body.isBlank()) throw ScimException.invalidSyntax("a JSON body is required");
+        if (body == null || body.isBlank()) throw ScimException.invalidSyntax(Message.of("iam.scim.body.required"));
         try {
             return mapper.readTree(body);
         } catch (JsonProcessingException e) {
-            throw ScimException.invalidSyntax("body is not valid JSON");
+            throw ScimException.invalidSyntax(Message.of("iam.scim.body.invalid"));
         }
     }
 
     private JsonNode resource(String body, String schema) {
         JsonNode b = parse(body);
-        if (!b.isObject()) throw ScimException.invalidSyntax("a JSON object is required");
-        if (!ScimPatch.hasSchema(b, schema)) throw ScimException.invalidSyntax("schemas must contain " + schema);
+        if (!b.isObject()) throw ScimException.invalidSyntax(Message.of("iam.scim.body.not-an-object"));
+        if (!ScimPatch.hasSchema(b, schema)) throw ScimException.invalidSyntax(Message.of("iam.scim.schemas.missing", "schema", schema));
         return b;
     }
 
     private static ScimDirectory.UserInput userInput(JsonNode b) {
         JsonNode name = b.get("name");
-        if (name != null && !name.isNull() && !name.isObject()) throw ScimException.invalidValue("name must be an object");
+        if (name != null && !name.isNull() && !name.isObject()) throw ScimException.invalidValue(Message.of("iam.scim.name.not-an-object"));
         JsonNode n = name == null || name.isNull() ? null : name;
         return new ScimDirectory.UserInput(
                 ScimPatch.text(b.get("userName")),
@@ -433,7 +436,7 @@ public class ScimResource {
         try {
             return Integer.parseInt(raw.trim());
         } catch (NumberFormatException e) {
-            throw ScimException.invalidValue(name + " must be an integer");
+            throw ScimException.invalidValue(Message.of("iam.scim.parameter.not-an-integer", "field", name));
         }
     }
 
@@ -450,12 +453,12 @@ public class ScimResource {
         return Response.ok(json(body)).type(SCIM_JSON).build();
     }
 
-    private Response error(int status, String scimType, String detail) {
+    private Response error(int status, String scimType, Message detail) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("schemas", List.of(ERROR));
         m.put("status", Integer.toString(status));
         if (scimType != null) m.put("scimType", scimType);
-        m.put("detail", detail);
+        m.put("detail", messages.text(detail));   // RFC 7644 keeps the machine-readable part in status and scimType
         Response.ResponseBuilder r = Response.status(status).type(SCIM_JSON).entity(json(m));
         if (status == 401) r.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer realm=\"scim\"");
         return r.build();

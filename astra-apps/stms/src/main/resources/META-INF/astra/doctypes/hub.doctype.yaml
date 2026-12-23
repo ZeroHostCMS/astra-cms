@@ -16,3 +16,15 @@ permissions:
   - { role: admin,      read: true, create: true, write: true }
   - { role: dispatcher, read: true }
   - { role: ops,        read: true }
+
+translations:
+  vi:
+    label: Hub
+    fields:
+      code: Mã
+      hub_name: Tên hub
+      city: Thành phố
+      latitude: Vĩ độ
+      longitude: Kinh độ
+      open_from: "Mở cửa (HH:mm)"
+      open_to: "Đóng cửa (HH:mm)"

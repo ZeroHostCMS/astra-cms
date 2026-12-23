@@ -1,12 +1,14 @@
 package io.astra.apps.express;
 
 import io.astra.spi.app.PluginException;
+import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
 import io.astra.spi.integration.CarrierAdapter;
 import io.astra.spi.integration.CarrierAdapter.Booking;
 import io.astra.spi.integration.CarrierAdapter.Shipment;
 import io.astra.spi.job.TenantJob;
+import io.astra.spi.money.ExchangeRates;
 import io.astra.spi.release.Releases;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -35,6 +37,8 @@ public class CarrierBookingJob implements TenantJob {
 
     @Inject DocumentService docs;
     @Inject Releases releases;
+    @Inject ExchangeRates rates;
+    @Inject ShippingFeeHook pricing;
 
     @Override
     public String name() { return "carrier-booking"; }
@@ -60,10 +64,17 @@ public class CarrierBookingJob implements TenantJob {
             pending(waybill, "pending (no carrier release)");
             return;
         }
+        long cod;
+        try {
+            cod = order.map(o -> rates.convert(Numbers.money(o, "cod_amount"), TariffLines.CURRENCY, pricing.date(o)).minorUnits()).orElse(0L);
+        } catch (RuntimeException e) {   // no rate, or an amount no carrier could take: the claim must not outlive this attempt
+            pending(waybill, "pending (" + e.getMessage() + ")");
+            return;
+        }
         Shipment shipment = new Shipment(waybill.name(), waybill.getString("order"), customer,
                 order.map(o -> o.getString("zone")).orElse("Domestic"), order.map(o -> o.getString("service")).orElse("Standard"),
                 order.map(o -> Numbers.toDouble(o.get("weight_kg"))).orElse(1.0),
-                order.map(o -> Math.round(Numbers.toDouble(o.get("cod_amount")))).orElse(0L));
+                cod);
         try {
             Booking b = carrier.get().target().book(shipment);
             SystemFields.write(docs, "Waybill", waybill.name(), Map.of(

@@ -7,6 +7,7 @@ import io.astra.apps.stms.solver.RoutePlanner;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
@@ -41,7 +42,7 @@ public class DispatchPlanHook implements DocLifecycleHook {
         DispatchProblems.weights(doc);
         if (doc.get("solve_seconds") != null) {
             double s = Values.number(doc.get("solve_seconds"), "solve_seconds");
-            if (s < 1 || s > RoutePlanner.MAX_SECONDS) throw new DocValidationException("solve_seconds must be in [1, " + RoutePlanner.MAX_SECONDS + "]");
+            if (s < 1 || s > RoutePlanner.MAX_SECONDS) throw DocValidationException.of("stms.plan.solve-seconds", "max", RoutePlanner.MAX_SECONDS);
         }
         if (!Values.flag(doc.get("solve"))) return;
         doc.set("solve", false);
@@ -56,7 +57,7 @@ public class DispatchPlanHook implements DocLifecycleHook {
         try {
             r = planner.solve(problems.forPlan(doc, planner.defaultSeconds()));
         } catch (IllegalArgumentException e) {
-            throw new DocValidationException(e.getMessage());
+            throw new DocValidationException(Message.of(e));
         }
         LOG.infof("Dispatch plan %s for %s on %s: %s, %.1f km, %d stops on %d vehicle(s), solved in %d ms",
                 doc.name() == null ? "(new)" : doc.name(), doc.getString("hub"), doc.getString("plan_date"), r.score(), r.distanceKm(), r.rows().size(),
@@ -89,10 +90,10 @@ public class DispatchPlanHook implements DocLifecycleHook {
     @Override
     public void onSubmit(Document doc) {
         if (!"Solved".equals(doc.getString("status")) || !Values.flag(doc.get("feasible"))) {
-            throw new DocValidationException("only a solved, feasible plan can be dispatched (status is " + doc.getString("status") + ")");
+            throw DocValidationException.of("stms.plan.not-dispatchable", "status", doc.getString("status"));
         }
         if (!solvedFor(doc).equals(doc.getString("solved_for"))) {
-            throw new DocValidationException("hub or date changed since the plan was solved; solve it again");
+            throw DocValidationException.of("stms.plan.outdated");
         }
         doc.set("status", "Dispatched");
     }

@@ -4,13 +4,16 @@ import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
 import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.i18n.Messages;
 import io.astra.spi.ledger.GeneralLedger;
 import io.astra.spi.ledger.GeneralLedger.Entry;
+import io.astra.spi.money.Money;
+import io.astra.spi.tenant.TenantProfile;
+import io.astra.spi.time.BusinessClock;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
-import java.math.BigDecimal;
-import java.time.LocalDate;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -40,6 +43,9 @@ public class WaybillScanHook implements DocLifecycleHook {
 
     @Inject DocumentService docs;
     @Inject GeneralLedger ledger;
+    @Inject Messages messages;
+    @Inject TenantProfile tenant;
+    @Inject BusinessClock clock;
 
     @Override
     public String doctype() { return "Waybill"; }
@@ -58,13 +64,13 @@ public class WaybillScanHook implements DocLifecycleHook {
             boolean same = from.equals(status) && Objects.equals(last.get("hub"), hub);
             if (same) return;
             if (!NEXT.getOrDefault(from, Set.of()).contains(status)) {
-                throw new DocValidationException("ops_status cannot go from '" + from + "' to '" + status + "'");
+                throw DocValidationException.of("express.waybill.transition", "from", from, "to", status);
             }
         } else if (!"Created".equals(status)) {
-            throw new DocValidationException("a new waybill starts as 'Created'");
+            throw DocValidationException.of("express.waybill.initial-status");
         }
         if ("At Hub".equals(status) && (hub == null || hub.isBlank())) {
-            throw new DocValidationException("current_hub is required when ops_status is 'At Hub'");
+            throw DocValidationException.of("express.waybill.hub-required");
         }
 
         if ("Delivered".equals(status)) postCollectedCod(doc);
@@ -79,10 +85,10 @@ public class WaybillScanHook implements DocLifecycleHook {
 
     private void postCollectedCod(Document waybill) {
         Document order = docs.get("CustomerOrder", waybill.getString("order")).orElseThrow();
-        BigDecimal cod = BigDecimal.valueOf(Numbers.toDouble(order.get("cod_amount")));
+        Money cod = Numbers.money(order, "cod_amount");
         String customer = order.getString("customer");
-        ledger.post("Waybill", waybill.name(), LocalDate.now(), List.of(
+        ledger.post("Waybill", waybill.name(), clock.today(), List.of(
                 Entry.debit(Accounts.COD_HELD, null, cod),
-                Entry.credit(Accounts.COD_PAYABLE, customer, cod)), "COD collected on " + waybill.name());
+                Entry.credit(Accounts.COD_PAYABLE, customer, cod)), messages.text(Message.of("express.ledger.cod-collected", "waybill", waybill.name()), tenant.defaultLocale()));
     }
 }

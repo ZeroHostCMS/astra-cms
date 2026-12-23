@@ -1,17 +1,17 @@
 package io.astra.kernel.tenant;
 
+import io.astra.kernel.i18n.ErrorBody;
 import io.astra.kernel.security.Memberships;
+import io.astra.spi.i18n.Message;
 import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.container.ContainerRequestFilter;
 import jakarta.ws.rs.container.ResourceInfo;
 import jakarta.ws.rs.core.Context;
-import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.ext.Provider;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -32,6 +32,9 @@ public class TenantResolverFilter implements ContainerRequestFilter {
     @Inject
     SecurityIdentity identity;
 
+    @Inject
+    ErrorBody errors;
+
     @Context
     ResourceInfo resourceInfo;
 
@@ -50,7 +53,7 @@ public class TenantResolverFilter implements ContainerRequestFilter {
             return; // health and identity endpoints are not tenant-scoped
         }
         if (identity.isAnonymous()) {
-            ctx.abortWith(error(Response.Status.UNAUTHORIZED, "authentication required"));
+            ctx.abortWith(errors.response(401, Message.of("tenant.unauthenticated")));
             return;
         }
 
@@ -60,13 +63,12 @@ public class TenantResolverFilter implements ContainerRequestFilter {
             tenant = defaultTenant;
         }
         if (tenant == null || !tenant.matches("[a-z0-9][a-z0-9-]{0,62}")) {
-            ctx.abortWith(error(Response.Status.BAD_REQUEST, "tenant could not be resolved; send "
-                    + TENANT_HEADER + " or use a tenant subdomain"));
+            ctx.abortWith(errors.response(400, Message.of("tenant.unresolved", "header", TENANT_HEADER)));
             return;
         }
         Set<String> roles = memberships.roles(tenant);
         if (roles.isEmpty()) {
-            ctx.abortWith(error(Response.Status.FORBIDDEN, "not a member of tenant " + tenant));
+            ctx.abortWith(errors.response(403, Message.of("tenant.not-a-member", "tenant", tenant)));
             return;
         }
         tenantRequest.tenantId(tenant);
@@ -78,10 +80,6 @@ public class TenantResolverFilter implements ContainerRequestFilter {
         return resourceInfo != null
                 && (resourceInfo.getResourceMethod() != null && resourceInfo.getResourceMethod().isAnnotationPresent(WithoutTenant.class)
                     || resourceInfo.getResourceClass() != null && resourceInfo.getResourceClass().isAnnotationPresent(WithoutTenant.class));
-    }
-
-    private static Response error(Response.Status status, String message) {
-        return Response.status(status).entity(Map.of("error", message)).build();
     }
 
     private Optional<String> fromHeader(ContainerRequestContext ctx) {

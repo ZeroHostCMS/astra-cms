@@ -10,6 +10,8 @@ import io.astra.apps.stms.solver.PlanResult.RouteRow;
 import io.astra.apps.stms.solver.RoutingProblem.StopSpec;
 import io.astra.apps.stms.solver.RoutingProblem.TrafficArea;
 import io.astra.apps.stms.solver.RoutingProblem.VehicleSpec;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.Message;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -60,8 +62,8 @@ public class RoutePlanner {
     public static int clampSeconds(int seconds) { return Math.max(1, Math.min(MAX_SECONDS, seconds)); }
 
     public PlanResult solve(RoutingProblem problem) {
-        if (problem.vehicles().isEmpty()) throw new IllegalArgumentException("no vehicle is available at hub " + problem.depot().hub());
-        if (problem.stops().isEmpty()) throw new IllegalArgumentException("no stop to plan at hub " + problem.depot().hub());
+        if (problem.vehicles().isEmpty()) throw new InvalidArgumentException(Message.of("stms.plan.no-vehicle", "hub", problem.depot().hub()));
+        if (problem.stops().isEmpty()) throw new InvalidArgumentException(Message.of("stms.plan.no-stop", "hub", problem.depot().hub()));
         RoutePlan plan = build(problem);
         int seconds = problem.seconds() > 0 ? clampSeconds(problem.seconds()) : defaultSeconds;
         long started = System.nanoTime();
@@ -106,7 +108,7 @@ public class RoutePlanner {
             locations.add(at);
             PlanVisit v = new PlanVisit(s.id(), at, Math.round(s.demandKg() * 1000), s.windowFrom() * 60L,
                     s.windowTo() * 60L, s.serviceMinutes() * 60L, s.isPriority());
-            if (byId.putIfAbsent(s.id(), v) != null) throw new IllegalArgumentException("duplicate stop " + s.id());
+            if (byId.putIfAbsent(s.id(), v) != null) throw new InvalidArgumentException(Message.of("stms.plan.duplicate-stop", "stop", s.id()));
             visits.add(v);
         }
         fillMatrices(locations, problem.traffic());

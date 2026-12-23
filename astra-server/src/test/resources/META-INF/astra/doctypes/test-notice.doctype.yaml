@@ -1,0 +1,15 @@
+# Test-only: a submittable DocType with an indexed translatable field, a personal one and a kernel-owned one.
+name: TestNotice
+module: test
+kind: transaction
+submittable: true
+naming: { series: "NTC-.#####" }
+
+fields:
+  - { name: headline, type: Data, required: true, projected: true, translatable: true }
+  - { name: contact,  type: Data, pii: true, translatable: true }
+  - { name: priority, type: Int }
+  - { name: starts_at, type: Datetime }
+
+permissions:
+  - { role: admin, read: true, create: true, write: true, submit: true, cancel: true }

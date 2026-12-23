@@ -26,7 +26,7 @@ class RuleValidatorTest {
             import io.astra.spi.pricing.QuoteRequest
             global io.astra.spi.pricing.QuoteLines lines
             """;
-    private static final QuoteRequest REMOTE = new QuoteRequest("Remote", "Express", 2.0, 0, 0, 0, 500_000, "C1", "B2B", LocalDate.of(2026, 11, 11));
+    private static final QuoteRequest REMOTE = new QuoteRequest("Remote", "Express", 2.0, 0, 0, 0, 500_000, java.util.Currency.getInstance("VND"), "C1", "B2B", LocalDate.of(2026, 11, 11));
 
     @BeforeAll
     static void startLogging() {

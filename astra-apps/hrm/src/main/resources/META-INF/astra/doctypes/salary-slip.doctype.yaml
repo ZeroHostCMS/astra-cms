@@ -15,18 +15,43 @@ fields:
   - { name: employee_name,    type: Data,     read-only: true, in-list: true, pii: true }
   - { name: designation,      type: Data,     read-only: true }
   - { name: salary_structure, type: Data,     read-only: true }
-  - { name: base,             type: Currency, read-only: true }
+  - { name: currency,         type: CurrencyCode, read-only: true }         # of the assignment
+  - { name: base,             type: Currency, currency-field: currency, read-only: true }
   - { name: working_days,     type: Float,    read-only: true }
   - { name: payment_days,     type: Float,    read-only: true, in-list: true }
   - { name: delivered_pieces, type: Int,      read-only: true }
   - { name: earnings,         type: JSON,     read-only: true }
   - { name: deductions,       type: JSON,     read-only: true }
-  - { name: gross_pay,        type: Currency, read-only: true, in-list: true }
-  - { name: total_deduction,  type: Currency, read-only: true }
-  - { name: net_pay,          type: Currency, read-only: true, in-list: true }
+  - { name: gross_pay,        type: Currency, currency-field: currency, read-only: true, in-list: true }
+  - { name: total_deduction,  type: Currency, currency-field: currency, read-only: true }
+  - { name: net_pay,          type: Currency, currency-field: currency, read-only: true, in-list: true }
   - { name: accrual_voucher,  type: Data,     read-only: true }   # ledger voucher (the PayrollEntry) that accrued this slip
 
 permissions:
   - { role: admin,      read: true, create: true, write: true, submit: true, cancel: true }
   - { role: hr,         read: true, create: true, write: true, submit: true, cancel: true }
   - { role: accountant, read: true }
+
+translations:
+  vi:
+    label: Phiếu lương
+    fields:
+      employee: Nhân viên
+      start_date: Từ ngày
+      end_date: Đến ngày
+      posting_date: Ngày hạch toán
+      payroll_entry: Bảng lương
+      employee_name: Tên nhân viên
+      designation: Chức danh
+      salary_structure: Cấu trúc lương
+      currency: Tiền tệ
+      base: Lương cơ sở
+      working_days: Ngày công chuẩn
+      payment_days: Ngày công hưởng lương
+      delivered_pieces: Số kiện đã giao
+      earnings: Các khoản thu nhập
+      deductions: Các khoản khấu trừ
+      gross_pay: Tổng thu nhập
+      total_deduction: Tổng khấu trừ
+      net_pay: Thực lĩnh
+      accrual_voucher: Chứng từ trích lương

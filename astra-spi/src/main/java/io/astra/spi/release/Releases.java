@@ -1,5 +1,7 @@
 package io.astra.spi.release;
 
+import io.astra.spi.i18n.Catalog;
+
 import java.util.Optional;
 
 /**
@@ -38,7 +40,8 @@ public interface Releases {
         public String label() { return app + "@" + version + " on " + pod; }
     }
 
-    record Artifact(String release, String app, String version, String tier, String sha256, byte[] bytes, String pod) {
+    /** {@code messages} are the sentences released with the artifact, for the codes it answers with. */
+    record Artifact(String release, String app, String version, String tier, String sha256, byte[] bytes, String pod, Catalog messages) {
         public String label() { return app + "@" + version + " on " + pod; }
     }
 }

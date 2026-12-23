@@ -10,9 +10,21 @@ fields:
   - { name: employee_name,    type: Data,     read-only: true, in-list: true, pii: true }
   - { name: salary_structure, type: Link,     options: SalaryStructure, required: true, in-list: true }
   - { name: from_date,        type: Date,     required: true, in-list: true }
-  - { name: base,             type: Currency, required: true, in-list: true }
+  - { name: currency,         type: CurrencyCode, in-list: true }   # the employee is paid in it
+  - { name: base,             type: Currency, currency-field: currency, required: true, in-list: true }
 
 permissions:
   - { role: admin,      read: true, create: true, write: true, submit: true, cancel: true }
   - { role: hr,         read: true, create: true, write: true, submit: true, cancel: true }
   - { role: accountant, read: true }
+
+translations:
+  vi:
+    label: Phân công cấu trúc lương
+    fields:
+      employee: Nhân viên
+      employee_name: Tên nhân viên
+      salary_structure: Cấu trúc lương
+      from_date: Áp dụng từ ngày
+      currency: Tiền tệ
+      base: Lương cơ sở

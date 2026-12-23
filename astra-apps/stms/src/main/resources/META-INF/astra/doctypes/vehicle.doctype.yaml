@@ -14,3 +14,13 @@ permissions:
   - { role: admin,      read: true, create: true, write: true }
   - { role: dispatcher, read: true, create: true, write: true }
   - { role: ops,        read: true }
+
+translations:
+  vi:
+    label: Xe
+    fields:
+      plate: Biển số
+      depot_hub: Hub xuất phát
+      capacity_kg: Tải trọng (kg)
+      driver_name: Tài xế
+      active: Đang hoạt động

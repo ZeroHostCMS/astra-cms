@@ -1,6 +1,6 @@
 # Roadmap
 
-**Done** (see [Run the thin slice today](what-runs-today.md)): tenancy with row-level security and a fail-closed guard, zero-DDL JSONB storage with generated REST and Desk, materialised projections for range filters, opt-in monthly partitioning, the submittable lifecycle, an append-only ledger, per-tenant overlays, a Tier 2 Wasm sandbox, an MCP server, a Rust CDC worker with Sync-Aware LSN, Seata AT + TCC, Keycloak with SAML SSO and SCIM, a Tier 1 thin slice with canary rollout by pod and automatic rollback, price rules as data (Drools), and two kernel pods on k3d.
+**Done** (see [Run the thin slice today](what-runs-today.md)): tenancy with row-level security and a fail-closed guard, zero-DDL JSONB storage with generated REST and Desk, materialised projections for range filters, opt-in monthly partitioning, the submittable lifecycle, an append-only ledger, per-tenant overlays, [languages, time zones and currencies per tenant](internationalisation.md), a Tier 2 Wasm sandbox, an MCP server, a Rust CDC worker with Sync-Aware LSN, Seata AT + TCC, Keycloak with SAML SSO and SCIM, a Tier 1 thin slice with canary rollout by pod and automatic rollback, price rules as data (Drools), and two kernel pods on k3d.
 
 **Next:** signed artifacts and SBOM for releases, row-level permission conditions, the audit hash-chain, field encryption, streaming CDC and agents beyond MCP tools. The phases below sequence the full platform; the compliance work is a set of **profiles enabled over time**, not a single Phase 5 deliverable.
 

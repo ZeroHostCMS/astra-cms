@@ -23,6 +23,7 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Global transactions on a real Seata coordinator: submitting a CustomerOrder draws BMS credit (AT branch,
@@ -81,6 +82,21 @@ class SeataTest {
         assertEquals(73_000, used("st-commit"));
         assertEquals(1, slots("st-commit", "booked"));
         assertEquals(0, slots("st-commit", "reserved"));
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/st-rate/admin")
+    void aCancelReleasesWhatTheSubmitTookWhateverTheRateIsNow() throws Exception {
+        tenant("st-rate", 1_000_000);
+        String rate = "{\"from_currency\":\"USD\",\"to_currency\":\"VND\",\"rate\":%s,\"effective_date\":\"%s\"}";
+        in("st-rate").body(rate.formatted("25000", "2020-01-01")).post("/api/doc/ExchangeRate").then().statusCode(201);
+        String order = in("st-rate").body("{\"currency\":\"USD\"," + ORDER.replace("500000", "10").substring(1)).post("/api/doc/CustomerOrder")
+                .then().statusCode(201).extract().path("name");
+        in("st-rate").post("/api/doc/CustomerOrder/" + order + "/submit").then().statusCode(200);
+        assertTrue(used("st-rate") > 0);
+        in("st-rate").body(rate.formatted("30000", "2021-01-01")).post("/api/doc/ExchangeRate").then().statusCode(201);
+        in("st-rate").post("/api/doc/CustomerOrder/" + order + "/cancel").then().statusCode(200);
+        assertEquals(0, used("st-rate"));
     }
 
     @Test

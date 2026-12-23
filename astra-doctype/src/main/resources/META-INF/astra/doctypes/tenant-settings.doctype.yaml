@@ -1,0 +1,36 @@
+name: TenantSettings
+module: core
+kind: setup
+naming: { field: settings_id }     # always "settings": one document per tenant
+
+# How this tenant works: its languages, the time zone that decides its business dates, and the currency its books are
+# kept in. A field left empty follows the platform default (astra.tenancy.*), and so does a tenant without the document.
+fields:
+  - { name: settings_id,    type: Data, read-only: true, default: settings }
+  - { name: default_locale, type: Data, in-list: true }     # BCP 47, e.g. vi; the language of untranslated content
+  - { name: locales,        type: JSON }                    # languages the tenant offers, e.g. [vi, en]
+  - { name: time_zone,      type: Data, in-list: true }     # IANA zone, e.g. Asia/Ho_Chi_Minh
+  - { name: base_currency,  type: Data, in-list: true }     # ISO 4217; fixed once the tenant has ledger entries
+
+permissions:
+  - { role: admin,       read: true, create: true, write: true }
+  - { role: editor,      read: true }
+  - { role: author,      read: true }
+  - { role: reader,      read: true }
+  - { role: sales,       read: true }
+  - { role: ops,         read: true }
+  - { role: care,        read: true }
+  - { role: accountant,  read: true }
+  - { role: hr,          read: true }
+  - { role: dispatcher,  read: true }
+  - { role: release-bot, read: true }
+
+translations:
+  vi:
+    label: Thiết lập tenant
+    fields:
+      settings_id: Mã thiết lập
+      default_locale: Ngôn ngữ mặc định
+      locales: Các ngôn ngữ
+      time_zone: Múi giờ
+      base_currency: Tiền tệ gốc

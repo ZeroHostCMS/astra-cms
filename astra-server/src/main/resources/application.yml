@@ -83,6 +83,9 @@ astra:
   tenancy:
     mode: ${ASTRA_TENANCY_MODE:multi}      # single | multi
     default-tenant: default
+    # Used by a tenant whose TenantSettings leave them out (or that has none).
+    default-time-zone: ${ASTRA_DEFAULT_TIME_ZONE:UTC}
+    default-currency: ${ASTRA_DEFAULT_CURRENCY:VND}
     # base-domain: astra.localhost         # enables tenant resolution from subdomains
   iam:
     realm: astra
@@ -111,8 +114,10 @@ astra:
         - META-INF/astra/doctypes/cod-remittance.doctype.yaml
         - META-INF/astra/doctypes/customer-order.doctype.yaml
         - META-INF/astra/doctypes/customer.doctype.yaml
+        - META-INF/astra/doctypes/exchange-rate.doctype.yaml
         - META-INF/astra/doctypes/pricing-rule.doctype.yaml
         - META-INF/astra/doctypes/support-ticket.doctype.yaml
+        - META-INF/astra/doctypes/tenant-settings.doctype.yaml
         - META-INF/astra/doctypes/waybill.doctype.yaml
 
 "%prod":

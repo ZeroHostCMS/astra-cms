@@ -14,6 +14,7 @@ fields:
   - { name: version,         type: Data,   in-list: true }
   - { name: customer,        type: Data,   in-list: true, projected: true }                   # empty: every customer of the tenant
   - { name: artifact,        type: Attach, required: true }
+  - { name: messages,        type: JSON }                                                     # wasm: {en: {code: sentence}, vi: {…}} for the error codes it answers
   - { name: artifact_sha256, type: Data,   read-only: true, label: Artifact SHA-256 }
   - { name: artifact_bytes,  type: Int,    read-only: true, label: Artifact size (bytes) }
   - { name: self_test,       type: Data,   read-only: true }
@@ -37,3 +38,30 @@ permissions:
   - { role: ops,         read: true }
   - { role: accountant,  read: true }
   - { role: sales,       read: true }
+
+translations:
+  vi:
+    label: Bản phát hành app
+    fields:
+      slot: Vị trí
+      tier: { label: Tầng, options: { isolated-jvm: JVM cô lập, wasm: WebAssembly, rules: Bộ luật } }
+      app_id: App
+      version: Phiên bản
+      customer: Khách hàng
+      artifact: Tệp phát hành
+      messages: Thông báo theo ngôn ngữ
+      artifact_sha256: SHA-256 của tệp
+      artifact_bytes: Kích thước tệp (byte)
+      self_test: Tự kiểm tra
+      generator: { label: Tạo bởi, options: { human: con người, claude-code: claude-code } }
+      signed_by: Người duyệt
+      notes: Ghi chú
+      error_budget: Ngân sách lỗi (tỷ lệ lượt gọi)
+      promote_after: Số lượt gọi tốt mỗi bước canary
+      stage: { label: Giai đoạn, options: { Draft: Bản nháp, Canary: Canary, Live: Đang chạy, Rolled back: Đã khôi phục bản trước, Retired: Ngừng dùng } }
+      canary_pods: Pod canary
+      target_pods: Các pod
+      calls: Số lượt gọi
+      errors: Số lỗi
+      p99_ms: p99 (ms)
+      stage_reason: Lý do chuyển giai đoạn

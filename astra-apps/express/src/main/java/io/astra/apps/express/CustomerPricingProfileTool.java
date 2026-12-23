@@ -3,6 +3,11 @@ package io.astra.apps.express;
 import io.astra.spi.ai.McpTool;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.money.ExchangeRates;
+import io.astra.spi.money.Money;
+import io.astra.spi.tenant.TenantProfile;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -10,6 +15,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -18,6 +24,9 @@ import java.util.TreeMap;
 public class CustomerPricingProfileTool implements McpTool {
 
     @Inject DocumentService docs;
+    @Inject ShippingFeeHook pricing;
+    @Inject ExchangeRates rates;
+    @Inject TenantProfile tenant;
 
     @Override public String name() { return "customer_pricing_profile"; }
 
@@ -36,7 +45,7 @@ public class CustomerPricingProfileTool implements McpTool {
 
     @Override public Object call(Map<String, Object> args) {
         String code = String.valueOf(args.get("customer"));
-        Document customer = docs.get("Customer", code).orElseThrow(() -> new IllegalArgumentException("no customer " + code));
+        Document customer = docs.get("Customer", code).orElseThrow(() -> new InvalidArgumentException(Message.of("express.customer.not-found", "customer", code)));
         String since = Instant.now().minus(30, ChronoUnit.DAYS).toString();
         List<Document> orders = docs.find("CustomerOrder", Map.of("customer", code, "docstatus", "1", "created_at__gte", since),
                 CustomerProfileJob.MAX_ORDERS);
@@ -45,7 +54,7 @@ public class CustomerPricingProfileTool implements McpTool {
         for (String band : List.of("≤1 kg", "1–3 kg", "3–5 kg", ">5 kg")) weights.put(band, 0);
         int cod = 0;
         int bulky = 0;
-        long fees = 0;
+        Money fees = Money.zero(tenant.baseCurrency());
         for (Document o : orders) {
             zones.merge(String.valueOf(o.getString("zone")), 1, Integer::sum);
             double kg = Numbers.toDouble(o.get("weight_kg"));
@@ -53,7 +62,7 @@ public class CustomerPricingProfileTool implements McpTool {
             if (Numbers.toDouble(o.get("cod_amount")) > 0) cod++;
             double volumetric = Numbers.toDouble(o.get("length_cm")) * Numbers.toDouble(o.get("width_cm")) * Numbers.toDouble(o.get("height_cm")) / 6000;
             if (volumetric > kg) bulky++;
-            fees += Math.round(Numbers.toDouble(o.get("shipping_fee")));
+            fees = fees.plus(rates.convert(Numbers.money(o, "shipping_fee"), fees.currency(), pricing.date(o)));
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("customer", code);
@@ -65,7 +74,8 @@ public class CustomerPricingProfileTool implements McpTool {
         out.put("orders_by_weight", weights);
         out.put("cod_share", orders.isEmpty() ? 0 : Math.round(1000.0 * cod / orders.size()) / 1000.0);
         out.put("bulky_share", orders.isEmpty() ? 0 : Math.round(1000.0 * bulky / orders.size()) / 1000.0);
-        out.put("average_fee_vnd", orders.isEmpty() ? 0 : fees / orders.size());
+        out.put("average_fee_" + fees.currency().getCurrencyCode().toLowerCase(Locale.ROOT),
+                orders.isEmpty() ? 0 : Numbers.json(Money.ofMinor(fees.minorUnits() / orders.size(), fees.currency())));
         return out;
     }
 }

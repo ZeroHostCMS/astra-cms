@@ -55,6 +55,7 @@ Java packages are under `io.astra.*`. DocTypes are YAML files at `src/main/resou
 
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/), for example `fix(doctype): reject Links across tenants`. One focused change per pull request, with tests.
 - Explain behaviour and invariants in comments. Do not put plan, phase or ticket identifiers in code, test names or commit messages.
+- A message that a caller can see has a code and a sentence in both `messages.properties` and `messages_vi.properties` of its module; never a sentence in Java. See [docs/internationalisation.md](docs/internationalisation.md).
 - Documentation that exists in both languages uses `name.md` (English) and `name.vi.md` (Vietnamese); update both. Names and descriptions follow [docs/brand.md](docs/brand.md).
 
 ## Using a running Astra as an agent

@@ -22,3 +22,21 @@ permissions:
   - { role: admin,      read: true, create: true, write: true }
   - { role: dispatcher, read: true, create: true, write: true }
   - { role: ops,        read: true }
+
+translations:
+  vi:
+    label: Điểm giao nhận
+    fields:
+      hub: Hub
+      plan_date: Ngày kế hoạch
+      kind: { label: Loại, options: { Delivery: Giao hàng, Pickup: Lấy hàng } }
+      priority: { label: Ưu tiên, options: { Normal: Bình thường, VIP: VIP, Urgent: Gấp } }
+      waybill: Vận đơn
+      label: Tên điểm
+      address: Địa chỉ
+      latitude: Vĩ độ
+      longitude: Kinh độ
+      demand_kg: Khối lượng (kg)
+      window_from: "Khung giờ từ (HH:mm)"
+      window_to: "Khung giờ đến (HH:mm)"
+      service_minutes: Thời gian phục vụ (phút)

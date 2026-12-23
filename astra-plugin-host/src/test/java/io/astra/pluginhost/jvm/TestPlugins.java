@@ -75,7 +75,42 @@ public final class TestPlugins {
         return jar(manifest, Map.of("test.carrier.Carrier", source));
     }
 
+    /** A plugin {@code test.carrier} that always refuses with its own message {@code code}, worded as given. */
+    public static byte[] refusingCarrier(String version, String code, String english, String vietnamese) {
+        String source = """
+                package test.carrier;
+                import io.astra.spi.app.*;
+                import io.astra.spi.i18n.*;
+                import io.astra.spi.integration.*;
+                public class Carrier implements CarrierAdapter, AstraPlugin {
+                    private PluginContext ctx;
+                    public void start(PluginContext ctx) { this.ctx = ctx; }
+                    public Booking book(Shipment s) {
+                        Message refusal = Message.of("%s", "zone", s.zone());
+                        if (s.zone().equals("Same city")) return new Booking("x", ctx.messages().text(refusal), 0, ctx.locale().toLanguageTag(), "");
+                        throw new InvalidArgumentException(refusal);
+                    }
+                }
+                """.formatted(code);
+        String manifest = """
+                id: test.carrier
+                version: %s
+                tier: isolated-jvm
+                entrypoint: test.carrier.Carrier
+                spi: io.astra.spi.integration.CarrierAdapter
+                capabilities: { network: [ ] }
+                runtime: { timeout: 300ms, max-concurrency: 4 }
+                """.formatted(version);
+        return jar(manifest, Map.of("test.carrier.Carrier", source), Map.of(
+                "META-INF/astra/i18n/messages.properties", code + "=" + english + "\n",
+                "META-INF/astra/i18n/messages_vi.properties", code + "=" + vietnamese + "\n"));
+    }
+
     public static byte[] jar(String manifest, Map<String, String> sources) {
+        return jar(manifest, sources, Map.of());
+    }
+
+    private static byte[] jar(String manifest, Map<String, String> sources, Map<String, String> files) {
         Map<String, byte[]> classes = compile(sources);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         // Entries carry a fixed time and a stable order, so building the same plugin twice gives the same bytes (and
@@ -86,6 +121,10 @@ public final class TestPlugins {
             for (var e : new java.util.TreeMap<>(classes).entrySet()) {
                 jar.putNextEntry(entry(e.getKey().replace('.', '/') + ".class"));
                 jar.write(e.getValue());
+            }
+            for (var e : new java.util.TreeMap<>(files).entrySet()) {
+                jar.putNextEntry(entry(e.getKey()));
+                jar.write(e.getValue().getBytes(StandardCharsets.UTF_8));
             }
         } catch (java.io.IOException e) {
             throw new IllegalStateException(e);

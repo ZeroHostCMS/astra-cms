@@ -1,5 +1,7 @@
 package io.astra.doctype.sync;
 
+import io.astra.kernel.i18n.ErrorBody;
+import io.astra.spi.i18n.Message;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.container.ContainerRequestFilter;
@@ -27,6 +29,7 @@ public class SyncAwareLsnFilter implements ContainerRequestFilter, ContainerResp
 
     @Inject SyncWatermark watermark;
     @Inject CommitLsn commitLsn;
+    @Inject ErrorBody errors;
 
     /** Request path without the leading slash, e.g. {@code api/doc/Article}. */
     private static String path(ContainerRequestContext req) {
@@ -40,7 +43,7 @@ public class SyncAwareLsnFilter implements ContainerRequestFilter, ContainerResp
         String required = req.getHeaderString(REQUIRED_LSN);
         if (required == null || required.isBlank() || !path(req).startsWith("api/replica")) return;
         if (!required.matches("[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}")) {
-            req.abortWith(Response.status(400).entity(Map.of("error", "malformed " + REQUIRED_LSN)).build());
+            req.abortWith(errors.response(400, Message.of("sync.lsn.malformed", "header", REQUIRED_LSN)));
             return;
         }
         if (!watermark.reached(required)) {

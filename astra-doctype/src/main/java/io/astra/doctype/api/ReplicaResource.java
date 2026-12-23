@@ -5,12 +5,13 @@ import io.astra.doctype.permission.DocPermissions.Action;
 import io.astra.doctype.store.TenantTransactions;
 import io.astra.doctype.sync.SyncWatermark;
 import io.astra.kernel.tenant.TenantRequest;
-import io.astra.spi.tenant.TenantContext;
+import io.astra.kernel.tenant.TenantScope;
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
-import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -36,6 +37,7 @@ public class ReplicaResource {
 
     @Inject TenantTransactions tx;
     @Inject TenantRequest tenant;
+    @Inject TenantScope scope;
     @Inject DocPermissions permissions;
     @Inject SyncWatermark watermark;
 
@@ -48,9 +50,9 @@ public class ReplicaResource {
     public Map<String, Object> rows(@PathParam("table") String table, @QueryParam("name") String name,
                                     @QueryParam("limit") @DefaultValue("50") int limit) {
         String source = replicas.stream().filter(r -> r.startsWith(table + ":")).map(r -> r.substring(table.length() + 1))
-                .findFirst().orElseThrow(() -> new NotFoundException("no replica " + table));
+                .findFirst().orElseThrow(() -> new LocalizedException(404, Message.of("replica.unknown", "table", table)));
         permissions.require(source, tenant.roles(), Action.READ);
-        List<Map<String, Object>> rows = TenantContext.call(tenant.tenantId(), () -> tx.inTenantTx(conn -> {
+        List<Map<String, Object>> rows = scope.call(() -> tx.inTenantTx(conn -> {
             // The table name comes from configuration, never from the request.
             try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM " + table
                     + " WHERE (?::text IS NULL OR name = ?) ORDER BY synced_at DESC LIMIT ?")) {

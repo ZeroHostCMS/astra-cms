@@ -20,3 +20,18 @@ permissions:
   - { role: care,  read: true, create: true, write: true }
   - { role: sales, read: true, create: true }
   - { role: ops,   read: true }
+
+translations:
+  vi:
+    label: Phiếu hỗ trợ
+    fields:
+      subject: Tiêu đề
+      waybill: Vận đơn
+      customer: Khách hàng
+      channel: { label: Kênh, options: { Hotline: Tổng đài, Zalo: Zalo, Email: Email, Web: Web } }
+      description: Mô tả
+      priority: { label: Ưu tiên, options: { Low: Thấp, Normal: Bình thường, High: Cao, Urgent: Khẩn cấp } }
+      status: { label: Trạng thái, options: { Open: Mở, In Progress: Đang xử lý, Resolved: Đã giải quyết } }
+      waybill_status: Trạng thái vận đơn
+      sla_due: Hạn xử lý (SLA)
+      triage_note: Ghi chú phân loại

@@ -3,6 +3,9 @@ package io.astra.apps.hrm;
 import io.astra.apps.hrm.PayrollInputs.SalaryInput;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.money.ExchangeRates;
+import io.astra.spi.money.Money;
 import io.astra.spi.script.ScriptException;
 import io.astra.spi.script.ScriptRuntime;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -13,6 +16,8 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Currency;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +31,8 @@ import java.util.concurrent.Future;
  *
  * <p>Payment days = working days of the period (Monday–Saturday) − working days outside the employment
  * − Absent − ½ × Half Day − Leave Without Pay. Unmarked working days count as worked. Components flagged
- * {@code depends_on_payment_days} are prorated by payment days ÷ working days; amounts are whole VND.
+ * {@code depends_on_payment_days} are prorated by payment days ÷ working days; amounts are in the currency
+ * of the assignment, which component amounts in another one are converted to at the rate of the period's last day.
  * Earnings come first, then deductions, which may depend on the gross; net = gross − deductions.
  */
 @ApplicationScoped
@@ -35,14 +41,17 @@ public class SalaryCalculator {
     static final String KPI_FUNCTION = "kpi";
 
     @Inject ScriptRuntime scripts;
+    @Inject ExchangeRates rates;
 
     /**
-     * Computes a payroll batch with one virtual thread per slip; the inputs are already loaded, so the threads
-     * only calculate (the Wasm formulas dominate) and touch no storage. Results keep the input order.
+     * Computes a payroll batch with one virtual thread per slip. Inputs, currencies and exchange rates are read
+     * first, on this thread: the others have neither the tenant nor the transaction, so they only calculate (the Wasm
+     * formulas dominate). Results keep the input order.
      */
     List<Map<String, Object>> computeAll(List<SalaryInput> inputs) {
+        List<Priced> priced = inputs.stream().map(this::price).toList();
         try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<Map<String, Object>>> futures = inputs.stream().map(in -> threads.submit(() -> compute(in))).toList();
+            List<Future<Map<String, Object>>> futures = priced.stream().map(p -> threads.submit(() -> compute(p))).toList();
             List<Map<String, Object>> out = new ArrayList<>(futures.size());
             for (Future<Map<String, Object>> f : futures) {
                 try {
@@ -59,7 +68,37 @@ public class SalaryCalculator {
         }
     }
 
-    Map<String, Object> compute(SalaryInput in) {
+    Map<String, Object> compute(SalaryInput in) { return compute(price(in)); }
+
+    /** What a component's amounts are worth in the slip's currency: the rate is read once, before calculating. */
+    private record Rate(Currency from, Currency to, BigDecimal rate) {
+        Money of(Object amount) { return of(Values.money(amount, from)); }
+
+        Money of(Money m) { return from.equals(to) ? m : Money.rounded(m.amount().multiply(rate), to); }
+    }
+
+    /** An input with everything about money settled that needs the tenant or the database. */
+    private record Priced(SalaryInput in, Money base, Map<String, Rate> rates, Map<String, Money> additional) { }
+
+    private Priced price(SalaryInput in) {
+        Money base = Values.money(in.assignment(), "base");
+        Map<String, Rate> byComponent = new HashMap<>();
+        in.components().forEach((code, c) -> {
+            Currency own = c.currencyOf("amount");
+            boolean needed = switch (c.getString("calculation")) {
+                case "Percent of Base" -> Values.money(c.get("base_cap"), own).signum() != 0;
+                case "Percent of Gross" -> false;
+                default -> true;
+            };
+            byComponent.put(code, new Rate(own, base.currency(), needed ? rates.rate(own, base.currency(), in.end()) : BigDecimal.ZERO));
+        });
+        Map<String, Money> additional = new HashMap<>();
+        for (Document ads : in.additional()) additional.put(ads.name(), rates.convert(Values.money(ads, "amount"), base.currency(), in.end()));
+        return new Priced(in, base, byComponent, additional);
+    }
+
+    private Map<String, Object> compute(Priced priced) {
+        SalaryInput in = priced.in();
         Document employee = in.employee();
         LocalDate joined = Values.date(employee, "date_of_joining");
         LocalDate relieved = Values.date(employee, "relieving_date");
@@ -82,39 +121,40 @@ public class SalaryCalculator {
             };
         }
         double paymentDays = Math.max(0, working - outside - lost);
-        Context ctx = new Context(Values.vnd(in.assignment().get("base")), working, paymentDays, pieces);
+        Context ctx = new Context(priced.base(), working, paymentDays, pieces, priced.rates());
 
         List<Map<String, Object>> earnings = new ArrayList<>();
         for (Map<String, Object> row : Values.rows(in.structure(), "earnings")) {
             earnings.add(line(in.components().get(row.get("component").toString()), row.get("amount"), ctx, null));
         }
-        additional(in, "Earning", earnings);
-        BigDecimal gross = total(earnings);
+        additional(priced, "Earning", earnings);
+        Money gross = total(earnings, ctx.currency());
 
         List<Map<String, Object>> deductions = new ArrayList<>();
         for (Map<String, Object> row : Values.rows(in.structure(), "deductions")) {
             deductions.add(line(in.components().get(row.get("component").toString()), row.get("amount"), ctx, gross));
         }
-        additional(in, "Deduction", deductions);
-        BigDecimal deducted = total(deductions);
-        BigDecimal net = gross.subtract(deducted);
+        additional(priced, "Deduction", deductions);
+        Money deducted = total(deductions, ctx.currency());
+        Money net = gross.minus(deducted);
         if (net.signum() < 0) {
-            throw new DocValidationException(employee.name() + ": deductions " + Values.plain(deducted) + " exceed gross pay " + Values.plain(gross));
+            throw DocValidationException.of("hrm.slip.deductions-exceed-gross", "employee", employee.name(), "deductions", Values.plain(deducted), "gross", Values.plain(gross));
         }
 
         Map<String, Object> slip = new LinkedHashMap<>();
         slip.put("employee_name", employee.getString("employee_name"));
         slip.put("designation", employee.getString("designation"));
         slip.put("salary_structure", in.structure().name());
-        slip.put("base", ctx.base().longValueExact());
+        slip.put("currency", ctx.currency().getCurrencyCode());
+        slip.put("base", Values.json(ctx.base()));
         slip.put("working_days", working);
         slip.put("payment_days", paymentDays);
         slip.put("delivered_pieces", pieces);
         slip.put("earnings", earnings);
         slip.put("deductions", deductions);
-        slip.put("gross_pay", gross.longValueExact());
-        slip.put("total_deduction", deducted.longValueExact());
-        slip.put("net_pay", net.longValueExact());
+        slip.put("gross_pay", Values.json(gross));
+        slip.put("total_deduction", Values.json(deducted));
+        slip.put("net_pay", Values.json(net));
         return slip;
     }
 
@@ -125,24 +165,27 @@ public class SalaryCalculator {
         return scripts.callLong(module, KPI_FUNCTION, timeout <= 0 ? 50 : timeout, pieces, paymentDaysX10, workingDays);
     }
 
-    private record Context(BigDecimal base, int workingDays, double paymentDays, long pieces) { }
+    private record Context(Money base, int workingDays, double paymentDays, long pieces, Map<String, Rate> rates) {
+        Currency currency() { return base.currency(); }
+    }
 
-    private Map<String, Object> line(Document c, Object override, Context ctx, BigDecimal gross) {
+    private Map<String, Object> line(Document c, Object override, Context ctx, Money gross) {
         BigDecimal rate = BigDecimal.valueOf(Values.number(c.get("rate")));
         BigDecimal amount;
         String basis;
+        Rate worth = ctx.rates().get(c.name());
         switch (c.getString("calculation")) {
             case "Percent of Base" -> {
-                BigDecimal base = ctx.base();
-                BigDecimal cap = Values.vnd(c.get("base_cap"));
-                boolean capped = cap.signum() > 0 && base.compareTo(cap) > 0;
+                Money base = ctx.base();
+                Money cap = worth.of(c.get("base_cap"));
+                boolean capped = cap.signum() > 0 && base.minus(cap).signum() > 0;
                 if (capped) base = cap;
-                amount = base.multiply(rate).divide(BigDecimal.valueOf(100));
+                amount = base.amount().multiply(rate).divide(BigDecimal.valueOf(100));
                 basis = Values.plain(rate) + "% of " + Values.plain(base) + (capped ? " (capped base)" : " (base)");
             }
             case "Percent of Gross" -> {
-                if (gross == null) throw new DocValidationException("component " + c.name() + ": Percent of Gross is only for deductions");
-                amount = gross.multiply(rate).divide(BigDecimal.valueOf(100));
+                if (gross == null) throw DocValidationException.of("hrm.component.percent-of-gross-earning", "component", c.name());
+                amount = gross.amount().multiply(rate).divide(BigDecimal.valueOf(100));
                 basis = Values.plain(rate) + "% of gross " + Values.plain(gross);
             }
             case "Wasm" -> {
@@ -150,14 +193,14 @@ public class SalaryCalculator {
                 try {
                     v = kpi(scripts, c, ctx.pieces(), Math.round(ctx.paymentDays() * 10), ctx.workingDays());
                 } catch (ScriptException e) {
-                    throw new DocValidationException("component " + c.name() + ": formula failed (" + e.reason() + "): " + e.getMessage());
+                    throw DocValidationException.of("hrm.component.formula-failed", "component", c.name(), "reason", e.reason(), "cause", Message.of(e));
                 }
-                if (v < 0) throw new DocValidationException("component " + c.name() + ": formula returned " + v);
-                amount = BigDecimal.valueOf(v);
+                if (v < 0) throw DocValidationException.of("hrm.component.formula-negative", "component", c.name(), "value", v);
+                amount = worth.of(Money.ofMinor(v, worth.from())).amount();
                 basis = "Wasm kpi(" + ctx.pieces() + " pieces, " + Values.plain(ctx.paymentDays()) + "/" + ctx.workingDays() + " days)";
             }
             default -> {
-                amount = Values.vnd(override != null ? override : c.get("amount"));
+                amount = worth.of(override != null ? override : c.get("amount")).amount();
                 basis = "fixed";
             }
         }
@@ -166,29 +209,30 @@ public class SalaryCalculator {
                     : amount.multiply(BigDecimal.valueOf(ctx.paymentDays())).divide(BigDecimal.valueOf(ctx.workingDays()), 6, RoundingMode.HALF_UP);
             basis += " × " + Values.plain(ctx.paymentDays()) + "/" + ctx.workingDays() + " days";
         }
-        return row(c, amount, basis);
+        return row(c, Money.rounded(amount, ctx.currency()), basis);
     }
 
-    private static void additional(SalaryInput in, String type, List<Map<String, Object>> rows) {
+    private void additional(Priced priced, String type, List<Map<String, Object>> rows) {
+        SalaryInput in = priced.in();
         for (Document ads : in.additional()) {
             Document c = in.components().get(ads.getString("salary_component"));
             if (!type.equals(c.getString("component_type"))) continue;
-            rows.add(row(c, Values.vnd(ads.get("amount")), "additional salary " + ads.name()
+            rows.add(row(c, priced.additional().get(ads.name()), "additional salary " + ads.name()
                     + (ads.getString("reason") == null ? "" : ": " + ads.getString("reason"))));
         }
     }
 
-    private static Map<String, Object> row(Document c, BigDecimal amount, String basis) {
+    private static Map<String, Object> row(Document c, Money amount, String basis) {
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("component", c.name());
         r.put("component_name", c.getString("component_name"));
         r.put("account", c.getString("account"));
-        r.put("amount", amount.setScale(0, RoundingMode.HALF_UP).longValueExact());
+        r.put("amount", Values.json(amount));
         r.put("basis", basis);
         return r;
     }
 
-    private static BigDecimal total(List<Map<String, Object>> rows) {
-        return rows.stream().map(r -> BigDecimal.valueOf(((Number) r.get("amount")).longValue())).reduce(BigDecimal.ZERO, BigDecimal::add);
+    private static Money total(List<Map<String, Object>> rows, Currency currency) {
+        return rows.stream().map(r -> Values.money(r.get("amount"), currency)).reduce(Money.zero(currency), Money::plus);
     }
 }

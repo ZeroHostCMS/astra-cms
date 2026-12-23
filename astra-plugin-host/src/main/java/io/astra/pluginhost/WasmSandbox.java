@@ -6,6 +6,7 @@ import com.dylibso.chicory.wasm.ChicoryException;
 import com.dylibso.chicory.wasm.Parser;
 import com.dylibso.chicory.wasm.WasmModule;
 import com.dylibso.chicory.wasm.types.MemoryLimits;
+import io.astra.spi.i18n.Message;
 import io.astra.spi.script.ScriptException;
 import io.astra.spi.script.ScriptRuntime;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -60,21 +61,21 @@ public class WasmSandbox implements ScriptRuntime {
         try {
             long[] result = call.get(deadline, TimeUnit.MILLISECONDS);
             if (result == null || result.length != 1) {
-                throw new ScriptException("invalid", "function '" + function + "' must return exactly one i64", null);
+                throw new ScriptException("invalid", Message.of("script.function.result-i64", "function", function), null);
             }
             return result[0];
         } catch (TimeoutException e) {
             call.cancel(true); // interrupts the interpreter loop, which stops at its next check
             LOG.warnf("Wasm script stopped after %d ms (deadline %d ms)", (System.nanoTime() - started) / 1_000_000, deadline);
-            throw new ScriptException("timeout", "script exceeded its " + deadline + " ms deadline and was stopped", e);
+            throw new ScriptException("timeout", Message.of("script.timeout", "millis", deadline), e);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof ScriptException se) throw se;
-            throw new ScriptException("trap", "script failed: " + cause.getMessage(), cause);
+            throw new ScriptException("trap", Message.of("script.failed", "cause", cause.getMessage()), cause);
         } catch (InterruptedException e) {
             call.cancel(true);
             Thread.currentThread().interrupt();
-            throw new ScriptException("timeout", "interrupted", e);
+            throw new ScriptException("timeout", Message.of("script.interrupted"), e);
         }
     }
 
@@ -83,13 +84,13 @@ public class WasmSandbox implements ScriptRuntime {
 
     @Override
     public byte[] callBytes(byte[] module, String function, long timeoutMillis, byte[] input) {
-        if (input.length > MAX_OUTPUT) throw new ScriptException("invalid", "input of " + input.length + " bytes exceeds " + MAX_OUTPUT, null);
+        if (input.length > MAX_OUTPUT) throw new ScriptException("invalid", Message.of("script.input.too-large", "bytes", input.length, "max", MAX_OUTPUT), null);
         WasmModule wasm = parse(module);
         long deadline = Math.min(Math.max(timeoutMillis, 1), maxTimeoutMillis);
         Future<byte[]> call = threads.submit(() -> {
             Instance instance = instantiate(wasm);
             Memory memory = instance.memory();
-            if (memory == null) throw new ScriptException("invalid", "module exports no memory", null);
+            if (memory == null) throw new ScriptException("invalid", Message.of("script.memory.not-exported"), null);
             int ptr = (int) single(instance.export("alloc").apply(input.length), "alloc");
             checkBounds(memory, ptr, input.length, "alloc returned");
             memory.write(ptr, input);
@@ -97,7 +98,7 @@ public class WasmSandbox implements ScriptRuntime {
             int outPtr = (int) (packed >>> 32);
             int outLen = (int) (packed & 0xffffffffL);
             if (outLen < 0 || outLen > MAX_OUTPUT) {
-                throw new ScriptException("invalid", function + " answered " + Integer.toUnsignedString(outLen) + " bytes; the limit is " + MAX_OUTPUT, null);
+                throw new ScriptException("invalid", Message.of("script.answer.too-large", "function", function, "bytes", Integer.toUnsignedString(outLen), "max", MAX_OUTPUT), null);
             }
             checkBounds(memory, outPtr, outLen, function + " answered");
             return memory.readBytes(outPtr, outLen);
@@ -108,15 +109,15 @@ public class WasmSandbox implements ScriptRuntime {
         } catch (TimeoutException e) {
             call.cancel(true);
             LOG.warnf("Wasm script stopped after %d ms (deadline %d ms)", (System.nanoTime() - started) / 1_000_000, deadline);
-            throw new ScriptException("timeout", "script exceeded its " + deadline + " ms deadline and was stopped", e);
+            throw new ScriptException("timeout", Message.of("script.timeout", "millis", deadline), e);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof ScriptException se) throw se;
-            throw new ScriptException("trap", "script failed: " + cause.getMessage(), cause);
+            throw new ScriptException("trap", Message.of("script.failed", "cause", cause.getMessage()), cause);
         } catch (InterruptedException e) {
             call.cancel(true);
             Thread.currentThread().interrupt();
-            throw new ScriptException("timeout", "interrupted", e);
+            throw new ScriptException("timeout", Message.of("script.interrupted"), e);
         }
     }
 
@@ -141,15 +142,14 @@ public class WasmSandbox implements ScriptRuntime {
     }
 
     private static long single(long[] result, String function) {
-        if (result == null || result.length != 1) throw new ScriptException("invalid", "function '" + function + "' must return exactly one value", null);
+        if (result == null || result.length != 1) throw new ScriptException("invalid", Message.of("script.function.result-count", "function", function), null);
         return result[0];
     }
 
     private static void checkBounds(Memory memory, int ptr, int len, String what) {
         long size = (long) memory.pages() * 65_536;
         if (ptr < 0 || len < 0 || (long) ptr + len > size) {
-            throw new ScriptException("invalid", what + " [" + Integer.toUnsignedString(ptr) + ", +" + len + ") outside the module's "
-                    + size + "-byte memory", null);
+            throw new ScriptException("invalid", Message.of("script.memory.out-of-bounds", "what", what, "offset", Integer.toUnsignedString(ptr), "length", len, "size", size), null);
         }
     }
 
@@ -165,21 +165,21 @@ public class WasmSandbox implements ScriptRuntime {
 
     /** Parses and vets a module once per content hash. */
     private WasmModule parse(byte[] module) {
-        if (module == null || module.length == 0) throw new ScriptException("invalid", "empty module", null);
+        if (module == null || module.length == 0) throw new ScriptException("invalid", Message.of("script.module.empty"), null);
         return parsed.computeIfAbsent(sha256(module), k -> {
             WasmModule wasm;
             try {
                 wasm = Parser.parse(module);
             } catch (ChicoryException | IllegalArgumentException e) {
-                throw new ScriptException("invalid", "not a WebAssembly module: " + e.getMessage(), e);
+                throw new ScriptException("invalid", Message.of("script.module.not-wasm", "cause", e.getMessage()), e);
             }
             if (wasm.importSection().importCount() > 0) {
-                throw new ScriptException("invalid", "module imports host functions; Tier 2 scripts must be self-contained", null);
+                throw new ScriptException("invalid", Message.of("script.module.imports"), null);
             }
             int initial = wasm.memorySection().filter(s -> s.memoryCount() > 0)
                     .map(s -> s.getMemory(0).limits().initialPages()).orElse(0);
             if (initial > maxPages) {
-                throw new ScriptException("invalid", "module asks for " + initial + " memory pages; the limit is " + maxPages, null);
+                throw new ScriptException("invalid", Message.of("script.memory.too-many-pages", "pages", initial, "max", maxPages), null);
             }
             return wasm;
         });

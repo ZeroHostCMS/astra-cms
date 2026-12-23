@@ -4,10 +4,12 @@ import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
 import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
 import java.time.LocalDate;
+import java.util.Currency;
 import java.util.Map;
 
 /**
@@ -39,27 +41,33 @@ public class SalarySlipHook implements DocLifecycleHook {
     public void beforeSave(Document slip) {
         LocalDate start = Values.requireDate(slip, "start_date");
         LocalDate end = Values.requireDate(slip, "end_date");
-        if (end.isBefore(start)) throw new DocValidationException("end_date is before start_date");
+        if (end.isBefore(start)) throw DocValidationException.of("hrm.period.reversed");
         if (Values.date(slip, "posting_date") == null) slip.set("posting_date", end.toString());
         String entryName = slip.getString("payroll_entry");
+        Currency entryCurrency = null;
         if (entryName != null && !entryName.isBlank()) {
             Document entry = docs.get("PayrollEntry", entryName)
-                    .orElseThrow(() -> new DocValidationException("field 'payroll_entry': PayrollEntry '" + entryName + "' not found"));
+                    .orElseThrow(() -> DocValidationException.of("hrm.slip.payroll-not-found", "entry", entryName));
             if (entry.docstatus() != 0) {
-                throw new DocValidationException("payroll entry " + entryName + " is " + (entry.docstatus() == 1 ? "submitted" : "cancelled")
-                        + "; its slips can no longer change");
+                throw DocValidationException.of("hrm.slip.payroll-closed", "entry", entryName, "state", entry.docstatus() == 1 ? Message.of("hrm.state.submitted") : Message.of("hrm.state.cancelled"));
             }
             if (!start.equals(Values.date(entry, "start_date")) || !end.equals(Values.date(entry, "end_date"))) {
-                throw new DocValidationException("the period must match payroll entry " + entryName);
+                throw DocValidationException.of("hrm.slip.period-mismatch", "entry", entryName);
             }
+            entryCurrency = entry.currencyOf("total_net");
         }
         requireNoOtherSubmitted(slip);
         String employee = slip.getString("employee");
         Map<String, Object> computed = PRECOMPUTED.isBound() && PRECOMPUTED.get().containsKey(employee)
                 ? PRECOMPUTED.get().get(employee)
                 : calculator.compute(inputs.load(EmployeeHook.require(docs, slip), start, end)
-                        .orElseThrow(() -> new DocValidationException(employee + " has no submitted salary structure assignment by " + end)));
+                        .orElseThrow(() -> DocValidationException.of("hrm.assignment.missing", "employee", employee, "date", end)));
         computed.forEach(slip::set);
+        Currency paidIn = slip.currencyOf("net_pay");
+        if (entryCurrency != null && !entryCurrency.equals(paidIn)) {
+            throw DocValidationException.of("hrm.slip.currency-mismatch", "employee", employee, "currency", paidIn.getCurrencyCode(),
+                    "entry", entryName, "expected", entryCurrency.getCurrencyCode());
+        }
     }
 
     @Override
@@ -75,8 +83,7 @@ public class SalarySlipHook implements DocLifecycleHook {
         if (entryName == null || entryName.isBlank()) return;
         if (CANCELLING_ENTRY.isBound() && CANCELLING_ENTRY.get().equals(entryName)) return;
         docs.get("PayrollEntry", entryName).filter(e -> e.docstatus() == 1).ifPresent(e -> {
-            throw new DocValidationException("salary slip " + slip.name() + " is accrued by payroll entry " + entryName
-                    + "; cancel the payroll entry instead");
+            throw DocValidationException.of("hrm.slip.accrued", "slip", slip.name(), "entry", entryName);
         });
     }
 
@@ -86,8 +93,7 @@ public class SalarySlipHook implements DocLifecycleHook {
                 .filter(other -> !other.name().equals(slip.name()))
                 .findFirst()
                 .ifPresent(other -> {
-                    throw new DocValidationException(slip.getString("employee") + " already has submitted salary slip "
-                            + other.name() + " for the period from " + slip.getString("start_date"));
+                    throw DocValidationException.of("hrm.slip.duplicate", "employee", slip.getString("employee"), "slip", other.name(), "start", slip.getString("start_date"));
                 });
     }
 }

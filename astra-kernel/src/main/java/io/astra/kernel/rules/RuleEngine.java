@@ -1,6 +1,7 @@
 package io.astra.kernel.rules;
 
 import io.astra.spi.doc.DocValidationException;
+import io.astra.spi.i18n.Message;
 import io.astra.spi.pricing.PricingEngine;
 import io.astra.spi.pricing.QuoteLines;
 import io.astra.spi.pricing.QuoteRequest;
@@ -31,6 +32,8 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.time.LocalDate;
+import java.util.Currency;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
@@ -62,7 +65,8 @@ public class RuleEngine implements PricingEngine {
     long deadlineMs = DEFAULT_DEADLINE_MS;
     /** First fire of a new KieBase builds its network memories; done once at compile time, off the deadline. */
     static final long WARMUP_DEADLINE_MS = 5_000;
-    private static final QuoteRequest WARMUP = new QuoteRequest("Remote", "Express", 2.5, 40, 30, 30, 500_000, null, null, null);
+    private static final QuoteRequest WARMUP = new QuoteRequest("Remote", "Express", 2.5, 40, 30, 30, 500_000,
+            Currency.getInstance("VND"), null, null, LocalDate.of(2026, 1, 15));
     static final int MAX_FIRED = 500;
     private static final int CACHE = 16;
     /** Drafts (backtests, saves) get their own small cache, so they can never push a live rule set out of {@link #bases}. */
@@ -174,12 +178,12 @@ public class RuleEngine implements PricingEngine {
             return build.get(WARMUP_DEADLINE_MS * 6, TimeUnit.MILLISECONDS);
         } catch (ExecutionException e) {
             if (e.getCause() instanceof RuntimeException re) throw re;
-            throw new ScriptException("trap", "rule set failed to compile: " + e.getCause(), e.getCause());
+            throw new ScriptException("trap", Message.of("rules.compile-failed", "cause", e.getCause()), e.getCause());
         } catch (TimeoutException e) {
-            throw new ScriptException("timeout", "rule set did not compile in " + WARMUP_DEADLINE_MS * 6 + " ms", e);
+            throw new ScriptException("timeout", Message.of("rules.compile-timeout", "millis", WARMUP_DEADLINE_MS * 6), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new ScriptException("timeout", "interrupted", e);
+            throw new ScriptException("timeout", Message.of("script.interrupted"), e);
         }
     }
 
@@ -189,12 +193,14 @@ public class RuleEngine implements PricingEngine {
         KnowledgeBuilder builder = KnowledgeBuilderFactory.newKnowledgeBuilder();
         builder.add(ResourceFactory.newByteArrayResource(drl), ResourceType.DRL);
         if (builder.hasErrors()) {
-            List<String> errors = new ArrayList<>();
+            List<Message> errors = new ArrayList<>();
             for (KnowledgeBuilderError e : builder.getErrors()) {
                 if (e.getMessage().contains("Parser returned a null Package")) continue;   // follows every syntax error
-                errors.add((e.getLines().length > 0 ? "line " + e.getLines()[0] + ": " : "") + e.getMessage().strip().lines().findFirst().orElse(""));
+                String detail = e.getMessage().strip().lines().findFirst().orElse("");   // the compiler speaks English only
+                errors.add(e.getLines().length > 0 ? Message.of("rules.compile-error-at", "line", e.getLines()[0], "detail", detail)
+                        : Message.of("rules.compile-error", "detail", detail));
             }
-            throw new DocValidationException(errors);
+            throw DocValidationException.of(errors);
         }
         InternalKnowledgeBase base = KnowledgeBaseFactory.newKnowledgeBase();
         base.addPackages(builder.getKnowledgePackages());
@@ -232,7 +238,7 @@ public class RuleEngine implements PricingEngine {
     }
 
     private RuleQuote run(Compiled c, QuoteRequest request, String ruleset, long deadlineMs) {
-        QuoteLines lines = new QuoteLines();
+        QuoteLines lines = new QuoteLines(request.getCurrency());
         int[] fired = {0};
         Future<?> call = threads.submit(() -> {
             KieSession session = c.base().newKieSession();
@@ -254,15 +260,15 @@ public class RuleEngine implements PricingEngine {
             call.get(deadlineMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             call.cancel(true);
-            throw new ScriptException("timeout", "rule set " + ruleset + " exceeded its " + deadlineMs + " ms deadline", e);
+            throw new ScriptException("timeout", Message.of("rules.timeout", "ruleset", ruleset, "millis", deadlineMs), e);
         } catch (ExecutionException e) {
-            throw new ScriptException("trap", "rule set " + ruleset + " failed: " + e.getCause().getMessage(), e.getCause());
+            throw new ScriptException("trap", Message.of("rules.failed", "ruleset", ruleset, "cause", e.getCause().getMessage()), e.getCause());
         } catch (InterruptedException e) {
             call.cancel(true);
             Thread.currentThread().interrupt();
-            throw new ScriptException("timeout", "interrupted", e);
+            throw new ScriptException("timeout", Message.of("script.interrupted"), e);
         }
-        if (fired[0] >= MAX_FIRED) throw new ScriptException("trap", "rule set " + ruleset + " fired " + MAX_FIRED + " rules; stopped", null);
+        if (fired[0] >= MAX_FIRED) throw new ScriptException("trap", Message.of("rules.too-many-fired", "ruleset", ruleset, "max", MAX_FIRED), null);
         return new RuleQuote(lines.lines(), lines.getFloor(), ruleset, fired[0]);
     }
 

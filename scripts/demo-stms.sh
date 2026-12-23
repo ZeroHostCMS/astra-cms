@@ -46,7 +46,7 @@ tool() {
 copilot() {
   local body
   body=$(jq -cn --arg plan "$PLAN" --arg instruction "$1" '{plan: $plan, instruction: $instruction}')
-  api $T POST /api/stms/copilot "$body" "$COPILOT_REST"
+  ACCEPT_LANGUAGE=vi api $T POST /api/stms/copilot "$body" "$COPILOT_REST"   # it explains in the caller's language
   [[ -n ${TX_LSN:-} ]] && printf '\033[2m← X-Tx-LSN: %s (read-your-writes position of this replan)\033[0m\n' "$TX_LSN"
   return 0
 }
@@ -121,7 +121,7 @@ scene5() {
   title 5 "Copilot over MCP: an urgent order comes in"
   need_plan
   say "The same copilot as an MCP tool, for AI agents: tools/call stms_copilot on /mcp"
-  tool stms_copilot "{\"plan\":\"$PLAN\",\"instruction\":\"Thêm đơn gấp 30kg ở Bến Thành trước 11h\"}" "$COPILOT"
+  ACCEPT_LANGUAGE=vi tool stms_copilot "{\"plan\":\"$PLAN\",\"instruction\":\"Thêm đơn gấp 30kg ở Bến Thành trước 11h\"}" "$COPILOT"
   [[ -n ${TX_LSN:-} ]] && printf '\033[2m← X-Tx-LSN: %s (MCP reports the write position too)\033[0m\n' "$TX_LSN"
   wait_key
   routes; wait_key

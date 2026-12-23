@@ -1,6 +1,7 @@
 package io.astra.apps.express;
 
 import io.astra.spi.doc.Document;
+import io.astra.spi.i18n.RequestLocale;
 import io.astra.spi.release.Releases;
 import io.astra.spi.tenant.TenantContext;
 
@@ -10,6 +11,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
@@ -53,13 +55,14 @@ final class JobBatches {
         List<Document> order = new ArrayList<>(items);
         Collections.shuffle(order);
         String tenant = TenantContext.require();
+        Locale locale = RequestLocale.locale();   // scoped values do not follow work onto another executor's threads
         Semaphore slots = new Semaphore(parallel);
         try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
             for (Document item : order) {
                 slots.acquireUninterruptibly();
                 threads.submit(() -> {
                     try {
-                        TenantContext.run(tenant, () -> work.accept(item));
+                        TenantContext.run(tenant, () -> RequestLocale.run(locale, null, () -> work.accept(item)));
                     } catch (RuntimeException e) {
                         // one item failing (a document changed meanwhile, a database hiccup) must not stop the batch
                         LOG.log(System.Logger.Level.WARNING, "job item {0} failed: {1}", item.name(), e.toString());

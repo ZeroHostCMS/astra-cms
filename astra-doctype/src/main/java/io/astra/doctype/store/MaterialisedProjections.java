@@ -25,23 +25,22 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeParseException;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Materialised projections ({@code projected: materialised}): the field's value copied into a typed column
  * {@code m_<field>} of the document table, with a B-tree index, so range filters can use an index under
  * row-level security (casts from JSON text and {@code numeric} comparisons are not leakproof; {@code bigint},
  * {@code float8}, {@code date}, {@code timestamptz} and {@code boolean} comparisons are). Currency is stored as
- * bigint hundredths, so 4,900,000.50 is 490000050.
+ * bigint ten-thousandths, enough for every ISO 4217 currency, so 4,900,000.50 is 49000005000. The column does not know
+ * the currency: compare amounts of documents in one currency.
  *
  * <p>The column is computed by a BEFORE INSERT/UPDATE trigger from {@code data}, so every writer (including an
  * older kernel during a rolling upgrade) keeps it right. The trigger is generated from {@code astra_materialised},
@@ -63,15 +62,16 @@ public class MaterialisedProjections {
             return MaterialisedProjections.expression(field, type).replace(DATA, dataRef);
         }
 
-        /** A filter value from a query parameter, converted to the column's type (Currency to hundredths). */
-        Object parse(String raw) {
+        /** A filter value from a query parameter, converted to the column's type (Currency to ten-thousandths; a Datetime without
+         *  an offset is local time in {@code zone}). */
+        Object parse(String raw, Supplier<ZoneId> zone) {
             try {
                 return switch (type) {
-                    case CURRENCY -> new BigDecimal(raw.trim()).movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact();
+                    case CURRENCY -> new BigDecimal(raw.trim()).movePointRight(4).setScale(0, RoundingMode.HALF_UP).longValueExact();
                     case INT -> new BigDecimal(raw.trim()).setScale(0, RoundingMode.DOWN).longValueExact();
                     case FLOAT -> Double.parseDouble(raw.trim());
                     case DATE -> LocalDate.parse(raw.trim());
-                    case DATETIME -> parseInstant(raw.trim());
+                    case DATETIME -> Datetimes.parse(raw, zone.get());
                     case CHECK -> switch (raw.trim().toLowerCase()) {
                         case "1", "true", "yes" -> true;
                         case "0", "false", "no" -> false;
@@ -80,7 +80,7 @@ public class MaterialisedProjections {
                     default -> throw new IllegalArgumentException(type.name());
                 };
             } catch (RuntimeException e) {
-                throw new DocValidationException("filter on '" + field + "' must be a " + type.name().toLowerCase() + " value, not '" + raw + "'");
+                throw DocValidationException.of("doctype.filter.wrong-type", "field", field, "type", type.name().toLowerCase(), "value", raw);
             }
         }
     }
@@ -96,12 +96,17 @@ public class MaterialisedProjections {
     private final Map<String, Boolean> ready = new ConcurrentHashMap<>();
     private volatile boolean running = true;
 
-    static String columnName(String field) {
-        return OnlineIndexes.truncate("m_" + field);
+    /**
+     * The unit of a Currency column is part of its name: {@code m4_} holds ten-thousandths. An older instance reads and
+     * fills its own {@code m_} column of hundredths, which stays registered and so keeps being written by the trigger;
+     * the two never read each other's numbers, during a rolling upgrade or after a rollback.
+     */
+    static String columnName(String field, FieldType type) {
+        return OnlineIndexes.truncate((type == FieldType.CURRENCY ? "m4_" : "m_") + field);
     }
 
-    static String indexName(String table, String field) {
-        return OnlineIndexes.truncate(DocTables.indexPrefix(table) + "pm_" + field);
+    static String indexName(String table, String field, FieldType type) {
+        return OnlineIndexes.truncate(DocTables.indexPrefix(table) + "p" + (type == FieldType.CURRENCY ? "m4_" : "m_") + field);
     }
 
     static String sqlType(FieldType type) {
@@ -118,8 +123,8 @@ public class MaterialisedProjections {
     static String expression(String field, FieldType type) {
         String v = ProjectionIndexer.ACCESSOR + "(" + DATA + ", '" + field + "')";
         return switch (type) {
-            case CURRENCY -> "CASE WHEN pg_input_is_valid(" + v + ", 'numeric') THEN CASE WHEN abs((" + v + ")::numeric) < 90000000000000000 "
-                    + "THEN round((" + v + ")::numeric * 100)::bigint END END";
+            case CURRENCY -> "CASE WHEN pg_input_is_valid(" + v + ", 'numeric') THEN CASE WHEN abs((" + v + ")::numeric) < 900000000000000 "
+                    + "THEN round((" + v + ")::numeric * 10000)::bigint END END";
             case INT -> "CASE WHEN pg_input_is_valid(" + v + ", 'numeric') THEN CASE WHEN abs((" + v + ")::numeric) < 9000000000000000000 "
                     + "THEN trunc((" + v + ")::numeric)::bigint END END";
             case FLOAT -> "CASE WHEN pg_input_is_valid(" + v + ", 'double precision') THEN (" + v + ")::double precision END";
@@ -128,18 +133,6 @@ public class MaterialisedProjections {
             case CHECK -> "CASE WHEN pg_input_is_valid(" + v + ", 'boolean') THEN (" + v + ")::boolean END";
             default -> throw new IllegalArgumentException("not materialisable: " + type);
         };
-    }
-
-    static OffsetDateTime parseInstant(String raw) {
-        try {
-            return OffsetDateTime.parse(raw);
-        } catch (DateTimeParseException e) {
-            try {
-                return LocalDateTime.parse(raw).atOffset(ZoneOffset.UTC);
-            } catch (DateTimeParseException e2) {
-                return LocalDate.parse(raw).atStartOfDay().atOffset(ZoneOffset.UTC);
-            }
-        }
     }
 
     /** The materialised column of {@code field} on {@code table}, if the field is declared materialised there. */
@@ -177,7 +170,7 @@ public class MaterialisedProjections {
             }
             for (Map<String, Column> cols : columns.values()) {
                 for (Column c : cols.values()) {
-                    OnlineIndexes.ensure(conn, c.table(), indexName(c.table(), c.field()),
+                    OnlineIndexes.ensure(conn, c.table(), indexName(c.table(), c.field(), c.type()),
                             "(tenant_id, doctype, " + c.name() + ") WHERE " + c.name() + " IS NOT NULL");
                 }
             }
@@ -201,7 +194,7 @@ public class MaterialisedProjections {
             String table = DocTables.of(def);
             for (FieldDefinition f : def.fields()) {
                 if (!f.materialised()) continue;
-                Column c = new Column(table, f.name(), f.type(), columnName(f.name()), sqlType(f.type()));
+                Column c = new Column(table, f.name(), f.type(), columnName(f.name(), f.type()), sqlType(f.type()));
                 Column prior = out.computeIfAbsent(table, k -> new LinkedHashMap<>()).putIfAbsent(f.name(), c);
                 if (prior != null && !prior.sqlType().equals(c.sqlType())) {
                     throw new IllegalStateException("materialised field '" + f.name() + "' is " + prior.type() + " in one DocType and "

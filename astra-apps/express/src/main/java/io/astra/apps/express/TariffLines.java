@@ -4,6 +4,7 @@ import io.astra.spi.pricing.PriceLine;
 import io.astra.spi.pricing.QuoteRequest;
 
 import java.util.ArrayList;
+import java.util.Currency;
 import java.util.List;
 import java.util.Map;
 
@@ -13,11 +14,14 @@ import java.util.Map;
  */
 final class TariffLines {
 
-    /** Zone → {price for the first kg, price per additional 0.5 kg}, in VND. */
+    /** Zone → {price for the first kg, price per additional 0.5 kg}, in đồng. */
     static final Map<String, long[]> TARIFF = Map.of(
             "Same city", new long[] {18_000, 2_500},
             "Domestic", new long[] {30_000, 5_000},
             "Remote", new long[] {45_000, 7_000});
+
+    /** What the tariff is written in; for a tenant with another base currency its lines are converted. */
+    static final Currency CURRENCY = Currency.getInstance("VND");
 
     private TariffLines() { }
 
@@ -32,16 +36,20 @@ final class TariffLines {
     }
 
     private static PriceLine line(String code, String label, long amount) {
-        return new PriceLine(code, label, amount, "tariff", false, null, amount, null);
+        return new PriceLine(code, label, amount, "tariff", false, null, amount, null, CURRENCY);
     }
 
-    /** Rounds the total up to the next thousand đồng with an explicit {@code rounding} line, as the tariff always did. */
+    /**
+     * Rounds the total up to the next thousand đồng with an explicit {@code rounding} line, as the tariff always did.
+     * Prices in another currency are left as they are: a thousand of its smallest unit is no rounding step.
+     */
     static List<PriceLine> roundUp(List<PriceLine> lines) {
+        if (lines.isEmpty() || !lines.getFirst().currency().equals(CURRENCY)) return lines;
         long total = lines.stream().mapToLong(PriceLine::amount).sum();
         long rounded = (total + 999) / 1_000 * 1_000;
         if (rounded == total) return lines;
         List<PriceLine> out = new ArrayList<>(lines);
-        out.add(new PriceLine("rounding", "Làm tròn", rounded - total, "rounding", false, null, rounded - total, null));
+        out.add(new PriceLine("rounding", "Làm tròn", rounded - total, "rounding", false, null, rounded - total, null, CURRENCY));
         return out;
     }
 }

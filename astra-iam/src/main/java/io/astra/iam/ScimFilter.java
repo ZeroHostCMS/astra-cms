@@ -3,6 +3,7 @@ package io.astra.iam;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import io.astra.spi.i18n.Message;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -29,21 +30,21 @@ public record ScimFilter(String attribute, String value) {
         if (filter == null || filter.isBlank()) return Optional.empty();
         Matcher m = EQ.matcher(filter);
         if (!m.matches()) {
-            throw ScimException.invalidFilter("only filters of the form " + allowed + " eq \"value\" are supported");
+            throw ScimException.invalidFilter(Message.of("iam.scim.filter.form", "allowed", allowed));
         }
         String attribute = m.group(1);
         String prefix = schemaUrn + ":";
         if (attribute.regionMatches(true, 0, prefix, 0, prefix.length())) attribute = attribute.substring(prefix.length());
         if (!m.group(2).equalsIgnoreCase("eq")) {
-            throw ScimException.invalidFilter("operator " + m.group(2) + " is not supported; use eq");
+            throw ScimException.invalidFilter(Message.of("iam.scim.filter.operator", "operator", m.group(2)));
         }
         if (!attribute.equalsIgnoreCase(allowed)) {
-            throw ScimException.invalidFilter("filtering on " + attribute + " is not supported; use " + allowed);
+            throw ScimException.invalidFilter(Message.of("iam.scim.filter.attribute", "attribute", attribute, "allowed", allowed));
         }
         try {
             return Optional.of(new ScimFilter(allowed, JSON.readValue(m.group(3), String.class)));
         } catch (JsonProcessingException e) {
-            throw ScimException.invalidFilter("malformed string literal in filter");
+            throw ScimException.invalidFilter(Message.of("iam.scim.filter.literal"));
         }
     }
 

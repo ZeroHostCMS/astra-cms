@@ -2,8 +2,10 @@ package io.astra.doctype.jobs;
 
 import io.agroal.api.AgroalDataSource;
 import io.astra.doctype.store.Tenants;
+import io.astra.spi.i18n.RequestLocale;
 import io.astra.spi.job.TenantJob;
 import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.tenant.TenantProfile;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
@@ -18,6 +20,7 @@ public class TenantJobRunner {
 
     @Inject Instance<TenantJob> jobs;
     @Inject AgroalDataSource dataSource;
+    @Inject TenantProfile profile;
 
     @Scheduled(every = "${astra.jobs.every:2s}", concurrentExecution = Scheduled.ConcurrentExecution.SKIP,
             skipExecutionIf = Scheduled.ApplicationNotRunning.class)
@@ -38,7 +41,8 @@ public class TenantJobRunner {
     public void runFor(String tenant) {
         for (TenantJob job : jobs) {
             try {
-                TenantContext.run(tenant, job::run);
+                // Nobody asked for a language here: what a job writes or sends is in the tenant's own.
+                TenantContext.run(tenant, () -> RequestLocale.run(profile.defaultLocale(), null, job::run));
             } catch (RuntimeException e) {
                 LOG.warnf("job %s failed in tenant %s: %s", job.name(), tenant, e.toString());
             }

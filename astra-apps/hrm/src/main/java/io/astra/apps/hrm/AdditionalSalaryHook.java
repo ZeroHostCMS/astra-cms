@@ -22,6 +22,6 @@ public class AdditionalSalaryHook implements DocLifecycleHook {
     public void beforeSave(Document ads) {
         ads.set("employee_name", EmployeeHook.require(docs, ads).getString("employee_name"));
         ads.set("month", YearMonth.from(Values.requireDate(ads, "payroll_date")).toString());
-        if (Values.vnd(ads.get("amount")).signum() <= 0) throw new DocValidationException("amount must be positive");
+        if (Values.money(ads, "amount").signum() <= 0) throw DocValidationException.of("hrm.additional.amount-not-positive");
     }
 }

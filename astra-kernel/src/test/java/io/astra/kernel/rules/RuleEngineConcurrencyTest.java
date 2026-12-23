@@ -49,7 +49,7 @@ class RuleEngineConcurrencyTest {
     void manyFirstQuotesAtOnceAllAnswer() throws Exception {
         RuleEngine engine = new RuleEngine();
         byte[] drl = DRL.getBytes(StandardCharsets.UTF_8);
-        QuoteRequest q = new QuoteRequest("Remote", "Standard", 2, 0, 0, 0, 1_000_000, null, null, null);
+        QuoteRequest q = new QuoteRequest("Remote", "Standard", 2, 0, 0, 0, 1_000_000, java.util.Currency.getInstance("VND"), null, null, java.time.LocalDate.of(2026, 1, 15));
         List<Future<Long>> quotes = new ArrayList<>();
         try (ExecutorService callers = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 0; i < 200; i++) {

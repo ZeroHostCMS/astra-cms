@@ -19,3 +19,16 @@ fields:
 permissions:
   - { role: admin,      read: true, create: true }
   - { role: dispatcher, read: true, create: true }
+
+translations:
+  vi:
+    label: Sự kiện điều phối
+    fields:
+      plan: Kế hoạch
+      event_type: { label: Loại sự kiện, options: { Solve: Giải tuyến, Vehicle unavailable: Xe ngừng chạy, Urgent stop: Đơn gấp, Traffic delay: Kẹt xe, Time window: Đổi khung giờ, Weights: Trọng số, Copilot: Copilot } }
+      source: { label: Nguồn, options: { MCP: MCP, Copilot: Copilot } }
+      detail: Chi tiết
+      score_before: Điểm số trước
+      score_after: Điểm số sau
+      moved_stops: Số điểm đã chuyển
+      solve_ms: Thời gian giải (ms)

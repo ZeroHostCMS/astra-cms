@@ -4,14 +4,16 @@ import io.astra.doctype.permission.DocPermissions;
 import io.astra.doctype.permission.DocPermissions.Action;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.kernel.tenant.TenantRequest;
+import io.astra.kernel.tenant.TenantScope;
 import io.astra.spi.doc.Document;
-import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
-import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
@@ -19,6 +21,7 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
@@ -42,10 +45,16 @@ public class DocResource {
     @Inject DocumentStore store;
     @Inject TenantRequest tenant;
     @Inject DocPermissions permissions;
+    @Inject TenantScope scope;
+    @Inject DocView view;
+
+    /** Value of the query parameter {@code locale} that asks for every language. */
+    private static final String ALL = "all";
 
     /**
-     * Lists documents, newest first; every query parameter other than {@code limit}, {@code offset} and
-     * {@code after} is an equality filter on a field or {@code docstatus}. When more documents follow, the
+     * Lists documents, newest first; every query parameter other than {@code limit}, {@code offset},
+     * {@code after} and {@code locale=all} is a filter on a field or {@code docstatus}. Filters compare with the text
+     * in the tenant's default language, whatever language the answer is in. When more documents follow, the
      * {@code X-Next-Cursor} response header carries the value to pass as {@code after} for the next page,
      * which stays fast at any depth (prefer it to {@code offset} beyond the first pages).
      */
@@ -60,47 +69,57 @@ public class DocResource {
         uri.getQueryParameters().forEach((k, v) -> {
             if (!k.equals("limit") && !k.equals("offset") && !k.equals("after") && !v.isEmpty()) filters.put(k, v.getFirst());
         });
-        DocumentStore.Page page = scoped(() -> store.page(doctype, filters, Math.clamp(limit, 1, 200), Math.max(offset, 0), after));
-        Response.ResponseBuilder ok = Response.ok(page.docs().stream().map(DocResource::toJson).toList());
-        if (page.next() != null) ok.header("X-Next-Cursor", page.next());
-        return ok.build();
+        boolean all = filters.remove("locale", ALL);
+        return scoped(() -> {
+            DocumentStore.Page page = store.page(doctype, filters, Math.clamp(limit, 1, 200), Math.max(offset, 0), after);
+            Response.ResponseBuilder ok = Response.ok(page.docs().stream().map(d -> toJson(d, all)).toList());
+            if (page.next() != null) ok.header("X-Next-Cursor", page.next());
+            return ok.build();
+        });
     }
 
+    /** Translatable fields are in the caller's language; {@code ?locale=all} adds every language under {@code translations}. */
     @GET
     @Path("/{name}")
-    public Map<String, Object> get(@PathParam("doctype") String doctype, @PathParam("name") String name) {
+    public Map<String, Object> get(@PathParam("doctype") String doctype, @PathParam("name") String name,
+                                   @QueryParam("locale") String locale) {
         permissions.require(doctype, tenant.roles(), Action.READ);
-        return scoped(() -> store.get(doctype, name).map(DocResource::toJson)
-                .orElseThrow(() -> new NotFoundException(doctype + "/" + name)));
+        return scoped(() -> store.get(doctype, name).map(d -> toJson(d, ALL.equals(locale)))
+                .orElseThrow(() -> notFound(doctype, name)));
     }
 
+    /**
+     * Translatable fields of the body are in the request's {@code Content-Language} (the tenant's default without one);
+     * a {@code translations} object, language → field → text, writes several languages at once.
+     */
     @POST
-    public Response create(@PathParam("doctype") String doctype, Map<String, Object> body) {
+    public Response create(@PathParam("doctype") String doctype, @HeaderParam(HttpHeaders.CONTENT_LANGUAGE) String language,
+                           Map<String, Object> body) {
         permissions.require(doctype, tenant.roles(), Action.CREATE);
-        Document saved = scoped(() -> store.insert(doctype, body, tenant.userId()));
-        return Response.created(URI.create("/api/doc/" + doctype + "/" + saved.name())).entity(toJson(saved)).build();
+        return scoped(() -> created(store.insert(doctype, body, tenant.userId(), language)));
     }
 
     @PUT
     @Path("/{name}")
     public Map<String, Object> update(@PathParam("doctype") String doctype, @PathParam("name") String name,
+                                      @HeaderParam(HttpHeaders.CONTENT_LANGUAGE) String language,
                                       Map<String, Object> patch) {
         // The permission check (if-owner rules need the stored document) runs inside the update's transaction.
-        return scoped(() -> store.update(doctype, name, patch,
+        return scoped(() -> store.update(doctype, name, patch, language,
                         existing -> permissions.requireWrite(doctype, tenant.roles(), tenant.userId(), existing))
-                .map(DocResource::toJson)
-                .orElseThrow(() -> new NotFoundException(doctype + "/" + name)));
+                .map(this::toJson)
+                .orElseThrow(() -> notFound(doctype, name)));
     }
 
     @POST
     @Path("/{name}/submit")
     public Map<String, Object> submit(@PathParam("doctype") String doctype, @PathParam("name") String name) {
-        store.requireSubmittable(doctype);
         return scoped(() -> {
-            Document existing = store.get(doctype, name).orElseThrow(() -> new NotFoundException(doctype + "/" + name));
+            store.requireSubmittable(doctype);
+            Document existing = store.get(doctype, name).orElseThrow(() -> notFound(doctype, name));
             permissions.requireSubmit(doctype, tenant.roles(), tenant.userId(), existing);
-            return store.submit(doctype, name).map(DocResource::toJson)
-                    .orElseThrow(() -> new NotFoundException(doctype + "/" + name));
+            return store.submit(doctype, name).map(this::toJson)
+                    .orElseThrow(() -> notFound(doctype, name));
         });
     }
 
@@ -108,35 +127,44 @@ public class DocResource {
     @Path("/{name}/cancel")
     public Map<String, Object> cancel(@PathParam("doctype") String doctype, @PathParam("name") String name) {
         permissions.require(doctype, tenant.roles(), Action.CANCEL);
-        return scoped(() -> store.cancel(doctype, name).map(DocResource::toJson)
-                .orElseThrow(() -> new NotFoundException(doctype + "/" + name)));
+        return scoped(() -> store.cancel(doctype, name).map(this::toJson)
+                .orElseThrow(() -> notFound(doctype, name)));
     }
 
     @POST
     @Path("/{name}/amend")
     public Response amend(@PathParam("doctype") String doctype, @PathParam("name") String name) {
         permissions.require(doctype, tenant.roles(), Action.CREATE);
-        Document draft = scoped(() -> store.amend(doctype, name, tenant.userId())
-                .orElseThrow(() -> new NotFoundException(doctype + "/" + name)));
-        return Response.created(URI.create("/api/doc/" + doctype + "/" + draft.name())).entity(toJson(draft)).build();
+        return scoped(() -> created(store.amend(doctype, name, tenant.userId()).orElseThrow(() -> notFound(doctype, name))));
     }
 
-    /** Binds the request's tenant into the ScopedValue scope for the duration of the kernel call. */
+    private Response created(Document d) {
+        return Response.created(URI.create("/api/doc/" + d.doctype() + "/" + d.name())).entity(toJson(d)).build();
+    }
+
+    private static LocalizedException notFound(String doctype, String name) {
+        return new LocalizedException(404, Message.of("doc.not-found", "doctype", doctype, "name", name));
+    }
+
+    /** Binds the request's tenant, language and display zone for the duration of the kernel call. */
     private <T> T scoped(ScopedValue.CallableOp<T, RuntimeException> work) {
-        return TenantContext.call(tenant.tenantId(), work);
+        return scope.call(work);
     }
 
-    static Map<String, Object> toJson(Document d) {
+    private Map<String, Object> toJson(Document d) { return toJson(d, false); }
+
+    private Map<String, Object> toJson(Document d, boolean allLanguages) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("doctype", d.doctype());
         m.put("name", d.name());
         m.put("docstatus", d.docstatus());
         m.put("owner", d.owner());
-        m.put("createdAt", d.createdAt());
-        m.put("modifiedAt", d.modifiedAt());
+        m.put("createdAt", DocView.time(d.createdAt()));
+        m.put("modifiedAt", DocView.time(d.modifiedAt()));
         m.put("version", d.version());
         m.put("amendedFrom", d.amendedFrom());
-        m.put("data", d.data());
+        m.put("data", view.data(d));
+        if (allLanguages) m.put("translations", view.translations(d));
         return m;
     }
 }

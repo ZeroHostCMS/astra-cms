@@ -2,14 +2,16 @@ package io.astra.apps.express;
 
 import io.astra.spi.doc.Document;
 import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.money.ExchangeRates;
+import io.astra.spi.money.Money;
+import io.astra.spi.tenant.TenantProfile;
+import io.astra.spi.time.BusinessClock;
 import io.astra.spi.tx.GlobalTransactions;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.util.Map;
 
 /**
@@ -25,6 +27,10 @@ public class OrderCreditHook implements DocLifecycleHook {
     static final int DAILY_PICKUP_CAPACITY = 200;
 
     @Inject Instance<GlobalTransactions> transactions;
+    @Inject BusinessClock clock;
+    @Inject ExchangeRates rates;
+    @Inject TenantProfile tenant;
+    @Inject ShippingFeeHook pricing;
 
     @Override
     public String doctype() { return "CustomerOrder"; }
@@ -32,22 +38,29 @@ public class OrderCreditHook implements DocLifecycleHook {
     @Override
     public void onSubmit(Document order) {
         GlobalTransactions tx = coordinator();
+        BigDecimal fee = tx == null ? BigDecimal.ZERO : fee(order);
+        order.set("credit_used", fee);
         if (tx == null) return;
-        CreditLimits.use(tx, order.getString("customer"), fee(order));
-        tx.tcc(PickupCapacity.NAME, LocalDate.now().toString(), Map.of("capacity", DAILY_PICKUP_CAPACITY, "order", order.name()));
+        CreditLimits.use(tx, order.getString("customer"), fee);
+        tx.tcc(PickupCapacity.NAME, clock.today().toString(), Map.of("capacity", DAILY_PICKUP_CAPACITY, "order", order.name()));
     }
 
     @Override
     public void onCancel(Document order) {
         GlobalTransactions tx = coordinator();
-        if (tx != null) CreditLimits.release(tx, order.getString("customer"), fee(order));
+        if (tx == null) return;
+        // What the submit took, whatever the rate has become since; orders from before it was noted were in the base currency.
+        BigDecimal used = order.get("credit_used") == null ? fee(order) : new BigDecimal(order.getString("credit_used"));
+        if (used.signum() > 0) CreditLimits.release(tx, order.getString("customer"), used);
     }
 
     private GlobalTransactions coordinator() {
         return transactions.isResolvable() && transactions.get().available() ? transactions.get() : null;
     }
 
-    private static BigDecimal fee(Document order) {
-        return BigDecimal.valueOf(Numbers.toDouble(order.get("shipping_fee"))).setScale(2, RoundingMode.HALF_UP);
+    /** In the base currency, which credit limits are in, at the rate of the order's own day. */
+    private BigDecimal fee(Document order) {
+        Money fee = rates.convert(Numbers.money(order, "shipping_fee"), tenant.baseCurrency(), pricing.date(order));
+        return fee.amount().setScale(Math.max(2, fee.amount().scale()));
     }
 }

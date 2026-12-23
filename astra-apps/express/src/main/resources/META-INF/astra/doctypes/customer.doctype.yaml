@@ -21,3 +21,16 @@ permissions:
   - { role: care,       read: true }
   - { role: accountant, read: true }
   - { role: release-bot, read: true }   # the AI's token: reads what its pricing tools read, writes nothing
+
+translations:
+  vi:
+    label: Khách hàng
+    fields:
+      code: Mã khách hàng
+      customer_name: Tên khách hàng
+      segment: { label: Phân khúc, options: { Retail: Khách lẻ, B2B: Doanh nghiệp } }
+      phone: Điện thoại
+      address: Địa chỉ
+      credit_limit: Hạn mức công nợ (BMS)
+      monthly_orders: Số đơn (30 ngày)
+      return_rate: Tỷ lệ hoàn (30 ngày)

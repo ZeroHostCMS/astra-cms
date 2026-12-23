@@ -27,3 +27,22 @@ permissions:
   - { role: ops,   read: true, write: true }    # scanning is an OPS action only
   - { role: sales, read: true }
   - { role: care,  read: true }
+
+translations:
+  vi:
+    label: Vận đơn
+    fields:
+      order: Đơn hàng
+      receiver_name: Người nhận
+      ops_status: { label: Trạng thái vận hành, options: { Created: Đã tạo, Picked Up: Đã lấy hàng, At Hub: Tại bưu cục, Out for Delivery: Đang giao, Delivered: Đã giao, Failed Delivery: Giao thất bại, Returned: Đã hoàn, Cancelled: Đã hủy } }
+      current_hub: Bưu cục hiện tại
+      scan_log: Nhật ký quét
+      declared_weight_kg: Khối lượng khai báo (kg)
+      measured_weight_kg: Khối lượng cân tại bưu cục (kg)
+      courier: Bưu tá
+      seed_label: Nhãn dữ liệu mẫu
+      carrier_status: { label: Trạng thái đặt hãng, options: { Pending: Chờ đặt, Booking: Đang đặt, Booked: Đã đặt } }
+      carrier: Hãng vận chuyển
+      carrier_tracking: Mã theo dõi của hãng
+      carrier_eta: Dự kiến giao (hãng)
+      booked_by: Đặt qua

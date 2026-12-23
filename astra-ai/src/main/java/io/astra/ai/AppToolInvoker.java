@@ -4,8 +4,10 @@ import io.astra.doctype.permission.DocPermissions;
 import io.astra.doctype.permission.DocPermissions.Action;
 import io.astra.doctype.sync.SyncWatermark;
 import io.astra.kernel.tenant.TenantRequest;
+import io.astra.kernel.tenant.TenantScope;
 import io.astra.spi.ai.McpTool;
-import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
@@ -29,6 +31,7 @@ public class AppToolInvoker {
     public record Outcome(Object result, boolean wrote) { }
 
     @Inject TenantRequest tenant;
+    @Inject TenantScope scope;
     @Inject DocPermissions permissions;
     @Inject PiiMasking pii;
     @Inject SyncWatermark watermark;
@@ -41,7 +44,7 @@ public class AppToolInvoker {
     /** The tool, after checking the caller may read everything it reads; unknown names are an {@link IllegalArgumentException}. */
     public McpTool authorize(String name) {
         McpTool tool = tools.stream().filter(t -> t.name().equals(name)).findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("unknown tool: " + name));
+                .orElseThrow(() -> new InvalidArgumentException(Message.of("ai.tool.unknown", "tool", name)));
         for (String doctype : tool.reads()) permissions.require(doctype, tenant.roles(), Action.READ);
         return tool;
     }
@@ -54,7 +57,7 @@ public class AppToolInvoker {
     public Outcome call(String channel, String name, Map<String, Object> args) {
         McpTool tool = authorize(name);
         LOG.infof("%s tool %s by %s in tenant %s (arguments: %s)", channel, name, tenant.userId(), tenant.tenantId(), args.keySet());
-        Object result = TenantContext.call(tenant.tenantId(), () -> pii.mask(tool.call(args)));
+        Object result = scope.call(() -> pii.mask(tool.call(args)));
         return new Outcome(result, tool.writes());
     }
 

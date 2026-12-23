@@ -37,6 +37,8 @@ spec:
           env:
             - name: POD_NAME                       # canary rollout targets pods by name; also the X-Astra-Pod header
               valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: ASTRA_DEFAULT_TIME_ZONE        # business days of tenants whose TenantSettings name no zone
+              value: Asia/Ho_Chi_Minh
             - name: ASTRA_DB_URL
               valueFrom: { secretKeyRef: { name: astra-db, key: url } }
             - name: ASTRA_DB_USER

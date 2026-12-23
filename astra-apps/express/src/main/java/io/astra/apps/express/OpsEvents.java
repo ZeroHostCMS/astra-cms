@@ -2,12 +2,15 @@ package io.astra.apps.express;
 
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.money.ExchangeRates;
+import io.astra.spi.money.Money;
+import io.astra.spi.time.BusinessClock;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Currency;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,7 +28,7 @@ final class OpsEvents {
 
     private OpsEvents() { }
 
-    static List<Event> load(DocumentService docs) {
+    static List<Event> load(DocumentService docs, ExchangeRates rates, Currency base, BusinessClock clock) {
         String since = Instant.now().minus(30, ChronoUnit.DAYS).toString();
         List<Event> out = new ArrayList<>();
         List<Document> parcels = docs.find("Waybill", Map.of("created_at__gte", since), MAX);
@@ -56,16 +59,28 @@ final class OpsEvents {
             }
         }
         for (Document r : docs.find("CODRemittance", Map.of("created_at__gte", since), MAX)) {
-            long owed = Math.round(Numbers.toDouble(r.get("outstanding")));
-            long paid = Math.round(Numbers.toDouble(r.get("amount")));
+            long owed = inBase(r, "outstanding", rates, base, clock);
+            long paid = inBase(r, "amount", rates, base, clock);
             String until = r.getString("collected_until");
             long days = until == null || until.isBlank() ? 0
-                    : ChronoUnit.DAYS.between(LocalDate.parse(until.substring(0, 10)), r.createdAt().atOffset(ZoneOffset.UTC).toLocalDate());
+                    : ChronoUnit.DAYS.between(LocalDate.parse(until.substring(0, 10)), clock.dateOf(r.createdAt()));
             out.add(new Event(AnomalyDetector.Kind.COD, owed, paid, days, r.name(),
                     String.format("%s: nợ %,d, chi %,d, sau %d ngày", r.getString("customer"), owed, paid, days), label(r, "cod"),
                     String.valueOf(r.getString("customer"))));
         }
         return out;
+    }
+
+    /** A payout's amount as the detector sees it: the smallest unit of the tenant's base currency, at the payout's day. */
+    static long inBase(Document payout, String field, ExchangeRates rates, Currency base, BusinessClock clock) {
+        LocalDate day = payout.createdAt() == null ? clock.today() : clock.dateOf(payout.createdAt());
+        return rates.convert(Numbers.money(payout, field), base, day).minorUnits();
+    }
+
+    /** {@code 1,200,000 ₫} for đồng, {@code 12.34 USD} for the rest. */
+    static String text(Document payout, String field) {
+        Money m = Numbers.money(payout, field);
+        return m.currency().getCurrencyCode().equals("VND") ? String.format("%,d ₫", m.minorUnits()) : m.toString();
     }
 
     static boolean failed(Document w) {

@@ -2,6 +2,9 @@ package io.astra.pluginhost.jvm;
 
 import com.sun.net.httpserver.HttpServer;
 import io.astra.spi.app.PluginException;
+import io.astra.spi.i18n.Catalog;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.i18n.RequestLocale;
 import io.astra.spi.integration.CarrierAdapter;
 import io.astra.spi.integration.CarrierAdapter.Booking;
 import io.astra.spi.integration.CarrierAdapter.Shipment;
@@ -14,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -127,6 +131,56 @@ class IsolatedJvmHostTest {
     }
 
     @Test
+    void eachVersionWordsItsOwnMessagesAndLeavesNoneBehind() throws Exception {
+        IsolatedJvmHost host = new IsolatedJvmHost();
+        LoadedPlugin v1 = host.load(TestPlugins.refusingCarrier("1.0.0", "test.carrier.zone", "no route to {zone}", "không có tuyến tới {zone}"));
+        LoadedPlugin v2 = host.load(TestPlugins.refusingCarrier("1.1.0", "test.carrier.zone", "{zone} is not served", "không phục vụ {zone}"));
+        Locale vi = Locale.forLanguageTag("vi");
+        PluginException first = assertThrows(PluginException.class, () -> adapter(v1).book(PARCEL));
+        PluginException second = assertThrows(PluginException.class, () -> adapter(v2).book(PARCEL));
+        assertTrue(first.getMessage().endsWith("no route to Remote"), first.getMessage());
+        assertTrue(second.getMessage().endsWith("Remote is not served"), second.getMessage());
+        assertEquals("test.carrier.zone", first.localized().params().get("code"));
+
+        Shipment local = new Shipment("WB-9", "ORD-9", "CUS-1", "Same city", "Standard", 1, 0);
+        Booking asked = RequestLocale.call(vi, null, () -> adapter(v2).book(local));
+        assertEquals("không phục vụ Same city", asked.tracking(), "the plugin reads the caller's language");
+        assertEquals("vi", asked.service());
+
+        // The error outlives the plugin: its text is already written out, so holding it does not hold the class loader.
+        host.unload(v1, Duration.ofSeconds(1));
+        assertTrue(Catalog.installed().format(first.localized(), vi).endsWith("không có tuyến tới Remote"));
+    }
+
+    @Test
+    void aRefusalWithAMessageDoesNotKeepTheUnloadedVersion() throws Exception {
+        IsolatedJvmHost host = new IsolatedJvmHost();
+        LoadedPlugin v1 = host.load(TestPlugins.refusingCarrier("1.0.0", "test.carrier.zone", "no route to {zone}", "không có tuyến tới {zone}"));
+        Message kept = refusal(v1);
+        host.unload(v1, Duration.ofSeconds(1));
+        v1 = null;
+        List<String> alive = host.leakCheck();
+        for (int i = 0; i < 50 && !alive.isEmpty(); i++) {
+            System.gc();
+            Thread.sleep(20);
+            alive = host.leakCheck();
+        }
+        assertEquals(List.of(), alive, "a translated refusal keeps the unloaded version reachable");
+        assertTrue(kept.english().endsWith("no route to Remote"), kept.english());
+    }
+
+    private static Message refusal(LoadedPlugin p) {
+        return assertThrows(PluginException.class, () -> adapter(p).book(PARCEL)).localized();
+    }
+
+    @Test
+    void aPluginCannotSpeakUnderAnotherPrefix() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> new IsolatedJvmHost().load(
+                TestPlugins.refusingCarrier("1.0.0", "doctype.field.required", "x {zone}", "y {zone}")));
+        assertTrue(e.getMessage().contains("test.carrier."), e.getMessage());
+    }
+
+    @Test
     void deadlineStopsASlowPlugin() {
         IsolatedJvmHost host = new IsolatedJvmHost();
         LoadedPlugin p = host.load(TestPlugins.carrier("1.0.0", NO_NETWORK, "50ms", 4,
@@ -191,6 +245,17 @@ class IsolatedJvmHostTest {
             assertEquals("failed", assertThrows(PluginException.class, () -> view.book(PARCEL)).reason());
         }
         assertEquals("open", assertThrows(PluginException.class, () -> view.book(PARCEL)).reason());
+    }
+
+    @Test
+    void refusingARequestIsNotAFailureOfThePlugin() throws Exception {
+        LoadedPlugin p = new IsolatedJvmHost().load(TestPlugins.refusingCarrier("1.0.0", "test.carrier.zone", "no route to {zone}", "không có tuyến tới {zone}"));
+        List<Boolean> outcomes = new java.util.ArrayList<>();
+        CarrierAdapter view = p.as(CarrierAdapter.class, (plugin, ok, reason, nanos) -> outcomes.add(ok));
+        for (int i = 0; i < 30; i++) {
+            assertEquals("refused", assertThrows(PluginException.class, () -> view.book(PARCEL)).reason());   // the breaker stays closed
+        }
+        assertEquals(List.of(), outcomes);
     }
 
     @Test

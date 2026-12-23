@@ -1,11 +1,14 @@
 package io.astra.apps.stms.copilot;
 
 import io.astra.spi.doc.Document;
+import io.astra.spi.i18n.Catalog;
+import io.astra.spi.i18n.Message;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -17,6 +20,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * a broken vehicle's own stops must change vehicle, while any other change is the solver's re-optimisation.
  */
 class DispatchCopilotExplainTest {
+
+    static final Locale VI = Locale.forLanguageTag("vi");
+
+    private static String vi(Message m) {
+        return Catalog.installed().format(m, VI);
+    }
 
     final MockLlmClient llm = new MockLlmClient();
     final Document before = plan("0hard/-120000soft", 80.4);
@@ -60,7 +69,7 @@ class DispatchCopilotExplainTest {
     }
 
     private String explain(String tool, Map<String, Object> result) {
-        return DispatchCopilot.explain(llm, List.of(new ToolCall("toolu_mock_01", tool, Map.of())), List.of(ok(tool, result)), before, after);
+        return DispatchCopilot.explain(llm, List.of(new ToolCall("toolu_mock_01", tool, Map.of())), List.of(ok(tool, result)), before, after, VI);
     }
 
     @Test
@@ -119,14 +128,26 @@ class DispatchCopilotExplainTest {
 
     @Test
     void solverChangesWording() {
-        assertEquals("; bộ giải không đổi thêm điểm nào", DispatchCopilot.solverChanges(0, 0, "chuyển %d điểm sang xe khác"));
-        assertEquals("; bộ giải chuyển 3 điểm sang xe khác", DispatchCopilot.solverChanges(3, null, "chuyển %d điểm sang xe khác"));
+        assertEquals("; bộ giải không đổi thêm điểm nào", vi(DispatchCopilot.solverChanges(0, 0, Message.of("stms.explain.moved", "count", 0))));
+        assertEquals("; bộ giải chuyển 3 điểm sang xe khác", vi(DispatchCopilot.solverChanges(3, null, Message.of("stms.explain.moved", "count", 3))));
     }
 
     @Test
     void theMockNoteIsVietnameseAndSaysTheAnswersAreScripted() {
-        assertTrue(DispatchCopilot.MOCK_NOTE.startsWith("LLM giả lập cho demo"), DispatchCopilot.MOCK_NOTE);
-        assertTrue(DispatchCopilot.MOCK_NOTE.contains("không gọi mô hình ngôn ngữ nào"), DispatchCopilot.MOCK_NOTE);
-        assertTrue(DispatchCopilot.MOCK_NOTE.contains("kịch bản"), DispatchCopilot.MOCK_NOTE);
+        String note = vi(Message.of("stms.copilot.mock-note"));
+        assertTrue(note.startsWith("LLM giả lập cho demo"), note);
+        assertTrue(note.contains("không gọi mô hình ngôn ngữ nào"), note);
+        assertTrue(note.contains("kịch bản"), note);
+    }
+
+    @Test
+    void anEnglishCallerReadsTheSameFactsInEnglish() {
+        List<Map<String, Object>> moved = List.of(move("DS-1", "51C-12345", "51C-67890"), move("DS-2", "51C-67890", "51C-11111"));
+        String text = DispatchCopilot.explain(llm, List.of(new ToolCall("toolu_mock_01", "stms_vehicle_unavailable", Map.of())),
+                List.of(ok("stms_vehicle_unavailable", replan(Map.of("vehicle", "51C-12345"), moved, 2))), before, after, Locale.ENGLISH);
+        assertTrue(text.startsWith("[Simulated LLM"), text);
+        assertTrue(text.contains("Vehicle 51C-12345 is out: 1 stops of 51C-12345 moved to other vehicles (51C-67890: 1); "
+                + "the solver moved 1 more stops between the remaining vehicles and reordered 2 stops within their vehicle."), text);
+        assertTrue(text.contains("total distance 80.4 → 86.2 km"), text);
     }
 }

@@ -19,20 +19,20 @@ public class EmployeeHook implements DocLifecycleHook {
     public void beforeSave(Document employee) {
         String id = employee.getString("employee_id");
         if (id != null && !id.matches("[A-Z][A-Z0-9-]{1,19}")) {
-            throw new DocValidationException("employee_id must be upper-case letters, digits or '-', e.g. NV001");
+            throw DocValidationException.of("hrm.employee.id-invalid");
         }
         LocalDate joined = Values.requireDate(employee, "date_of_joining");
         LocalDate relieved = Values.date(employee, "relieving_date");
-        if (relieved != null && relieved.isBefore(joined)) throw new DocValidationException("relieving_date is before date_of_joining");
+        if (relieved != null && relieved.isBefore(joined)) throw DocValidationException.of("hrm.employee.relieved-before-joining");
         if ("Left".equals(employee.getString("status")) && relieved == null) {
-            throw new DocValidationException("an employee who left needs a relieving_date");
+            throw DocValidationException.of("hrm.employee.relieving-date-required");
         }
     }
 
     /** The employee a document refers to, or a validation error naming the field. */
     static Document require(DocumentService docs, Document doc) {
         String id = doc.getString("employee");
-        if (id == null || id.isBlank()) throw new DocValidationException("field 'employee' is required");
-        return docs.get("Employee", id).orElseThrow(() -> new DocValidationException("field 'employee': Employee '" + id + "' not found"));
+        if (id == null || id.isBlank()) throw DocValidationException.of("hrm.employee.required");
+        return docs.get("Employee", id).orElseThrow(() -> DocValidationException.of("hrm.employee.not-found", "employee", id));
     }
 }

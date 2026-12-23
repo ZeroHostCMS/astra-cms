@@ -73,7 +73,8 @@ For a pull request that touches `astra-plugin-host`, `astra-kernel/rules`, `astr
 3. Make sure `./mvnw test` passes (and the sample plugin build, if you changed `astra-spi`). Do not weaken or skip a test to make it pass.
 4. Write commit messages in the [Conventional Commits](https://www.conventionalcommits.org/) format, for example `fix(doctype): reject Links across tenants`.
 5. Business apps talk to the platform only through `astra-spi`; do not depend on kernel internals from `astra-apps/*`.
-6. Describe status honestly. If a document says something runs, it must run from this repository; target design belongs under `docs/blueprint`.
+6. A message that a caller can see is a code with a sentence in both `messages.properties` and `messages_vi.properties` of its module, never a sentence in Java. `MessageCatalogCompletenessTest` checks it; [docs/internationalisation.md](docs/internationalisation.md) explains it.
+7. Describe status honestly. If a document says something runs, it must run from this repository; target design belongs under `docs/blueprint`.
 
 By contributing you agree that your work is released under the [MIT License](LICENSE).
 

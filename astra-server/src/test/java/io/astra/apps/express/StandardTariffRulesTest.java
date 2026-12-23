@@ -38,7 +38,7 @@ class StandardTariffRulesTest {
             for (String service : List.of("Standard", "Express")) {
                 for (double kg : new double[] {0.1, 0.5, 1, 1.01, 1.5, 2, 2.3, 3, 4.75, 7, 12.5, 30}) {
                     for (long cod : new long[] {0, 1, 100_000, 499_999, 500_000, 850_000, 1_234_567, 3_333_333, 50_000_000}) {
-                        QuoteRequest q = new QuoteRequest(zone, service, kg, 0, 0, 0, cod, null, null, null);
+                        QuoteRequest q = new QuoteRequest(zone, service, kg, 0, 0, 0, cod, java.util.Currency.getInstance("VND"), null, null, java.time.LocalDate.of(2026, 1, 15));
                         long rules = TariffLines.roundUp(engine.quote(drl, q).lines()).stream().mapToLong(PriceLine::amount).sum();
                         long old = ShippingFeeHook.fee(zone, service, kg, cod);
                         if (rules != old) mismatches.add(zone + "/" + service + "/" + kg + "kg/COD " + cod + ": rules " + rules + ", tariff " + old);

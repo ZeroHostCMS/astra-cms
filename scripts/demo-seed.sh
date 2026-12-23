@@ -28,6 +28,14 @@ chart_of_accounts() { # Vietnamese chart of accounts (Circular 200), the account
   done
   echo "  chart of accounts: 112, 131, 1388, 3388, 511"
 }
+settings() { # settings TENANT JSON: language, time zone and base currency; before anything is dated or posted
+  call "$1" POST /api/doc/TenantSettings "$2" >/dev/null
+  echo "  settings: $(jq -r 'to_entries | map("\(.key)=\(.value)") | join(", ")' <<<"$2")"
+}
+exchange_rate() { # exchange_rate TENANT FROM TO RATE: demo rates, not market data
+  call "$1" POST /api/doc/ExchangeRate "{\"from_currency\":\"$2\",\"to_currency\":\"$3\",\"rate\":$4,\"effective_date\":\"2020-01-01\"}" >/dev/null
+  echo "  exchange rate: 1 $2 = $4 $3"
+}
 customer() { call "$1" POST /api/doc/Customer "$2" >/dev/null; echo "  customer $(jq -r .code <<<"$2")"; }
 order()    { call "$1" POST /api/doc/CustomerOrder "$2" | jq -r .name; }
 submit()   { call "$1" POST "/api/doc/CustomerOrder/$2/submit" | jq -r .data.waybill; }
@@ -36,6 +44,7 @@ scan()     { call "$1" PUT "/api/doc/Waybill/$2" "$3" >/dev/null; }
 seed_saigon() {
   local T=saigon-express
   echo "Tenant ${T}"
+  settings $T '{"time_zone":"Asia/Ho_Chi_Minh","base_currency":"VND"}'
   chart_of_accounts $T
   customer $T '{"code":"C001","customer_name":"Shop Hoa Mai","segment":"B2B","phone":"0283822111","address":"45 Nguyễn Huệ, Quận 1, TP.HCM","credit_limit":2000000}'
   customer $T '{"code":"C002","customer_name":"Gốm Sứ Minh Long Store","segment":"B2B","phone":"0274366888","address":"Thủ Dầu Một, Bình Dương","credit_limit":150000}'
@@ -87,12 +96,13 @@ seed_saigon() {
   draft=$(AS=khoa call $T POST /api/doc/CODRemittance '{"customer":"C001","amount":350000,"note":"Đối soát đợt 2"}' | jq -r .name)
   echo "  COD payout $draft of 350,000 prepared by khoa, waiting for a second accountant"
 
-  call $T POST /api/doc/Article '{"title":"Bảng giá cước mới từ tháng 11","body":"Nội thành từ 18.000đ","status":"Published","tags":["pricing"]}' >/dev/null
+  call $T POST /api/doc/Article '{"title":"New shipping rates from November","body":"Same city from 18,000 VND","status":"Published","tags":["pricing"],"translations":{"vi":{"title":"Bảng giá cước mới từ tháng 11","body":"Nội thành từ 18.000đ"}}}' >/dev/null
 }
 
 seed_hanoi() {
   local T=hanoi-express
   echo "Tenant ${T}"
+  settings $T '{"default_locale":"vi","time_zone":"Asia/Ho_Chi_Minh","base_currency":"VND"}'   # answers in Vietnamese unless asked otherwise
   CT=application/yaml call $T PUT /api/overlay/CustomerOrder "$(cat tenants/hanoi-express/overlays/customer-order.overlay.yaml)" >/dev/null
   echo "  overlay on CustomerOrder: VAT invoice fields, Island zone, delivery note required (tenants/hanoi-express/overlays)"
   chart_of_accounts $T
@@ -251,6 +261,9 @@ seed_stms() {
 seed_angkor() {
   local T=angkor-express
   echo "Tenant ${T} (Cambodia, admin sophea)"
+  AS=sophea settings $T '{"time_zone":"Asia/Phnom_Penh","base_currency":"USD"}'
+  AS=sophea exchange_rate $T USD VND 25400   # the standard tariff is in đồng
+  AS=sophea exchange_rate $T USD KHR 4100
   AS=sophea chart_of_accounts $T
   AS=sophea customer $T '{"code":"K001","customer_name":"Angkor Mart","segment":"B2B","phone":"023999111","address":"Street 51, Phnom Penh"}'
   AS=sophea customer $T '{"code":"K002","customer_name":"Mekong Crafts","segment":"Retail","phone":"012345678"}'

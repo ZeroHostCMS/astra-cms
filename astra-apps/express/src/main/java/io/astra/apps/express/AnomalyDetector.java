@@ -3,6 +3,7 @@ package io.astra.apps.express;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.i18n.Message;
 import io.astra.spi.release.Releases;
 import io.astra.spi.release.SlotContract;
 import io.astra.spi.script.ScriptException;
@@ -91,11 +92,11 @@ public class AnomalyDetector {
             try {
                 for (long[] e : events) {
                     long s = scripts.callLong(module, FUNCTION, TIMEOUT_MS, e);
-                    if (s < 0 || s >= 10_000) throw new DocValidationException("check answered " + s + "; expected 0 or severity × 100 + reason");
+                    if (s < 0 || s >= 10_000) throw DocValidationException.of("express.detector.bad-score", "score", s);
                     scores.append(scores.isEmpty() ? "" : " ").append(s);
                 }
             } catch (ScriptException e) {
-                throw new DocValidationException("module rejected (" + e.reason() + "): " + e.getMessage());
+                throw DocValidationException.of("express.module.rejected", "reason", e.reason(), "cause", Message.of(e));
             }
             return "check on 3 normal + 3 odd sample events → " + scores;
         }

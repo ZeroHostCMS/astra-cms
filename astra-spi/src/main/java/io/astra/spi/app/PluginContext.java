@@ -1,7 +1,10 @@
 package io.astra.spi.app;
 
+import io.astra.spi.i18n.Messages;
+import io.astra.spi.i18n.RequestLocale;
 import io.astra.spi.integration.PartnerHttp;
 
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -18,6 +21,16 @@ public interface PluginContext {
 
     /** Plugin settings from the manifest's {@code config} block. */
     Map<String, String> config();
+
+    /**
+     * The plugin's own sentences, from {@code META-INF/astra/i18n/messages.properties} and {@code messages_vi.properties}
+     * in its jar, in the language of the call. Every code starts with the plugin's id and a dot. An exception that
+     * carries a {@link io.astra.spi.i18n.Message} is translated the same way before it reaches the caller.
+     */
+    Messages messages();
+
+    /** The language of the call being answered; English outside one. */
+    default Locale locale() { return RequestLocale.locale(); }
 
     System.Logger log();
 }

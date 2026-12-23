@@ -60,7 +60,7 @@ class PluginTiersBench {
         long[] cods = {0, 0, 350_000, 1_250_000};
         int i = 0;
         for (String z : zones) for (String s : services) for (double kg : kgs) for (long cod : cods) {
-            out.add(new QuoteRequest(z, s, kg, 30, 20, 15, cod, "ABC", "Retail", java.time.LocalDate.of(2026, 11, ++i % 28 + 1)));
+            out.add(new QuoteRequest(z, s, kg, 30, 20, 15, cod, java.util.Currency.getInstance("VND"), "ABC", "Retail", java.time.LocalDate.of(2026, 11, ++i % 28 + 1)));
         }
         return List.copyOf(out);
     }
@@ -112,7 +112,7 @@ class PluginTiersBench {
             long fee = wasm.callLong(tet, "fee", 50, Math.round(q.getWeightKg() * 1000), 1, q.isExpress() ? 1 : 0, q.getCodAmount());
             lines = new ArrayList<>(lines);
             PriceLine b = lines.getFirst();
-            lines.set(0, new PriceLine("base", b.label(), fee, "pricing-rule:tet", false, "replace", b.amount(), "R-1"));
+            lines.set(0, new PriceLine("base", b.label(), fee, "pricing-rule:tet", false, "replace", b.amount(), "R-1", java.util.Currency.getInstance("VND")));
             byte[] answer = wasm.callBytes(shopAbc, CustomerPricingPlugin.FUNCTION, CustomerPricingPlugin.TIMEOUT_MS,
                     CustomerPricingPlugin.encode(q, 12_000, 0.02, 0, lines));
             return total(TariffLines.roundUp(CustomerPricingPlugin.apply(answer, lines, 0, "wasm:khaigia-shopabc@1.0.0")));

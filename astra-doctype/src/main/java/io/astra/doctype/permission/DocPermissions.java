@@ -4,6 +4,8 @@ import io.astra.doctype.registry.DocTypeRegistry;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.PermissionRule;
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -27,7 +29,13 @@ public class DocPermissions {
 
     public void require(String doctype, Set<String> roles, Action action) {
         if (!allows(registry.require(doctype), roles, action, false)) {
-            throw new AccessDeniedException(action.name().toLowerCase() + " " + doctype);
+            throw new AccessDeniedException(switch (action) {
+                case READ -> Message.of("permission.read", "doctype", doctype);
+                case CREATE -> Message.of("permission.create", "doctype", doctype);
+                case WRITE -> Message.of("permission.write", "doctype", doctype);
+                case SUBMIT -> Message.of("permission.submit", "doctype", doctype);
+                case CANCEL -> Message.of("permission.cancel", "doctype", doctype);
+            });
         }
     }
 
@@ -35,7 +43,7 @@ public class DocPermissions {
     public void requireWrite(String doctype, Set<String> roles, String userId, Document existing) {
         boolean owner = userId != null && userId.equals(existing.owner());
         if (!allows(registry.require(doctype), roles, Action.WRITE, owner)) {
-            throw new AccessDeniedException("write " + doctype + "/" + existing.name());
+            throw new AccessDeniedException(Message.of("permission.write-document", "doctype", doctype, "name", existing.name()));
         }
     }
 
@@ -43,11 +51,10 @@ public class DocPermissions {
     public void requireSubmit(String doctype, Set<String> roles, String userId, Document existing) {
         DocTypeDefinition def = registry.require(doctype);
         if (!allows(def, roles, Action.SUBMIT, false)) {
-            throw new AccessDeniedException("submit " + doctype);
+            throw new AccessDeniedException(Message.of("permission.submit", "doctype", doctype));
         }
         if (def.segregationOfDuties() && userId != null && userId.equals(existing.owner())) {
-            throw new AccessDeniedException("submit " + doctype + "/" + existing.name()
-                    + ": segregation of duties, the creator cannot submit their own document");
+            throw new AccessDeniedException(Message.of("permission.segregation-of-duties", "doctype", doctype, "name", existing.name()));
         }
     }
 
@@ -82,7 +89,7 @@ public class DocPermissions {
         return false;
     }
 
-    public static class AccessDeniedException extends RuntimeException {
-        public AccessDeniedException(String what) { super("not permitted: " + what); }
+    public static class AccessDeniedException extends LocalizedException {
+        public AccessDeniedException(Message denied) { super(403, denied); }
     }
 }

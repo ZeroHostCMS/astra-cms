@@ -1,0 +1,30 @@
+name: ExchangeRate
+module: core
+kind: master
+naming: { field: rate_key }         # <from>-<to>-<date>: one rate per pair and day
+
+# One unit of from_currency is worth `rate` units of to_currency from effective_date on, until a later rate. Declare a
+# pair one way only: the kernel inverts it for the other. A posted voucher keeps the rate it was posted at, so
+# correcting a rate changes later vouchers only.
+fields:
+  - { name: rate_key,       type: Data,         read-only: true }
+  - { name: from_currency,  type: CurrencyCode, required: true, in-list: true, projected: true }
+  - { name: to_currency,    type: CurrencyCode, required: true, in-list: true }
+  - { name: rate,           type: Float,        required: true, in-list: true }   # kept as decimal text: exact
+  - { name: effective_date, type: Date,         required: true, in-list: true }
+
+permissions:
+  - { role: admin,      read: true, create: true, write: true }
+  - { role: accountant, read: true, create: true, write: true }
+  - { role: sales,      read: true }
+  - { role: hr,         read: true }
+
+translations:
+  vi:
+    label: Tỷ giá
+    fields:
+      rate_key: Khóa tỷ giá
+      from_currency: Từ tiền tệ
+      to_currency: Sang tiền tệ
+      rate: Tỷ giá
+      effective_date: Hiệu lực từ ngày

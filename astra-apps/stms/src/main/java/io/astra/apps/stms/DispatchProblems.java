@@ -10,6 +10,7 @@ import io.astra.apps.stms.solver.RoutingProblem.Weights;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -36,7 +37,7 @@ public class DispatchProblems {
     /** The problem for a hub and a day, with the plan's settings (unavailable vehicles, traffic, weights, warm start). */
     public RoutingProblem load(String hub, String date, Set<String> unavailable, List<TrafficArea> traffic, Weights weights,
                                Map<String, List<String>> warmStart, int seconds) {
-        Document h = docs.get("Hub", hub).orElseThrow(() -> new DocValidationException("hub " + hub + " not found"));
+        Document h = docs.get("Hub", hub).orElseThrow(() -> DocValidationException.of("stms.hub.not-found", "hub", hub));
         Depot depot = new Depot(h.name(), Values.number(h.get("latitude"), "latitude"), Values.number(h.get("longitude"), "longitude"),
                 Values.minutes(h.get("open_from") == null ? "07:00" : h.get("open_from"), "open_from"));
 
@@ -76,7 +77,7 @@ public class DispatchProblems {
         Set<String> out = new LinkedHashSet<>();
         if (plan.get("unavailable_vehicles") instanceof List<?> l) l.forEach(v -> out.add(String.valueOf(v)));
         else if (plan.get("unavailable_vehicles") != null) {
-            throw new DocValidationException("'unavailable_vehicles' must be a list of plates");
+            throw DocValidationException.of("stms.plan.unavailable-not-a-list");
         }
         return out;
     }
@@ -85,16 +86,16 @@ public class DispatchProblems {
         List<TrafficArea> out = new ArrayList<>();
         Object v = plan.get("traffic");
         if (v == null) return out;
-        if (!(v instanceof List<?> list)) throw new DocValidationException("'traffic' must be a list of areas");
+        if (!(v instanceof List<?> list)) throw DocValidationException.of("stms.traffic.not-a-list");
         for (Object o : list) {
-            if (!(o instanceof Map<?, ?> m)) throw new DocValidationException("each traffic area must be an object");
+            if (!(o instanceof Map<?, ?> m)) throw DocValidationException.of("stms.traffic.not-an-object");
             double lat = Values.number(m.get("latitude"), "traffic.latitude");
             double lon = Values.number(m.get("longitude"), "traffic.longitude");
             Values.requireLatLon(lat, lon);
             double radius = Values.number(m.get("radius_km"), "traffic.radius_km", 3);
             double factor = Values.number(m.get("factor"), "traffic.factor", 2);
-            if (radius <= 0 || radius > 50) throw new DocValidationException("traffic radius_km must be in (0, 50]");
-            if (factor < 1 || factor > 10) throw new DocValidationException("traffic factor must be in [1, 10]");
+            if (radius <= 0 || radius > 50) throw DocValidationException.of("stms.traffic.radius");
+            if (factor < 1 || factor > 10) throw DocValidationException.of("stms.traffic.factor");
             out.add(new TrafficArea(m.get("label") == null ? "" : m.get("label").toString(), lat, lon, radius, factor));
         }
         return out;
@@ -103,10 +104,10 @@ public class DispatchProblems {
     public static Weights weights(Document plan) {
         Object v = plan.get("weights");
         if (v == null) return Weights.DEFAULT;
-        if (!(v instanceof Map<?, ?> m)) throw new DocValidationException("'weights' must be an object {distance, priority, balance}");
+        if (!(v instanceof Map<?, ?> m)) throw DocValidationException.of("stms.weights.not-an-object");
         for (Object k : m.keySet()) {
             if (!Set.of("distance", "priority", "balance").contains(String.valueOf(k))) {
-                throw new DocValidationException("unknown weight '" + k + "'; use distance, priority, balance");
+                throw DocValidationException.of("stms.weights.unknown", "weight", k);
             }
         }
         try {
@@ -114,13 +115,13 @@ public class DispatchProblems {
                     weight(m.get("priority"), Weights.DEFAULT.priority()),
                     weight(m.get("balance"), Weights.DEFAULT.balance()));
         } catch (IllegalArgumentException e) {
-            throw new DocValidationException(e.getMessage());
+            throw new DocValidationException(Message.of(e));
         }
     }
 
     private static long weight(Object v, long fallback) {
         long w = Math.round(Values.number(v, "weight", fallback));
-        if (w > 1_000_000) throw new DocValidationException("weights are capped at 1000000");
+        if (w > 1_000_000) throw DocValidationException.of("stms.weights.too-large");
         return w;
     }
 

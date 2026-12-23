@@ -3,6 +3,8 @@ package io.astra.apps.hrm;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.money.Money;
 import io.astra.spi.script.ScriptException;
 import io.astra.spi.script.ScriptRuntime;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -33,26 +35,26 @@ public class SalaryComponentHook implements DocLifecycleHook {
     public void beforeSave(Document c) {
         String abbr = c.getString("abbr");
         if (abbr != null && !abbr.matches("[A-Z][A-Z0-9_]{1,19}")) {
-            throw new DocValidationException("abbr must be upper-case letters, digits or '_', e.g. BHXH");
+            throw DocValidationException.of("hrm.component.abbr-invalid");
         }
         String calculation = c.getString("calculation");
         double rate = Values.number(c.get("rate"));
         if (PERCENT.contains(calculation) && !(rate > 0 && rate <= 100)) {
-            throw new DocValidationException(calculation + " needs a rate between 0 and 100 (%)");
+            throw DocValidationException.of("hrm.component.rate-out-of-range", "calculation", calculation);
         }
         if ("Percent of Gross".equals(calculation) && !"Deduction".equals(c.getString("component_type"))) {
-            throw new DocValidationException("Percent of Gross is only for deductions");
+            throw DocValidationException.of("hrm.component.gross-deduction-only");
         }
         if (Values.number(c.get("amount")) < 0 || Values.number(c.get("base_cap")) < 0) {
-            throw new DocValidationException("amount and base_cap must not be negative");
+            throw DocValidationException.of("hrm.component.negative");
         }
         String wasm = c.getString("module_wasm");
         if (!"Wasm".equals(calculation)) {
-            if (wasm != null && !wasm.isBlank()) throw new DocValidationException("module_wasm is only used by Wasm components");
+            if (wasm != null && !wasm.isBlank()) throw DocValidationException.of("hrm.component.wasm-unused");
             c.set("module_sha256", null).set("self_test", null);
             return;
         }
-        if (wasm == null || wasm.isBlank()) throw new DocValidationException("a Wasm component needs module_wasm");
+        if (wasm == null || wasm.isBlank()) throw DocValidationException.of("hrm.component.wasm-required");
         byte[] module = Base64.getDecoder().decode(wasm);
         c.set("module_sha256", sha256(module));
         long started = System.nanoTime();
@@ -60,11 +62,11 @@ public class SalaryComponentHook implements DocLifecycleHook {
         try {
             bonus = SalaryCalculator.kpi(scripts, c, 1_000, 260, 26);
         } catch (ScriptException e) {
-            throw new DocValidationException("module rejected (" + e.reason() + "): " + e.getMessage());
+            throw DocValidationException.of("hrm.component.module-rejected", "reason", e.reason(), "cause", Message.of(e));
         }
-        if (bonus < 0 || bonus > 1_000_000_000L) throw new DocValidationException("module rejected: kpi(1000 pieces, 26/26 days) returned " + bonus);
+        if (bonus < 0 || bonus > 1_000_000_000L) throw DocValidationException.of("hrm.component.module-out-of-range", "bonus", bonus);
         long micros = (System.nanoTime() - started) / 1_000;
-        c.set("self_test", "kpi(1000 pieces, 26/26 days) = " + bonus + " VND in " + micros + " µs");
+        c.set("self_test", "kpi(1000 pieces, 26/26 days) = " + Money.ofMinor(bonus, c.currencyOf("amount")) + " in " + micros + " µs");
     }
 
     private static String sha256(byte[] bytes) {

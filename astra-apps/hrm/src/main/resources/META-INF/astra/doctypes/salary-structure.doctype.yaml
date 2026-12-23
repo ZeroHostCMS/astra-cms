@@ -16,3 +16,13 @@ permissions:
   - { role: admin,      read: true, create: true, write: true, submit: true, cancel: true }
   - { role: hr,         read: true, create: true, write: true, submit: true, cancel: true }
   - { role: accountant, read: true }
+
+translations:
+  vi:
+    label: Cấu trúc lương
+    fields:
+      code: Mã
+      structure_name: Tên cấu trúc
+      earnings: Các khoản thu nhập
+      deductions: Các khoản khấu trừ
+      note: Ghi chú

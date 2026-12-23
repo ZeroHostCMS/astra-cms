@@ -2,6 +2,9 @@ package io.astra.apps.express;
 
 import io.astra.spi.ai.McpTool;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.money.ExchangeRates;
+import io.astra.spi.tenant.TenantProfile;
+import io.astra.spi.time.BusinessClock;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -15,6 +18,9 @@ import java.util.TreeMap;
 public class OpsSnapshotTool implements McpTool {
 
     @Inject DocumentService docs;
+    @Inject ExchangeRates rates;
+    @Inject TenantProfile tenant;
+    @Inject BusinessClock clock;
 
     @Override public String name() { return "ops_snapshot"; }
 
@@ -30,7 +36,7 @@ public class OpsSnapshotTool implements McpTool {
     @Override public List<String> reads() { return List.of("Waybill", "CODRemittance"); }
 
     @Override public Object call(Map<String, Object> args) {
-        List<OpsEvents.Event> events = OpsEvents.load(docs);
+        List<OpsEvents.Event> events = OpsEvents.load(docs, rates, tenant.baseCurrency(), clock);
         Map<String, Map<String, Object>> hubs = new TreeMap<>();
         Map<String, Map<String, Object>> couriers = new TreeMap<>();
         int payouts = 0;

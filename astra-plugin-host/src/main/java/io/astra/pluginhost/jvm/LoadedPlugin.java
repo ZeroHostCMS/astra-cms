@@ -3,6 +3,11 @@ package io.astra.pluginhost.jvm;
 import io.astra.spi.app.AstraPlugin;
 import io.astra.spi.app.PluginContext;
 import io.astra.spi.app.PluginException;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.Localized;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.i18n.Messages;
+import io.astra.spi.i18n.RequestLocale;
 import io.astra.spi.integration.CapabilityDeniedException;
 import io.astra.spi.integration.PartnerHttp;
 
@@ -12,7 +17,9 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
+import java.time.ZoneId;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -37,6 +44,8 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class LoadedPlugin {
 
+    private static final String REFUSED = "refused";
+
     private final PluginManifest manifest;
     private final String sha256;
     private final Class<?> spi;
@@ -54,11 +63,11 @@ public final class LoadedPlugin {
         try {
             this.spi = Class.forName(manifest.spi(), false, loader);
             if (!spi.isInterface() || !spi.getName().startsWith(PluginClassLoader.SPI_PACKAGE)) {
-                throw new IllegalArgumentException("spi must be an io.astra.spi interface: " + manifest.spi());
+                throw new InvalidArgumentException(Message.of("plugin.spi.not-an-interface", "spi", manifest.spi()));
             }
             Class<?> entry = Class.forName(manifest.entrypoint(), true, loader);
             if (!spi.isAssignableFrom(entry)) {
-                throw new IllegalArgumentException(manifest.entrypoint() + " does not implement " + manifest.spi());
+                throw new InvalidArgumentException(Message.of("plugin.entrypoint.wrong-type", "entrypoint", manifest.entrypoint(), "spi", manifest.spi()));
             }
             this.instance = entry.getConstructor().newInstance();
             MethodHandles.Lookup lookup = MethodHandles.publicLookup();
@@ -69,7 +78,7 @@ public final class LoadedPlugin {
             }
             this.handles = Map.copyOf(bound);
         } catch (ReflectiveOperationException | LinkageError e) {
-            throw new IllegalArgumentException("cannot load " + manifest.identity() + ": " + e, e);
+            throw new InvalidArgumentException(Message.of("plugin.load-failed", "plugin", manifest.identity(), "cause", e), e);
         }
         if (this.instance instanceof AstraPlugin plugin) {
             PartnerHttp http = new GrantedPartnerHttp(manifest);
@@ -119,7 +128,8 @@ public final class LoadedPlugin {
                 onOutcome.record(this, true, null, System.nanoTime() - started);
                 return result;
             } catch (PluginException e) {
-                onOutcome.record(this, false, e.reason(), System.nanoTime() - started);
+                // A refusal says something about the request, not about the plugin: it neither spoils nor earns a rollout.
+                if (!REFUSED.equals(e.reason())) onOutcome.record(this, false, e.reason(), System.nanoTime() - started);
                 throw e;
             }
         };
@@ -129,16 +139,18 @@ public final class LoadedPlugin {
     /** Calls an SPI method through the view's bulkhead. */
     Object invoke(Guard guard, Method method, Object[] args) {
         MethodHandle handle = handles.get(method);
-        if (handle == null) throw new PluginException("failed", identity() + " has no method " + method.getName(), null);
+        if (handle == null) throw new PluginException("failed", Message.of("plugin.method.unknown", "plugin", identity(), "method", method.getName()), null);
         CircuitBreaker breaker = guard.breaker;
         Semaphore permits = guard.permits;
-        if (!breaker.allows()) throw new PluginException("open", identity() + ": circuit breaker open after repeated failures", null);
+        if (!breaker.allows()) throw new PluginException("open", Message.of("plugin.circuit-open", "plugin", identity()), null);
         if (!permits.tryAcquire()) {
-            throw new PluginException("rejected", identity() + ": max-concurrency " + manifest.maxConcurrency() + " reached", null);
+            throw new PluginException("rejected", Message.of("plugin.bulkhead-full", "plugin", identity(), "max", manifest.maxConcurrency()), null);
         }
         inFlight.incrementAndGet();
         Duration timeout = manifest.timeout();
         ClassLoader pluginLoader = loader;
+        Locale locale = RequestLocale.locale();   // the call runs on another thread, where scoped values are not bound
+        ZoneId zone = RequestLocale.displayZone().orElse(null);
         Future<Object> call;
         try {
             // The permit and in-flight count are released by the task itself (below), not by this caller: a call that
@@ -149,7 +161,8 @@ public final class LoadedPlugin {
                 ClassLoader previous = thread.getContextClassLoader();
                 thread.setContextClassLoader(pluginLoader);   // plugin code (ServiceLoader, Jackson) sees only its own loader
                 try {
-                    return ScopedValue.where(ScopedPluginIdentity.CURRENT, identity()).call(() -> invokeHandle(handle, args));
+                    return RequestLocale.call(locale, zone, () ->
+                            ScopedValue.where(ScopedPluginIdentity.CURRENT, identity()).call(() -> invokeHandle(handle, args)));
                 } finally {
                     thread.setContextClassLoader(previous);
                     inFlight.decrementAndGet();
@@ -159,7 +172,7 @@ public final class LoadedPlugin {
         } catch (RejectedExecutionException e) {
             inFlight.decrementAndGet();
             permits.release();
-            throw new PluginException("rejected", identity() + ": host is shutting down", e);
+            throw new PluginException("rejected", Message.of("plugin.host-stopping", "plugin", identity()), e);
         }
         try {
             Object result = call.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -168,20 +181,36 @@ public final class LoadedPlugin {
         } catch (TimeoutException e) {
             call.cancel(true);
             breaker.record(false);
-            throw new PluginException("timeout", identity() + " exceeded its " + timeout.toMillis() + " ms deadline", e);
+            throw new PluginException("timeout", Message.of("plugin.timeout", "plugin", identity(), "millis", timeout.toMillis()), e);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof CapabilityDeniedException denied) {
                 breaker.record(false);
-                throw new PluginException("denied", denied.getMessage(), denied);
+                throw new PluginException("denied", denied.localized(), denied);
+            }
+            if (cause instanceof InvalidArgumentException) {
+                breaker.record(true);   // it answered
+                throw new PluginException(REFUSED, failure(cause), cause);
             }
             breaker.record(false);
-            throw new PluginException("failed", identity() + " failed: " + cause, cause);
+            throw new PluginException("failed", failure(cause), cause);
         } catch (InterruptedException e) {
             call.cancel(true);
             Thread.currentThread().interrupt();
-            throw new PluginException("timeout", identity() + ": interrupted", e);
+            throw new PluginException("timeout", Message.of("plugin.interrupted", "plugin", identity()), e);
         }
+    }
+
+    /**
+     * What to tell the caller about an exception of the plugin. A message of its own is written out here, in every
+     * language the plugin ships, because its catalog belongs to this version only: two versions may word a code
+     * differently, and nothing outside this class may keep a reference into an unloaded plugin.
+     */
+    private Message failure(Throwable cause) {
+        if (!(cause instanceof Localized l)) return Message.of("plugin.failed", "plugin", identity(), "cause", cause.toString());
+        Message said = l.localized();
+        return Message.of("plugin.refused", "plugin", identity(), "code", said.code(), "cause",
+                Message.CUSTOM.equals(said.code()) ? said : manifest.messages().translations(said));
     }
 
     private static Object invokeHandle(MethodHandle handle, Object[] args) throws Exception {
@@ -222,6 +251,7 @@ public final class LoadedPlugin {
     private record Context(PluginManifest manifest, PartnerHttp http) implements PluginContext {
         @Override public String identity() { return manifest.identity(); }
         @Override public Map<String, String> config() { return manifest.config(); }
+        @Override public Messages messages() { return manifest.messages()::format; }
         @Override public System.Logger log() { return System.getLogger("plugin." + manifest.id()); }
     }
 

@@ -50,9 +50,7 @@ final class CreditLimits {
                 ps.setString(1, accountKey(customer));
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
-                        throw new DocValidationException("credit limit of " + customer + " exceeded: "
-                                + rs.getBigDecimal(2).toPlainString() + " used of " + rs.getBigDecimal(1).toPlainString()
-                                + ", this order needs " + amount.toPlainString());
+                        throw DocValidationException.of("express.credit.exceeded", "customer", customer, "used", rs.getBigDecimal(2).toPlainString(), "limit", rs.getBigDecimal(1).toPlainString(), "amount", amount.toPlainString());
                     }
                 }
             }
