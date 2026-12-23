@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Astra CMS has not had a release yet. Security fixes land on the `main` branch only.
+v0.1.0 is an early pre-release. Security fixes land on the `main` branch only; they are not backported.
 
 ## Reporting a vulnerability
 

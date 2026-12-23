@@ -45,7 +45,7 @@ Use these as written. They are sized for the places that ask for them.
 
 **What to say about status**
 
-> Pre-release. A working demo runs from the repository; there is no versioned release yet.
+> Pre-release. A working demo runs from the repository; v0.1.0 is an early source release.
 
 ## Voice
 

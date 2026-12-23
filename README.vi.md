@@ -90,7 +90,7 @@ Mọi lệnh demo và danh sách cơ chế mà demo kiểm chứng, kèm vị tr
 
 ## Trạng thái dự án
 
-Astra CMS **chưa phát hành chính thức**. Chưa có bản release đánh số và public API còn có thể thay đổi.
+Astra CMS **chưa phát hành chính thức**. Bản đầu tiên, [v0.1.0](https://github.com/ZeroHostCMS/astra-cms/releases/tag/v0.1.0), là bản phát hành sớm dạng mã nguồn, và public API còn có thể thay đổi.
 
 **Đã chạy được:** đa tenant bằng row-level security của PostgreSQL (kernel từ chối khởi động nếu kết nối bằng superuser), kho DocType JSONB zero-DDL kèm REST API và Desk UI sinh tự động, vòng đời submit/cancel/amend, sổ cái append-only, overlay theo tenant, sandbox WebAssembly, MCP server, plugin JVM riêng với canary rollout và tự rollback, luật giá là dữ liệu, worker CDC bằng Rust, giao dịch Seata AT/TCC, đăng nhập Keycloak với SAML SSO và SCIM, và bản triển khai k3d hai kernel pod.
 
