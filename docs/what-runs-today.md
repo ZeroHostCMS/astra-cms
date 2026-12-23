@@ -18,9 +18,9 @@ make k3d-down
 # Astra Express: the courier demo from docs/use-case-01.md (full feature set on Option B; scripts need Bash 5)
 make demo-seed       # two tenants of orders, waybills, tickets, ledger and overlays, through the REST API
 open http://localhost:8080/desk/                  # metadata-driven Desk UI (+ /desk/compare.html)
-make demo-express    # 15 scenes, one per video; SCENES="4 5" PAUSE=0 to pick and skip pauses
-make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM (Videos 19–21)
-make demo-tiers      # Video 22: plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
+make demo-express    # 15 scenes; SCENES="4 5" PAUSE=0 to pick and skip pauses
+make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM
+make demo-tiers      # plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
 scripts/mcp-claude.sh tuan saigon-express          # register Astra's MCP server with Claude Code
 
 # Benchmarks of the plugin tiers (docs/benchmark.md)
@@ -55,4 +55,4 @@ What the demo exercises, all from real code in this repository:
 | SAML 2.0 SSO through Keycloak brokering (signed assertions, IdP groups become tenant roles) and per-tenant SCIM 2.0 Users/Groups at `/scim/v2`, with the tenant taken from the token | `deploy/keycloak/realm`, `astra-iam` `ScimResource`, `ScimDirectory` |
 | Tier 1 isolated-JVM plugins (a class loader per version that sees only the JDK and the SPI, bulkhead, `PartnerHttp` capability) and one release path for Tier 1, Tier 2 and rules: approval by an admin, canary by pod, automatic rollback, per-tenant and per-customer pins; prices as Drools rules that analysts edit (allowlist-checked), inherited by a customer's own Wasm pricing plugin | `astra-plugin-host` `jvm`, `rollout`; `astra-kernel` `rules`; `astra-apps/express-integrations`; `LayeredPricing` |
 
-Not in the thin slice yet: row-level permission conditions, signed artifacts and SBOM for releases, audit hash-chain, field encryption, Apache Doris, AI agents beyond MCP tools, and a full Desk (dashboards, reports). The [roadmap](roadmap.md) sequences them. The video series that walks through the demo is in [docs/demo-video-series.en.md](demo-video-series.en.md).
+Not in the thin slice yet: row-level permission conditions, signed artifacts and SBOM for releases, audit hash-chain, field encryption, Apache Doris, AI agents beyond MCP tools, and a full Desk (dashboards, reports). The [roadmap](roadmap.md) sequences them. The [tour](tour.md) shows the demo in one video.

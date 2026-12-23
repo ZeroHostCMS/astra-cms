@@ -52,7 +52,7 @@ Mỗi đơn trong phần B là hai request, đúng như một đơn thật của
 - `POST /api/doc/CustomerOrder/{name}/submit`: một giao dịch toàn cục Seata gồm trừ hạn mức tín dụng (AT), giữ suất lấy
   hàng (TCC trên Redis), tạo vận đơn, ghi sổ cái.
 
-Vùng, dịch vụ, cân nặng và COD được chọn ngẫu nhiên. Suất lấy hàng 200/ngày (giới hạn nghiệp vụ của video 17) được
+Vùng, dịch vụ, cân nặng và COD được chọn ngẫu nhiên. Suất lấy hàng 200/ngày (giới hạn nghiệp vụ của bản demo) được
 script giữ mở trong lúc đo, vì benchmark đo nền tảng chứ không đo giới hạn nghiệp vụ.
 
 ## 2. Phần A: trong JVM

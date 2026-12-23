@@ -59,4 +59,4 @@ Java packages are under `io.astra.*`. DocTypes are YAML files at `src/main/resou
 
 ## Using a running Astra as an agent
 
-`scripts/mcp-claude.sh <user> <tenant>` registers the MCP server of a running demo with Claude Code. Tools run with that user's token, tenant and permissions, and `pii` fields come back masked. See [docs/articles/15-mcp.md](docs/articles/15-mcp.md).
+`scripts/mcp-claude.sh <user> <tenant>` registers the MCP server of a running demo with Claude Code. Tools run with that user's token, tenant and permissions, and `pii` fields come back masked. See [docs/tour.md](docs/tour.md#agents).

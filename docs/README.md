@@ -18,9 +18,7 @@ Start with the [project README](../README.md). This page lists everything in `do
 | Page | What it covers |
 | --- | --- |
 | [What runs today](what-runs-today.md) | Every demo command, and each mechanism with the code that implements it |
-| [Demo videos](demo-videos.md) | The full video series, recorded from the running demo |
-| [Deep-dive articles](articles/README.md) | One article per video, with code, a real-world example and diagrams |
-| [Video scripts](demo-video-series.en.md) | Scene-by-scene scripts for the series |
+| [Tour](tour.md) | The whole platform in one video and one page, with commands and limits for each chapter |
 | [DocType JSONB benchmark](benchmark-doctype-jsonb-the-right-way.md) | Measured limits of the storage model (Vietnamese) |
 | [Plugin tiers benchmark](benchmark.md) | Cost per tier, layered pricing, hot swap, rollout under traffic (Vietnamese) |
 
@@ -35,7 +33,6 @@ Start with the [project README](../README.md). This page lists everything in `do
 | [Price rules as data](pricing-rules.md) | Drools rules that analysts edit, and the allowlist validator (Vietnamese) |
 | [Build time and run time](build-time-run-time.md) | How the three plugin tiers span build time and run time (Vietnamese) |
 | [Overlays and Wasm](overlay-wasm.md) | Per-tenant customisation without forking (Vietnamese) |
-| [Code snippets](demo-code-snippets.md) | The code shown in the videos (Vietnamese) |
 | [Use case 01](use-case-01.md) | The courier company the demo is modelled on (Vietnamese) |
 
 ## Target design

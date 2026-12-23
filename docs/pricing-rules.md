@@ -57,7 +57,7 @@ Khi chạy: mỗi đơn một session mới trên virtual thread, **deadline 200
 ## Thứ tự các tầng giá
 
 1. **Luật** (`pricing.base`): các dòng nền.
-2. **`PricingRule` đang bật** khớp segment của khách (module Wasm của video 14): giá trị `fee` **thay dòng `base`**, các dòng khác giữ nguyên.
+2. **`PricingRule` đang bật** khớp segment của khách (module Wasm của tenant): giá trị `fee` **thay dòng `base`**, các dòng khác giữ nguyên.
 3. **Plugin giá riêng của khách** (`pricing.customer`, Wasm): nhận các dòng, trả thao tác `scale`/`set`/`remove`/`add` (xem [overlay-wasm.md §4.2](overlay-wasm.md)). Dòng `locked` và `floor` của luật được host bảo vệ.
 4. Làm tròn lên nghìn đồng (dòng `rounding`). `shipping_fee` là tổng các dòng; `price_breakdown` ghi nguồn gốc từng dòng.
 

@@ -15,7 +15,7 @@ import java.util.Arrays;
 import java.util.function.LongSupplier;
 
 /**
- * Cost of one call per tier, for the comparison in video 22. Not part of the regular build (no *Test suffix):
+ * Cost of one call per tier. Not part of the regular build (no *Test suffix):
  * {@code ./mvnw -pl astra-plugin-host test -Dtest=TierDispatchBench}. Each tier does the same trivial work, so the
  * numbers are dispatch overhead: a direct call (Tier 0), a MethodHandle bound at load called through the bulkhead on
  * a virtual thread with a deadline (Tier 1), a fresh Chicory instance of a 421-byte module per call (Tier 2).

@@ -38,7 +38,7 @@ since() { awk -v a="$1" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }'; 
 redis_cli() { kubectl -n astra exec -i deploy/redis -- redis-cli "$@" 2>/dev/null; }
 b64() { base64 < "$1" | tr -d '\n'; }
 
-# The courier's daily pickup pool (200 slots, video 17) is a real product limit; the benchmark measures the platform,
+# The courier's daily pickup pool (200 slots) is a real product limit; the benchmark measures the platform,
 # so the pool is kept open while it runs, exactly as scripts/demo-tiers.sh does, and restored on exit.
 DAY=$(TZ=Asia/Ho_Chi_Minh date +%F)
 kubectl -n astra exec -i deploy/redis -- sh -c "while :; do redis-cli MSET astra:$T:pickup:$DAY:reserved 0 astra:$T:pickup:$DAY:booked 0 >/dev/null; sleep 0.2; done" &

@@ -8,7 +8,7 @@
 [![Status](https://img.shields.io/badge/Status-Demo%20ch%E1%BA%A1y%20%C4%91%C6%B0%E1%BB%A3c%20%C2%B7%20ch%C6%B0a%20ph%C3%A1t%20h%C3%A0nh-yellow.svg)](#trạng-thái-dự-án)
 [![Java 25](https://img.shields.io/badge/Java-25-2c2f3a.svg)](https://openjdk.org/projects/jdk/25/)
 [![Quarkus 3.39](https://img.shields.io/badge/Quarkus-3.39-4695EB.svg)](https://quarkus.io/)
-[![MCP server](https://img.shields.io/badge/MCP-server%20c%C3%B3%20s%E1%BA%B5n-e09a1a.svg)](docs/articles/15-mcp.vi.md)
+[![MCP server](https://img.shields.io/badge/MCP-server%20c%C3%B3%20s%E1%BA%B5n-e09a1a.svg)](docs/tour.md#agents)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
 [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Video demo](#video-demo) · [Tài liệu](#tài-liệu) · [Lộ trình](#lộ-trình) · [Đóng góp](#đóng-góp)
@@ -53,26 +53,13 @@ Mỗi bước của vòng lặp ứng với một phần của nền tảng. C�
 
 ## Video demo
 
-Quay từ bản demo đang chạy: màn hình và output terminal thật, không phải mock-up.
+Toàn bộ nền tảng trong một video, quay từ màn hình và terminal thật của bản demo. Video và trang hướng dẫn đi kèm bằng tiếng Anh.
 
-<a target="_blank" rel="noopener noreferrer" href="https://media.zerohostcms.com/astra-cms/astra-intro.mp4" title="Xem video: Astra trong 5 phút">
-  <img src="docs/astra-intro-poster.jpg" width="820" alt="Xem video: Astra trong 5 phút (phụ đề tiếng Việt)">
+<a href="https://media.zerohostcms.com/astra-cms/astra-cms-tour-en.mp4" title="Xem video: Astra CMS trong một video (tiếng Anh)">
+  <img src="docs/tour-poster.jpg" width="820" alt="Xem video: Astra CMS trong một video (tiếng Anh)">
 </a>
 
-<table>
-<tr>
-<td width="33%"><a href="https://media.zerohostcms.com/astra-cms/astra-video-15-mcp-vi.mp4"><img src="docs/video-thumbs/video-15.jpg" alt="Xem video 15 · MCP: AI agent dùng Astra với quyền của người dùng"></a></td>
-<td width="33%"><a href="https://media.zerohostcms.com/astra-cms/astra-video-22d-live-vi.mp4"><img src="docs/video-thumbs/video-22d-live.jpg" alt="Xem video 22d · Giá riêng từng khách, đổi trong ngày"></a></td>
-<td width="33%"><a href="https://media.zerohostcms.com/astra-cms/astra-video-2-doctype-vi.mp4"><img src="docs/video-thumbs/video-02.jpg" alt="Xem video 2 · DocType: từ một file YAML thành API, UI và index"></a></td>
-</tr>
-<tr>
-<td valign="top"><b>Agent dùng app.</b> Claude gọi tool qua MCP: PII được che và agent chỉ làm được những gì người dùng của nó làm được. <a href="docs/articles/15-mcp.vi.md">Bài viết</a></td>
-<td valign="top"><b>Agent thay đổi app.</b> Claude Code viết một plugin giá bằng Wasm và không tự duyệt được (403). Phiên bản lỗi tự rollback. <a href="docs/articles/22-plugin-tiers.vi.md">Bài viết</a></td>
-<td valign="top"><b>Một file YAML.</b> Một DocType sinh ra form, REST API, validation và index, không cần <code>ALTER TABLE</code>. <a href="docs/articles/02-doctype.vi.md">Bài viết</a></td>
-</tr>
-</table>
-
-Toàn bộ loạt video kèm bài viết chuyên sâu: **[docs/demo-videos.vi.md](docs/demo-videos.vi.md)**.
+Các chương, lệnh để tự chạy từng phần và các giới hạn: **[docs/tour.md](docs/tour.md)** (tiếng Anh).
 
 ## Bắt đầu nhanh
 
@@ -129,9 +116,9 @@ Thiết kế mục tiêu theo từng phần: [docs/blueprint](docs/blueprint/REA
 
 | Bạn là | Astra CMS cho bạn gì | Bắt đầu từ |
 | --- | --- | --- |
-| **Người lập trình cùng AI agent** | Mỗi việc đủ nhỏ để agent làm trọn, vòng lặp pass/fail với database thật, và bề mặt MCP mang đúng quyền của người dùng. | [AGENTS.md](AGENTS.md) · [Bài về MCP](docs/articles/15-mcp.vi.md) · [Các tầng plugin](docs/articles/22-plugin-tiers.vi.md) |
-| **Developer đang tìm CMS mới** | Một file YAML là có REST API, form, list, quyền và index. Không viết migration khi thêm trường. Hook nghiệp vụ là class Java bình thường. | [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Bài về DocType](docs/articles/02-doctype.vi.md) · [Viết một app](docs/articles/09-developer.vi.md) |
-| **Tech lead doanh nghiệp** | Đa tenant bằng row-level security, Keycloak với role theo tenant, sổ cái append-only, giao dịch phân tán, chạy trên Kubernetes. Mỗi giới hạn hiện tại đều được ghi ra. | [Những gì đang chạy](docs/what-runs-today.vi.md) · [Đa tenant](docs/articles/07-tenants.vi.md) · [Bảo mật fail-closed](docs/articles/08-failclosed.vi.md) |
+| **Người lập trình cùng AI agent** | Mỗi việc đủ nhỏ để agent làm trọn, vòng lặp pass/fail với database thật, và bề mặt MCP mang đúng quyền của người dùng. | [AGENTS.md](AGENTS.md) · [Agent trong tour](docs/tour.md#agents) · [Các tầng plugin](docs/plugin-tiers.md) |
+| **Developer đang tìm CMS mới** | Một file YAML là có REST API, form, list, quyền và index. Không viết migration khi thêm trường. Hook nghiệp vụ là class Java bình thường. | [Bắt đầu nhanh](#bắt-đầu-nhanh) · [DocType và hook](docs/tour.md#build) |
+| **Tech lead doanh nghiệp** | Đa tenant bằng row-level security, Keycloak với role theo tenant, sổ cái append-only, giao dịch phân tán, chạy trên Kubernetes. Mỗi giới hạn hiện tại đều được ghi ra. | [Những gì đang chạy](docs/what-runs-today.vi.md) · [Tenant, định danh và sổ cái](docs/tour.md#protect) |
 | **Nhà nghiên cứu** | Các lựa chọn thiết kế có thể kiểm chứng: lưu trữ JSONB zero-DDL kèm index biểu thức, RLS fail-closed, đọc-sau-ghi bằng LSN, Wasm giới hạn theo thời gian. | [Lập luận thiết kế](docs/explain.md) · [Tham chiếu thiết kế](docs/vision.vi.md#tham-chiếu-thiết-kế) · [Benchmark](docs/benchmark-doctype-jsonb-the-right-way.md) |
 
 ## Tài liệu
@@ -141,7 +128,7 @@ Thiết kế mục tiêu theo từng phần: [docs/blueprint](docs/blueprint/REA
 | [Mục lục tài liệu](docs/README.vi.md) | Mọi thứ trong `docs/`, xếp theo mục đích |
 | [Tầm nhìn](docs/vision.vi.md) | Software After Software, vì sao có Astra, tham chiếu thiết kế |
 | [Những gì đang chạy](docs/what-runs-today.vi.md) | Lệnh, cơ chế và vị trí của từng cơ chế trong code |
-| [Bài viết chuyên sâu](docs/articles/README.vi.md) | Mỗi video demo một bài, có code và hình minh hoạ |
+| [Tour](docs/tour.md) | Video demo duy nhất, kèm lệnh chạy và giới hạn của từng chương (tiếng Anh) |
 | [Hướng dẫn các tầng plugin](docs/plugin-tiers.md) | Điểm bắt đầu khi làm việc với các tầng plugin, đường phát hành và luật giá |
 | [Blueprint](docs/blueprint/README.vi.md) | Thiết kế mục tiêu: DocType engine, plugin, tương thích, tenancy, tuân thủ, AI |
 | [Lộ trình](docs/roadmap.vi.md) | Các phase và việc tiếp theo |
