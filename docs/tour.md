@@ -133,7 +133,7 @@ make demo-stms
 
 **Under load.** At 20 orders a second on two pods, we made four releases, one of them faulty, and restarted both pods. All 1,690 orders went through.
 
-**Tests.** The suite has 246 tests against real services. We ran it three times on 23 December 2026 on a busy laptop: 241 tests passed every time, and no run was fully clean. One test missed its time limit twice, and one container did not answer.
+**Tests.** Version 0.1.0 has 180 tests, many of them against real services. All passed on 23 December 2026. The video says 246, because it was recorded with the language, time zone and currency work, which is not in this version.
 
 ```bash
 make demo-express SCENES="14 15"

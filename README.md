@@ -90,7 +90,7 @@ Every demo command and the list of mechanisms it exercises, with the code that i
 
 ## Project Status
 
-Astra CMS is **pre-release**. There is no versioned release yet and the public API may change.
+Astra CMS is **pre-release**. The first version, [v0.1.0](https://github.com/ZeroHostCMS/astra-cms/releases/tag/v0.1.0), is an early source release, and the public API may change.
 
 **Runs today:** multi-tenancy with PostgreSQL row-level security (the kernel refuses to start as a superuser), a zero-DDL JSONB DocType store with a generated REST API and Desk UI, the submit/cancel/amend lifecycle, an append-only ledger, per-tenant overlays, a WebAssembly sandbox, an MCP server, isolated-JVM plugins with canary rollout and automatic rollback, price rules as data, a Rust CDC worker, Seata AT/TCC transactions, Keycloak sign-in with SAML SSO and SCIM, and a k3d deployment with two kernel pods.
 
