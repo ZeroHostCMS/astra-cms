@@ -6,7 +6,7 @@
 
   <groupId>io.astra</groupId>
   <artifactId>astra-bom</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0-SNAPSHOT</version>
   <packaging>pom</packaging>
   <name>Astra BOM</name>
   <description>Pins Quarkus and Astra module versions for apps and plugins</description>
