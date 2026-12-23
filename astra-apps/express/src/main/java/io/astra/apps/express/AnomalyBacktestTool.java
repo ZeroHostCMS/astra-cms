@@ -2,8 +2,11 @@ package io.astra.apps.express;
 
 import io.astra.spi.ai.McpTool;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.money.ExchangeRates;
 import io.astra.spi.script.ScriptException;
 import io.astra.spi.script.ScriptRuntime;
+import io.astra.spi.tenant.TenantProfile;
+import io.astra.spi.time.BusinessClock;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -23,6 +26,9 @@ public class AnomalyBacktestTool implements McpTool {
     static final int MAX_EVENTS = 3_000;
 
     @Inject DocumentService docs;
+    @Inject ExchangeRates rates;
+    @Inject TenantProfile tenant;
+    @Inject BusinessClock clock;
     @Inject ScriptRuntime scripts;
 
     @Override public String name() { return "anomaly_backtest"; }
@@ -51,7 +57,7 @@ public class AnomalyBacktestTool implements McpTool {
 
     @Override public Object call(Map<String, Object> args) {
         byte[] module = Base64.getDecoder().decode(String.valueOf(args.get("module_base64")).trim());
-        List<OpsEvents.Event> events = capped(OpsEvents.load(docs));
+        List<OpsEvents.Event> events = capped(OpsEvents.load(docs, rates, tenant.baseCurrency(), clock));
         Map<String, Map<String, Object>> byKind = new LinkedHashMap<>();
         List<String> examples = new ArrayList<>();
         int errors = 0;

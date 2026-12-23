@@ -3,6 +3,7 @@ package io.astra.apps.stms;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -33,14 +34,13 @@ public class Replanner {
     @Inject DocumentService docs;
 
     public Document plan(String name) {
-        return docs.get("DispatchPlan", name).orElseThrow(() -> new DocValidationException("dispatch plan " + name + " not found"));
+        return docs.get("DispatchPlan", name).orElseThrow(() -> DocValidationException.of("stms.plan.not-found", "plan", name));
     }
 
     public Document draftPlan(String name) {
         Document plan = plan(name);
         if (plan.docstatus() != 0) {
-            throw new DocValidationException("dispatch plan " + name + " is " + (plan.docstatus() == 1 ? "dispatched" : "cancelled")
-                    + " and frozen; amend it to replan");
+            throw DocValidationException.of("stms.plan.frozen", "plan", name, "state", plan.docstatus() == 1 ? Message.of("stms.state.dispatched") : Message.of("stms.state.cancelled"));
         }
         return plan;
     }
@@ -51,7 +51,7 @@ public class Replanner {
         Map<String, Object> patch = new LinkedHashMap<>(planPatch);
         patch.put("solve", true);
         Document after = docs.update("DispatchPlan", planName, patch)
-                .orElseThrow(() -> new DocValidationException("dispatch plan " + planName + " not found"));
+                .orElseThrow(() -> DocValidationException.of("stms.plan.not-found", "plan", planName));
         @SuppressWarnings("unchecked")
         Map<String, Object> change = after.get("last_change") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
         List<?> moved = change.get("moved") instanceof List<?> l ? l : List.of();

@@ -1,6 +1,7 @@
 package io.astra.ai;
 
 import io.astra.doctype.registry.DocTypeOverlays;
+import io.astra.spi.doc.Document;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.FieldDefinition;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -31,9 +32,25 @@ public class PiiMasking {
         if (out.get("doctype") instanceof String doctype && out.get("data") instanceof Map<?, ?> data) {
             DocTypeDefinition def = doctypes.effective(doctype);
             Map<String, Object> masked = new LinkedHashMap<>();
-            data.forEach((k, v) -> masked.put(String.valueOf(k), isPii(def, String.valueOf(k)) ? maskValue(v) : v));
+            data.forEach((k, v) -> masked.put(String.valueOf(k), Document.TRANSLATIONS.equals(k) ? maskTranslations(def, v)
+                    : isPii(def, String.valueOf(k)) ? maskValue(v) : v));
             out.put("data", masked);
+            if (out.containsKey("translations")) out.put("translations", maskTranslations(def, out.get("translations")));
         }
+        return out;
+    }
+
+    /** Language → field → text: a personal field is personal in every language. */
+    private static Object maskTranslations(DocTypeDefinition def, Object translations) {
+        if (!(translations instanceof Map<?, ?> languages)) return translations;
+        Map<String, Object> out = new LinkedHashMap<>();
+        languages.forEach((language, texts) -> {
+            Map<String, Object> masked = new LinkedHashMap<>();
+            if (texts instanceof Map<?, ?> fields) {
+                fields.forEach((k, v) -> masked.put(String.valueOf(k), isPii(def, String.valueOf(k)) ? maskValue(v) : v));
+            }
+            out.put(String.valueOf(language), masked);
+        });
         return out;
     }
 

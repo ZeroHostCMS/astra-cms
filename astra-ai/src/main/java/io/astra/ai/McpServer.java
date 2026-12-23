@@ -10,13 +10,20 @@ import io.astra.doctype.registry.DocTypeRegistry.DocTypeNotFoundException;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.sync.SyncAwareLsnFilter;
 import io.astra.doctype.sync.SyncWatermark;
+import io.astra.doctype.api.DocView;
+import io.astra.kernel.i18n.ErrorBody;
 import io.astra.kernel.tenant.TenantRequest;
+import io.astra.kernel.tenant.TenantScope;
 import io.astra.spi.ai.McpTool;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doctype.DocTypeDefinition;
-import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.doctype.FieldType;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
 import io.smallrye.common.annotation.RunOnVirtualThread;
+import io.astra.spi.tenant.TenantProfile;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
@@ -31,6 +38,7 @@ import org.jboss.logging.Logger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -52,6 +60,10 @@ public class McpServer {
     static final Set<String> WRITE_TOOLS = Set.of("create_document");
 
     @Inject TenantRequest tenant;
+    @Inject TenantScope scope;
+    @Inject TenantProfile profile;
+    @Inject DocView view;
+    @Inject ErrorBody errors;
     @Inject DocumentStore store;
     @Inject DocTypeOverlays doctypes;
     @Inject DocPermissions permissions;
@@ -103,15 +115,15 @@ public class McpServer {
         try {
             if (KERNEL_TOOLS.contains(name)) {
                 LOG.infof("MCP tool %s by %s in tenant %s (arguments: %s)", name, tenant.userId(), tenant.tenantId(), args.keySet());
-                result = toolResult(TenantContext.call(tenant.tenantId(), () -> pii.mask(kernelTool(name, args))), false);
+                result = toolResult(scope.call(() -> pii.mask(kernelTool(name, args))), false);
                 wrote = WRITE_TOOLS.contains(name);
             } else {
                 AppToolInvoker.Outcome outcome = appTools.call("MCP", name, args);
                 result = toolResult(outcome.result(), false);
                 wrote = outcome.wrote();
             }
-        } catch (AccessDeniedException | DocValidationException | DocTypeNotFoundException | IllegalArgumentException e) {
-            result = toolResult(Map.of("error", String.valueOf(e.getMessage())), true);
+        } catch (LocalizedException | IllegalArgumentException e) {   // access, validation, unknown DocType, bad argument
+            result = toolResult(errors.of(Message.of(e)), true);
             wrote = false;
         }
         Response.ResponseBuilder response = Response.ok(envelope(id, result));
@@ -167,17 +179,19 @@ public class McpServer {
                 permissions.require(accountDoctype, tenant.roles(), Action.READ);
                 yield ledger.trialBalance();
             }
-            default -> throw new IllegalArgumentException("unknown tool: " + name);
+            default -> throw new InvalidArgumentException(Message.of("ai.tool.unknown", "tool", name));
         };
     }
 
     private List<Map<String, Object>> listDoctypes() {
         Set<String> roles = tenant.roles();
+        Locale language = profile.defaultLocale();   // the words people in this tenant use, whatever the agent speaks
         List<Map<String, Object>> out = new ArrayList<>();
         for (DocTypeDefinition def : doctypes.all()) {
             if (!permissions.effective(roles).get(def.name()).read()) continue;
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("name", def.name());
+            m.put("label", def.label(language));
             m.put("module", def.module());
             m.put("kind", def.kind());
             m.put("submittable", def.submittable());
@@ -185,9 +199,19 @@ public class McpServer {
                 Map<String, Object> fm = new LinkedHashMap<>();
                 fm.put("name", f.name());
                 fm.put("type", f.type().name().toLowerCase());
-                fm.put("label", f.label());
+                fm.put("label", def.fieldLabel(f.name(), language));
                 if (f.required()) fm.put("required", true);
                 if (!f.options().isEmpty()) fm.put("options", f.options());
+                if (f.type() == FieldType.SELECT) {
+                    Map<String, String> labels = new LinkedHashMap<>();
+                    f.options().forEach(v -> labels.put(v, def.optionLabel(f.name(), v, language)));
+                    fm.put("optionLabels", labels);
+                }
+                if (f.translatable()) fm.put("translatable", true);
+                if (f.type() == FieldType.CURRENCY) {
+                    fm.put(f.currencyField() != null ? "currencyField" : "currency", f.currencyField() != null ? f.currencyField()
+                            : f.currency() != null ? f.currency() : profile.baseCurrency().getCurrencyCode());
+                }
                 if (f.pii()) fm.put("pii", true);
                 return fm;
             }).toList());
@@ -202,33 +226,33 @@ public class McpServer {
         Map<String, String> filters = new LinkedHashMap<>();
         if (args.get("filters") instanceof Map<?, ?> f) f.forEach((k, v) -> filters.put(String.valueOf(k), String.valueOf(v)));
         int limit = args.get("limit") instanceof Number n ? Math.max(1, Math.min(50, n.intValue())) : 10;
-        return store.list(doctype, filters, limit, 0).stream().map(McpServer::doc).toList();
+        return store.list(doctype, filters, limit, 0).stream().map(this::doc).toList();
     }
 
     private Object get(Map<String, Object> args) {
         String doctype = required(args, "doctype");
         permissions.require(doctype, tenant.roles(), Action.READ);
         String name = required(args, "name");
-        return store.get(doctype, name).map(McpServer::doc)
-                .orElseThrow(() -> new IllegalArgumentException(doctype + " " + name + " not found"));
+        return store.get(doctype, name).map(this::doc)
+                .orElseThrow(() -> new InvalidArgumentException(Message.of("ai.doc.not-found", "doctype", doctype, "name", name)));
     }
 
     private Object create(Map<String, Object> args) {
         String doctype = required(args, "doctype");
         permissions.require(doctype, tenant.roles(), Action.CREATE);
-        if (!(args.get("data") instanceof Map<?, ?> data)) throw new IllegalArgumentException("'data' must be an object");
+        if (!(args.get("data") instanceof Map<?, ?> data)) throw new InvalidArgumentException(Message.of("ai.arg.data-not-an-object"));
         Map<String, Object> fields = new LinkedHashMap<>();
         data.forEach((k, v) -> fields.put(String.valueOf(k), v));
         return doc(store.insert(doctype, fields, tenant.userId()));
     }
 
-    static Map<String, Object> doc(Document d) {
+    private Map<String, Object> doc(Document d) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("doctype", d.doctype());
         m.put("name", d.name());
         m.put("docstatus", d.docstatus());
         m.put("modifiedAt", String.valueOf(d.modifiedAt()));
-        m.put("data", d.data());
+        m.put("data", view.data(d));
         return m;
     }
 
@@ -276,7 +300,7 @@ public class McpServer {
 
     private static String required(Map<String, Object> args, String key) {
         Object v = args.get(key);
-        if (v == null || v.toString().isBlank()) throw new IllegalArgumentException("'" + key + "' is required");
+        if (v == null || v.toString().isBlank()) throw new InvalidArgumentException(Message.of("ai.arg.required", "argument", key));
         return v.toString();
     }
 }

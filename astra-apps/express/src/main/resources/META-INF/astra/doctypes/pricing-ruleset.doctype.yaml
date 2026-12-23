@@ -20,3 +20,15 @@ permissions:
   - { role: accountant, read: true, create: true, write: true, submit: true }
   - { role: sales,      read: true }
   - { role: release-bot, read: true }
+
+translations:
+  vi:
+    label: Bộ quy tắc giá
+    fields:
+      ruleset_name: Bộ quy tắc
+      version: Phiên bản
+      rules: Quy tắc (DRL)
+      notes: Ghi chú
+      rule_count: Số quy tắc
+      self_test: Tự kiểm tra
+      release: Bản phát hành

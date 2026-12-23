@@ -19,3 +19,16 @@ permissions:
   - { role: admin,      read: true, create: true, write: true }
   - { role: accountant, read: true, create: true, write: true }
   - { role: sales,      read: true }
+
+translations:
+  vi:
+    label: Quy tắc giá
+    fields:
+      rule_name: Tên quy tắc
+      segment: { label: Phân khúc, options: { All: Tất cả, Retail: Khách lẻ, B2B: Doanh nghiệp } }
+      active: Đang dùng
+      timeout_ms: Thời hạn (ms)
+      module_wasm: Mô-đun WebAssembly
+      module_sha256: SHA-256 của mô-đun
+      module_bytes: Kích thước mô-đun (byte)
+      self_test: Tự kiểm tra

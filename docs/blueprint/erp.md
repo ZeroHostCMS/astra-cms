@@ -22,4 +22,5 @@ Platform features that ERP needs and the kernel already provides:
 * **Posting a Sales Invoice** touches GL Entry, Stock Ledger Entry, customer outstanding, and inventory reservations in Redis. That is one `@AstraGlobalTransactional` method: Postgres via Seata AT, Redis via TCC, all-or-nothing.
 * **Month-end close** on 50 pods: period locks are DocType state, enforced by the kernel's lifecycle hooks, not by application code remembering to check.
 * **Localisation** (Vietnam e-invoice, VAT, chart of accounts) ships as a Tier 1 app with overlays and fixtures, pinned per tenant, upgraded independently of `erp.accounts`.
+* **Multi-currency core** already runs: amounts with an ISO 4217 code, `ExchangeRate`, and ledger entries that keep the transaction and the base amount ([guide](../internationalisation.md)). Revaluing open foreign balances and posting exchange gains and losses belong to `erp.accounts` and are not built.
 * **Agents in the back office:** "create a journal entry for this bank statement line", "explain this variance" run as `AgentContributor` with role-scoped MCP tools over DocTypes, budgets, and audit.

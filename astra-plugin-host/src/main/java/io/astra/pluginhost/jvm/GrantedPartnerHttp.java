@@ -1,5 +1,6 @@
 package io.astra.pluginhost.jvm;
 
+import io.astra.spi.i18n.Message;
 import io.astra.spi.integration.CapabilityDeniedException;
 import io.astra.spi.integration.PartnerHttp;
 import org.jboss.logging.Logger;
@@ -50,7 +51,7 @@ final class GrantedPartnerHttp implements PartnerHttp {
         try {
             origin = PluginManifest.origin(url);
         } catch (IllegalArgumentException e) {
-            throw new CapabilityDeniedException(identity + " may not call '" + url + "': not an absolute URL");
+            throw new CapabilityDeniedException(Message.of("plugin.capability.not-a-url", "plugin", identity, "url", url));
         }
         if (!granted.contains(origin)) {
             String caller = ScopedPluginIdentity.current().orElse(identity);
@@ -58,7 +59,7 @@ final class GrantedPartnerHttp implements PartnerHttp {
             // (FastShip 1.1 does, by design of the demo) must not flood the log.
             if (deniedOnce.add(origin)) LOG.warnf("PartnerHttp denied %s for %s (granted: %s); further denials of this origin log at DEBUG", url, caller, granted);
             else LOG.debugf("PartnerHttp denied %s for %s", url, caller);
-            throw new CapabilityDeniedException(caller + " may not call " + origin + "; capabilities.network grants " + granted);
+            throw new CapabilityDeniedException(Message.of("plugin.capability.network-denied", "plugin", caller, "origin", origin, "granted", granted));
         }
         return URI.create(url.trim());
     }

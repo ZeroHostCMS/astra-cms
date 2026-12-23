@@ -33,6 +33,7 @@ Hãy bắt đầu từ [README của dự án](../README.vi.md). Trang này li�
 | [Luật giá là dữ liệu](pricing-rules.md) | Luật Drools do BA sửa và bộ kiểm tra theo danh sách cho phép |
 | [Build-time và run-time](build-time-run-time.md) | Ba tầng plugin trải từ build-time sang run-time ra sao |
 | [Overlay và Wasm](overlay-wasm.md) | Tùy biến theo tenant mà không fork code |
+| [Ngôn ngữ, múi giờ và tiền tệ](internationalisation.vi.md) | Thiết lập tenant, mã lỗi, bản dịch, ngày nghiệp vụ, tỷ giá và sổ cái hai loại tiền |
 | [Use case 01](use-case-01.md) | Công ty chuyển phát mà bản demo mô phỏng |
 
 ## Thiết kế mục tiêu

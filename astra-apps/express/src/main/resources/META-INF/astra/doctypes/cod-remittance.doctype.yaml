@@ -7,8 +7,9 @@ naming: { series: "CODR-.YYMM.-.####" }
 
 fields:
   - { name: customer,       type: Link,     options: Customer, required: true, in-list: true, projected: true }
-  - { name: amount,         type: Currency, required: true, in-list: true }
-  - { name: outstanding,    type: Currency, read-only: true, in-list: true }   # COD owed to the shop, from the ledger
+  - { name: currency,       type: CurrencyCode, in-list: true }   # paid out in the currency the COD was collected in
+  - { name: amount,         type: Currency, currency-field: currency, required: true, in-list: true }
+  - { name: outstanding,    type: Currency, currency-field: currency, read-only: true, in-list: true }   # COD owed to the shop, from the ledger
   - { name: collected_until, type: Date,   label: COD collected until }   # payout for COD collected up to this day
   - { name: bank_reference, type: Data }
   - { name: note,           type: Text }
@@ -18,3 +19,16 @@ permissions:
   - { role: admin,      read: true, create: true, write: true, submit: true, cancel: true }
   - { role: accountant, read: true, create: true, write: true, submit: true, cancel: true }
   - { role: release-bot, read: true }
+
+translations:
+  vi:
+    label: Phiếu chi trả COD
+    fields:
+      customer: Khách hàng
+      currency: Tiền tệ
+      amount: Số tiền
+      outstanding: Còn phải trả
+      collected_until: COD thu đến ngày
+      bank_reference: Mã giao dịch ngân hàng
+      note: Ghi chú
+      seed_label: Nhãn dữ liệu mẫu

@@ -13,3 +13,12 @@ fields:
 permissions:
   - { role: admin,      read: true, create: true, write: true }
   - { role: accountant, read: true, create: true, write: true }
+
+translations:
+  vi:
+    label: Tài khoản kế toán
+    fields:
+      account_number: Số tài khoản
+      account_name: Tên tài khoản
+      root_type: { label: Loại, options: { Asset: Tài sản, Liability: Nợ phải trả, Equity: Vốn chủ sở hữu, Income: Doanh thu, Expense: Chi phí } }
+      parent_account: Tài khoản cha

@@ -29,15 +29,21 @@ class StmsMcpTest {
     @Inject DocumentStore store;
 
     private static ValidatableResponse call(String tenant, String tool, String arguments) {
+        return call(tenant, tool, arguments, "en");
+    }
+
+    private static ValidatableResponse call(String tenant, String tool, String arguments, String language) {
         return given().header("X-Astra-Tenant", tenant).contentType("application/json")
                 .header("Accept", "application/json, text/event-stream")
+                .header("Accept-Language", language)
                 .body("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool
                         + "\",\"arguments\":" + arguments + "}}")
                 .post("/mcp").then().statusCode(200);
     }
 
     private static JsonPath ok(String tenant, String tool, String arguments) {
-        return call(tenant, tool, arguments).body("result.isError", equalTo(false))
+        return call(tenant, tool, arguments, tool.equals("stms_copilot") ? "vi" : "en")   // the dispatcher asks in Vietnamese
+                .body("result.isError", equalTo(false))
                 .body("result.structuredContent.feasible", equalTo(true))
                 .extract().jsonPath().setRootPath("result.structuredContent");
     }
@@ -93,7 +99,7 @@ class StmsMcpTest {
         StmsFixtures.tenant(store, "stms-e", 300, 250, 250);
         String plan = StmsFixtures.solvedPlan(store, "stms-e");
         JsonPath r = call("stms-e", "stms_copilot", "{\"plan\":\"" + plan + "\",\"instruction\":"
-                + "\"Xe 51C-12345 hỏng ở Thủ Đức, chuyển hết đơn sang xe khác, ưu tiên khách VIP trước 10h\"}")
+                + "\"Xe 51C-12345 hỏng ở Thủ Đức, chuyển hết đơn sang xe khác, ưu tiên khách VIP trước 10h\"}", "vi")
                 .body("result.isError", equalTo(false))
                 .body("result.structuredContent.llm", equalTo("mock"))
                 .body("result.structuredContent.llm_note", containsString("không gọi mô hình ngôn ngữ nào"))
@@ -107,7 +113,7 @@ class StmsMcpTest {
                 .extract().jsonPath().setRootPath("result.structuredContent");
         assertTrue(r.getString("explanation").contains("điểm VIP/gấp được phục vụ trước 10:00"), r.getString("explanation"));
 
-        call("stms-e", "stms_copilot", "{\"plan\":\"" + plan + "\",\"instruction\":\"Hôm nay trời đẹp\"}")
+        call("stms-e", "stms_copilot", "{\"plan\":\"" + plan + "\",\"instruction\":\"Hôm nay trời đẹp\"}", "vi")
                 .body("result.structuredContent.tool_calls.size()", equalTo(0))
                 .body("result.structuredContent.explanation", containsString("Không có kịch bản"));
     }
@@ -123,7 +129,7 @@ class StmsMcpTest {
         for (String instruction : List.of("Xe 51C-12345 hỏng ở Thủ Đức, chuyển hết đơn sang xe khác",
                 "Ưu tiên khách VIP trước 10h, cân bằng tải giữa các xe",
                 "Thêm đơn gấp 30kg ở Bến Thành trước 11h")) {
-            JsonPath r = call("stms-f", "stms_copilot", "{" + p + ",\"instruction\":\"" + instruction + "\"}")
+            JsonPath r = call("stms-f", "stms_copilot", "{" + p + ",\"instruction\":\"" + instruction + "\"}", "vi")
                     .body("result.isError", equalTo(false))
                     .body("result.structuredContent.results.ok", everyItem(equalTo(true)))
                     .body("result.structuredContent.feasible", equalTo(true))

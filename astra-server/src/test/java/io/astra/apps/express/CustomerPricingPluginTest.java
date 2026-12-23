@@ -1,10 +1,13 @@
 package io.astra.apps.express;
 
 import io.astra.spi.pricing.PriceLine;
+import io.astra.spi.i18n.Message;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Currency;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -13,10 +16,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** The host's guardrails on a customer plugin's answer: it may only change the rule layer's lines within bounds. */
 class CustomerPricingPluginTest {
 
+    private static final Currency VND = Currency.getInstance("VND");
     private static final List<PriceLine> RULES = List.of(
-            new PriceLine("base", "Cước nền", 45_000, "rule:base-remote", false, null, 45_000, null),
-            new PriceLine("cod_fee", "Phí COD", 5_000, "rule:cod-fee", false, null, 5_000, null),
-            new PriceLine("peak", "Phụ phí 11.11", 5_000, "rule:peak-1111", true, null, 5_000, null));
+            new PriceLine("base", "Cước nền", 45_000, "rule:base-remote", false, null, 45_000, null, VND),
+            new PriceLine("cod_fee", "Phí COD", 5_000, "rule:cod-fee", false, null, 5_000, null, VND),
+            new PriceLine("peak", "Phụ phí 11.11", 5_000, "rule:peak-1111", true, null, 5_000, null, VND));
 
     private static List<PriceLine> apply(String answer, long floor) {
         return CustomerPricingPlugin.apply(answer.getBytes(StandardCharsets.UTF_8), RULES, floor, "wasm:khaigia@1.0.0");
@@ -43,5 +47,16 @@ class CustomerPricingPluginTest {
         }
         CustomerPricingPlugin.Rejected e = assertThrows(CustomerPricingPlugin.Rejected.class, () -> apply("set\tbase\t1000\ttoo cheap", 20_000));
         assertTrue(e.getMessage().contains("floor"), e.getMessage());
+    }
+
+    @Test
+    void aModuleRefusesWithACodeAndValuesOrWithItsOwnWords() {
+        Message coded = assertThrows(CustomerPricingPlugin.Rejected.class,
+                () -> apply("error\tkhaigia.zone-not-served\tzone=Remote\tmax_kg=30", 0)).localized();
+        assertEquals("khaigia.zone-not-served", coded.code());
+        assertEquals(Map.of("zone", "Remote", "max_kg", "30"), coded.params());
+        Message own = assertThrows(CustomerPricingPlugin.Rejected.class, () -> apply("error\t\twe do not ship to islands", 0)).localized();
+        assertEquals("plugin.custom", own.code());
+        assertEquals("we do not ship to islands", own.english());
     }
 }

@@ -1,9 +1,12 @@
 package io.astra.doctype.registry;
 
 import io.astra.doctype.store.TenantTransactions;
+import io.astra.doctype.tenant.TenantSettingsService;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doctype.DocTypeDefinition;
+import io.astra.spi.i18n.Message;
 import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.tenant.TenantProfile;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
@@ -13,6 +16,7 @@ import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -32,6 +36,7 @@ public class DocTypeOverlays {
 
     @Inject DocTypeRegistry registry;
     @Inject TenantTransactions tx;
+    @Inject TenantProfile profile;
 
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
 
@@ -47,7 +52,7 @@ public class DocTypeOverlays {
         Optional<Map<String, Object>> overlay = get(doctype);
         if (overlay.isPresent()) {
             try {
-                def = Overlays.apply(base, (String) overlay.get().get("yaml"));
+                def = Overlays.apply(base, (String) overlay.get().get("yaml"), defaultLocale(doctype));
             } catch (IllegalArgumentException e) {
                 // Stored overlays are validated on write; one that no longer fits a newer app version is skipped.
                 LOG.warnf("Overlay of %s for tenant %s ignored: %s", doctype, tenant.get(), e.getMessage());
@@ -55,6 +60,11 @@ public class DocTypeOverlays {
         }
         cache.put(key, new Cached(def, System.currentTimeMillis()));
         return def;
+    }
+
+    /** The language of an overlay's plain labels. The tenant's settings are a document too, so their own DocType cannot ask them. */
+    private Locale defaultLocale(String doctype) {
+        return TenantSettingsService.DOCTYPE.equals(doctype) ? Locale.ENGLISH : profile.defaultLocale();
     }
 
     /** Effective definitions of every DocType for the tenant in scope. */
@@ -99,9 +109,9 @@ public class DocTypeOverlays {
     public Map<String, Object> put(String doctype, String yaml, String user) {
         DocTypeDefinition base = registry.require(doctype);
         try {
-            Overlays.apply(base, yaml);
+            Overlays.apply(base, yaml, defaultLocale(doctype));
         } catch (IllegalArgumentException e) {
-            throw new DocValidationException(e.getMessage());
+            throw new DocValidationException(Message.of(e));
         }
         tx.inTenantTx(conn -> {
             try (PreparedStatement ps = conn.prepareStatement(

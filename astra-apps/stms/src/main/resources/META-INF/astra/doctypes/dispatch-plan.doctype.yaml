@@ -29,3 +29,26 @@ permissions:
   - { role: admin,      read: true, create: true, write: true, submit: true, cancel: true }
   - { role: dispatcher, read: true, create: true, write: true, submit: true, cancel: true }
   - { role: ops,        read: true }
+
+translations:
+  vi:
+    label: Kế hoạch điều phối
+    fields:
+      plan_date: Ngày kế hoạch
+      hub: Hub
+      solve: Giải khi lưu
+      solve_seconds: Thời gian giải tối đa (giây)
+      unavailable_vehicles: Xe không chạy được
+      traffic: Khu vực kẹt xe
+      weights: Trọng số
+      status: { label: Trạng thái, options: { Draft: Bản nháp, Solved: Đã giải, Infeasible: Không khả thi, Dispatched: Đã điều phối, Cancelled: Đã hủy } }
+      score: Điểm số
+      feasible: Khả thi
+      distance_km: Quãng đường (km)
+      vehicles_used: Số xe sử dụng
+      solve_ms: Thời gian giải (ms)
+      solved_for: Đã giải cho
+      solved_at: Giải lúc
+      route_summary: Tóm tắt tuyến
+      routes: Các tuyến
+      last_change: Thay đổi gần nhất

@@ -22,4 +22,5 @@ Những tính năng nền tảng mà ERP cần và kernel đã có sẵn:
 * **Ghi sổ một Sales Invoice** chạm tới GL Entry (sổ cái), Stock Ledger Entry (sổ kho), công nợ khách hàng, và giữ hàng trong Redis. Tất cả nằm trong một phương thức `@AstraGlobalTransactional`: Postgres qua Seata AT, Redis qua TCC, tất cả hoặc không gì cả.
 * **Chốt sổ cuối tháng** trên 50 pod: khoá kỳ là trạng thái DocType, được cưỡng chế bởi lifecycle hook của kernel, không phụ thuộc vào việc code ứng dụng nhớ kiểm tra.
 * **Bản địa hoá** (hoá đơn điện tử Việt Nam, VAT, hệ thống tài khoản) được ship như một app Tier 1 với overlay và fixture, ghim theo tenant, nâng cấp độc lập với `erp.accounts`.
+* **Phần lõi đa tiền tệ** đã chạy: số tiền có mã ISO 4217, `ExchangeRate`, và bút toán giữ cả số tiền giao dịch lẫn số tiền gốc ([hướng dẫn](../internationalisation.vi.md)). Đánh giá lại số dư ngoại tệ và hạch toán lãi lỗ tỷ giá thuộc về `erp.accounts` và chưa được xây.
 * **Agent trong back office:** các yêu cầu như "tạo bút toán cho dòng sao kê ngân hàng này", "giải thích khoản chênh lệch này" chạy dưới dạng `AgentContributor` với MCP tool giới hạn theo role trên DocType, ngân sách và audit.

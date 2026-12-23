@@ -10,8 +10,10 @@ import org.jboss.logging.Logger;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 
-/** Creates this month's and the next two months' ledger partitions at startup, before postings need them. */
+/** Creates this month's and the next two months' ledger partitions at startup, before postings need them.
+ * A tenant whose zone is ahead of or behind UTC posts at most a day off this calendar, inside the months created here. */
 @ApplicationScoped
 public class LedgerPartitions {
 
@@ -24,7 +26,7 @@ public class LedgerPartitions {
         try (Connection conn = dataSource.getConnection()) {
             conn.setAutoCommit(true);
             for (int i = 0; i < 3; i++) {
-                LocalDate month = LocalDate.now().plusMonths(i);
+                LocalDate month = LocalDate.now(ZoneOffset.UTC).plusMonths(i);
                 try {
                     ledger.ensurePartition(conn, month);
                 } catch (SQLException e) {

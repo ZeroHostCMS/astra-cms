@@ -2,6 +2,7 @@ package io.astra.iam;
 
 import com.fasterxml.jackson.databind.JsonNode;
 
+import io.astra.spi.i18n.Message;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -31,23 +32,23 @@ final class ScimPatch {
     private ScimPatch() { }
 
     static List<Op> parse(JsonNode body) {
-        if (body == null || !body.isObject()) throw ScimException.invalidSyntax("a PatchOp object is required");
-        if (!hasSchema(body, PATCH_OP)) throw ScimException.invalidSyntax("schemas must contain " + PATCH_OP);
+        if (body == null || !body.isObject()) throw ScimException.invalidSyntax(Message.of("iam.scim.patch.required"));
+        if (!hasSchema(body, PATCH_OP)) throw ScimException.invalidSyntax(Message.of("iam.scim.schemas.missing", "schema", PATCH_OP));
         JsonNode ops = body.get("Operations");
-        if (ops == null || !ops.isArray() || ops.isEmpty()) throw ScimException.invalidSyntax("Operations must be a non-empty array");
+        if (ops == null || !ops.isArray() || ops.isEmpty()) throw ScimException.invalidSyntax(Message.of("iam.scim.patch.operations-empty"));
         List<Op> out = new ArrayList<>();
         for (JsonNode o : ops) {
             String op = o.path("op").asText("").toLowerCase(Locale.ROOT);
             if (!Set.of("add", "remove", "replace").contains(op)) {
-                throw ScimException.invalidSyntax("op must be add, remove or replace");
+                throw ScimException.invalidSyntax(Message.of("iam.scim.patch.op-invalid"));
             }
             JsonNode path = o.get("path");
             String p = path == null || path.isNull() || path.asText().isBlank() ? null : path.asText().trim();
             JsonNode value = o.get("value");
             if (!op.equals("remove") && (value == null || value.isNull())) {
-                throw ScimException.invalidSyntax(op + " requires a value");
+                throw ScimException.invalidSyntax(Message.of("iam.scim.patch.value-required", "op", op));
             }
-            if (op.equals("remove") && p == null) throw ScimException.noTarget("remove requires a path");
+            if (op.equals("remove") && p == null) throw ScimException.noTarget(Message.of("iam.scim.patch.path-required"));
             out.add(new Op(op, p, value));
         }
         return out;
@@ -58,7 +59,7 @@ final class ScimPatch {
         ScimDirectory.UserInput u = current;
         for (Op op : ops) {
             if (op.path() == null) {
-                if (!op.value().isObject()) throw ScimException.invalidSyntax(op.op() + " without a path requires an object value");
+                if (!op.value().isObject()) throw ScimException.invalidSyntax(Message.of("iam.scim.patch.object-required", "op", op.op()));
                 for (Map.Entry<String, JsonNode> f : op.value().properties()) {
                     u = setUserAttribute(u, strip(f.getKey(), ScimResource.USER_SCHEMA), f.getValue(), false);
                 }
@@ -77,15 +78,15 @@ final class ScimPatch {
         for (Op op : ops) {
             String path = op.path() == null ? null : strip(op.path(), ScimResource.GROUP_SCHEMA);
             if (path == null) {
-                if (!op.value().isObject()) throw ScimException.invalidSyntax(op.op() + " without a path requires an object value");
+                if (!op.value().isObject()) throw ScimException.invalidSyntax(Message.of("iam.scim.patch.object-required", "op", op.op()));
                 for (Map.Entry<String, JsonNode> f : op.value().properties()) {
                     if (f.getKey().equalsIgnoreCase("members")) {
                         if (op.op().equals("replace")) members.clear();
                         members.addAll(memberIds(f.getValue()));
                     } else if (f.getKey().equalsIgnoreCase("displayName")) {
-                        throw ScimException.mutability("group names are the tenant's roles and cannot be changed");
+                        throw ScimException.mutability(Message.of("iam.scim.group.name-fixed"));
                     } else if (!f.getKey().equalsIgnoreCase("schemas") && !f.getKey().equalsIgnoreCase("id")) {
-                        throw ScimException.invalidPath("unsupported group attribute " + f.getKey());
+                        throw ScimException.invalidPath(Message.of("iam.scim.group.attribute", "attribute", f.getKey()));
                     }
                 }
                 continue;
@@ -103,9 +104,9 @@ final class ScimPatch {
                     }
                 }
             } else if (path.equalsIgnoreCase("displayName")) {
-                throw ScimException.mutability("group names are the tenant's roles and cannot be changed");
+                throw ScimException.mutability(Message.of("iam.scim.group.name-fixed"));
             } else {
-                throw ScimException.invalidPath("unsupported group path " + path);
+                throw ScimException.invalidPath(Message.of("iam.scim.group.path", "path", path));
             }
         }
         return members;
@@ -121,7 +122,7 @@ final class ScimPatch {
     /** The primary e-mail of a SCIM {@code emails} array, else its first entry; null when empty. */
     static String primaryEmail(JsonNode emails) {
         if (emails == null || emails.isNull()) return null;
-        if (!emails.isArray()) throw ScimException.invalidValue("emails must be an array");
+        if (!emails.isArray()) throw ScimException.invalidValue(Message.of("iam.scim.emails.not-an-array"));
         String first = null;
         for (JsonNode e : emails) {
             String v = text(e.get("value"));
@@ -138,7 +139,7 @@ final class ScimPatch {
         if (v.isTextual() && (v.asText().equalsIgnoreCase("true") || v.asText().equalsIgnoreCase("false"))) {
             return Boolean.parseBoolean(v.asText().toLowerCase(Locale.ROOT));
         }
-        throw ScimException.invalidValue(attribute + " must be a boolean");
+        throw ScimException.invalidValue(Message.of("iam.scim.attribute.not-a-boolean", "field", attribute));
     }
 
     static String text(JsonNode v) {
@@ -152,11 +153,11 @@ final class ScimPatch {
             case "active" -> u.withActive(bool(v, "active"));
             case "username" -> {
                 String name = text(v);
-                if (name == null || name.isBlank()) throw ScimException.invalidValue("userName must not be empty");
+                if (name == null || name.isBlank()) throw ScimException.invalidValue(Message.of("iam.scim.username.empty"));
                 yield u.withUserName(name);
             }
             case "name" -> {
-                if (!v.isObject()) throw ScimException.invalidValue("name must be an object");
+                if (!v.isObject()) throw ScimException.invalidValue(Message.of("iam.scim.name.not-an-object"));
                 ScimDirectory.UserInput r = u;
                 if (v.has("givenName")) r = r.withGivenName(text(v.get("givenName")));
                 if (v.has("familyName")) r = r.withFamilyName(text(v.get("familyName")));
@@ -168,7 +169,7 @@ final class ScimPatch {
             case "password" -> u.withPassword(text(v));
             case "displayname", "externalid", "schemas", "id" -> u;   // derived, unsupported or read-only: ignored
             default -> {
-                if (explicitPath) throw ScimException.invalidPath("unsupported user path " + path);
+                if (explicitPath) throw ScimException.invalidPath(Message.of("iam.scim.user.path", "path", path));
                 yield u;   // like POST and PUT, unknown attributes in a value object are ignored
             }
         };
@@ -182,17 +183,17 @@ final class ScimPatch {
             case "name.familyname" -> u.withFamilyName(null);
             case "name" -> u.withGivenName(null).withFamilyName(null);
             case "emails" -> u.withEmail(null);
-            case "username", "active" -> throw ScimException.mutability(path + " cannot be removed");
-            default -> throw ScimException.invalidPath("unsupported user path " + path);
+            case "username", "active" -> throw ScimException.mutability(Message.of("iam.scim.attribute.required", "path", path));
+            default -> throw ScimException.invalidPath(Message.of("iam.scim.user.path", "path", path));
         };
     }
 
     private static Set<String> memberIds(JsonNode value) {
-        if (value == null || !value.isArray()) throw ScimException.invalidValue("members must be an array of {\"value\": id}");
+        if (value == null || !value.isArray()) throw ScimException.invalidValue(Message.of("iam.scim.members.not-ids"));
         Set<String> ids = new LinkedHashSet<>();
         for (JsonNode m : value) {
             String id = text(m.get("value"));
-            if (id == null || id.isBlank()) throw ScimException.invalidValue("every member needs a value (the user id)");
+            if (id == null || id.isBlank()) throw ScimException.invalidValue(Message.of("iam.scim.member.value-required"));
             ids.add(id);
         }
         return ids;

@@ -75,6 +75,11 @@ public class TenantTransactions {
         }
     }
 
+    /** Whether the caller is already inside a transaction, so what it reads may still be rolled back. */
+    public static boolean open() {
+        return TX.isBound();
+    }
+
     @FunctionalInterface
     public interface SqlWork<T> { T run(Connection conn) throws Exception; }
 }

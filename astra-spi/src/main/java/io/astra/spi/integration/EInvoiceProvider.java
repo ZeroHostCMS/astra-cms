@@ -11,6 +11,7 @@ public interface EInvoiceProvider {
     /** ISO 3166-1 alpha-2 country code, for example {@code VN} or {@code KH}. */
     String country();
 
+    /** @throws io.astra.spi.i18n.InvalidArgumentException for a request it cannot serve, such as another currency */
     IssuedInvoice issue(InvoiceRequest request);
 
     record Line(String description, long quantity, long unitPrice) { }

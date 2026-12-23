@@ -3,7 +3,11 @@ package io.astra.apps.express;
 import io.astra.spi.ai.McpTool;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.money.Money;
 import io.astra.spi.pricing.PriceLine;
+import io.astra.spi.tenant.TenantProfile;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -13,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -29,6 +34,8 @@ public class QuoteBacktestTool implements McpTool {
 
     @Inject DocumentService docs;
     @Inject LayeredPricing pricing;
+    @Inject ShippingFeeHook fees;
+    @Inject TenantProfile tenant;
 
     @Override public String name() { return "quote_backtest"; }
 
@@ -52,7 +59,7 @@ public class QuoteBacktestTool implements McpTool {
     @Override public Object call(Map<String, Object> args) {
         String code = String.valueOf(args.get("customer"));
         Optional<Document> customer = docs.get("Customer", code);
-        if (customer.isEmpty()) throw new IllegalArgumentException("no customer " + code);
+        if (customer.isEmpty()) throw new InvalidArgumentException(Message.of("express.customer.not-found", "customer", code));
         byte[] module = Base64.getDecoder().decode(String.valueOf(args.get("module_base64")).trim());
         int samples = args.get("samples") instanceof Number n ? n.intValue() : 8;
         String since = Instant.now().minus(30, ChronoUnit.DAYS).toString();
@@ -65,7 +72,7 @@ public class QuoteBacktestTool implements McpTool {
         Map<String, Integer> ops = new TreeMap<>();
         List<Map<String, Object>> detail = new ArrayList<>();
         for (Document o : orders) {
-            var q = ShippingFeeHook.quote(o, customer.get().getString("segment"));
+            var q = fees.quote(o, customer.get().getString("segment"));
             LayeredPricing.Base base = pricing.base(q, customer, rule);        // the rule layer once per order
             LayeredPricing.Priced ruled = pricing.finish(base, q, customer, LayeredPricing.Plugin.NONE);
             LayeredPricing.Priced with = pricing.finish(base, q, customer, draft);
@@ -82,26 +89,31 @@ public class QuoteBacktestTool implements McpTool {
                 m.put("order", o.name());
                 m.put("zone", o.getString("zone"));
                 m.put("weight_kg", o.get("weight_kg"));
-                m.put("rule_price", ruled.total());
-                m.put("with_module", with.total());
+                m.put("rule_price", amount(ruled.total()));
+                m.put("with_module", amount(with.total()));
                 m.put("lines", LayeredPricing.breakdown(with.lines()).stream()
                         .filter(l -> l.containsKey("op")).map(l -> l.get("code") + ": " + l.get("before") + " → " + l.get("amount")
                                 + (l.get("reason") == null ? "" : " (" + l.get("reason") + ")")).toList());
                 detail.add(m);
             }
         }
+        String unit = tenant.baseCurrency().getCurrencyCode().toLowerCase(Locale.ROOT);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("customer", code);
         out.put("orders", orders.size());
         out.put("monthly_orders", customer.get().get("monthly_orders"));
         out.put("return_rate", customer.get().get("return_rate"));
-        out.put("revenue_rule_layer_vnd", before);
-        out.put("revenue_with_module_vnd", after);
-        out.put("difference_vnd", after - before);
+        out.put("revenue_rule_layer_" + unit, amount(before));
+        out.put("revenue_with_module_" + unit, amount(after));
+        out.put("difference_" + unit, amount(after - before));
         out.put("difference_pct", before == 0 ? 0 : Math.round(10_000.0 * (after - before) / before) / 100.0);
         out.put("operations", ops);
         out.put("orders_where_module_was_refused", refused);
         out.put("samples", detail);
         return out;
+    }
+
+    private Number amount(long minorUnits) {
+        return Numbers.json(Money.ofMinor(minorUnits, tenant.baseCurrency()));
     }
 }

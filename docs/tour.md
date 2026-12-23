@@ -108,9 +108,9 @@ Each company also has its own **language, time zone and currency**. Errors carry
 make demo-express SCENES="11"
 ```
 
-Read next: [overlays and Wasm](overlay-wasm.md).
+Read next: [overlays and Wasm](overlay-wasm.md), [languages, time zones and currencies](internationalisation.md).
 
-**Limits.** Overlays cannot remove fields, or add hooks or permissions. Other pods see an overlay change within two seconds. The Desk's own screens are not fully translated. The language, time zone and currency work shown in the video lands in a separate change.
+**Limits.** Overlays cannot remove fields, or add hooks or permissions. Other pods see an overlay change within two seconds. The Desk's own screens are not fully translated.
 
 ## Apps
 

@@ -1,6 +1,7 @@
 package io.astra.kernel.rules;
 
 import io.astra.spi.doc.DocValidationException;
+import io.astra.spi.i18n.Message;
 import io.astra.spi.pricing.QuoteRequest;
 
 import java.beans.Introspector;
@@ -47,15 +48,15 @@ public final class RuleValidator {
 
     /** Refuses the rule set with every offending line; returns the number of rules. */
     public static int check(String drl) {
-        List<String> errors = new ArrayList<>();
-        if (drl.indexOf('\\') >= 0) errors.add("line " + lineOf(drl, drl.indexOf('\\')) + ": backslashes are not allowed in a rule set");
-        if (drl.contains("\"\"\"")) errors.add("line " + lineOf(drl, drl.indexOf("\"\"\"")) + ": text blocks are not allowed in a rule set");
+        List<Message> errors = new ArrayList<>();
+        if (drl.indexOf('\\') >= 0) errors.add(Message.of("rules.backslash", "line", lineOf(drl, drl.indexOf('\\'))));
+        if (drl.contains("\"\"\"")) errors.add(Message.of("rules.text-block", "line", lineOf(drl, drl.indexOf("\"\"\""))));
         String code = blankStringsAndComments(drl);
         // Strings are blanked before the words are checked, so the validator's idea of where a string starts must match
         // the compiler's exactly. A single quote (a Java char literal such as '"', or a DRL single-quoted string) would
         // let the two disagree and hide code inside what looks like a string: rule sets use double quotes only.
         int quote = code.indexOf('\'');
-        if (quote >= 0) errors.add("line " + lineOf(code, quote) + ": single quotes are not allowed in a rule set; use double quotes");
+        if (quote >= 0) errors.add(Message.of("rules.single-quote", "line", lineOf(code, quote)));
         String[] lines = code.split("\n", -1);
         boolean inRule = false;
         boolean hasGlobal = false;
@@ -68,12 +69,12 @@ public final class RuleValidator {
                 if (PACKAGE.matcher(line).matches()) continue;
                 Matcher imp = IMPORT.matcher(line);
                 if (imp.matches()) {
-                    if (!IMPORTS.contains(imp.group(1))) errors.add("line " + n + ": import " + imp.group(1) + " is not allowed; only " + IMPORTS);
+                    if (!IMPORTS.contains(imp.group(1))) errors.add(Message.of("rules.import", "line", n, "import", imp.group(1), "allowed", IMPORTS));
                     continue;
                 }
                 if (line.startsWith("global")) {
                     if (GLOBAL.matcher(line).matches()) hasGlobal = true;
-                    else errors.add("line " + n + ": the only global is 'global QuoteLines lines'");
+                    else errors.add(Message.of("rules.global", "line", n));
                     continue;
                 }
                 if (RULE_START.matcher(lines[i].trim()).matches()) {
@@ -82,7 +83,7 @@ public final class RuleValidator {
                     checkWords(line, n, errors);   // attributes on the rule line too (strings are already blanked)
                     continue;
                 }
-                errors.add("line " + n + ": only package, import, global and rule ... end are allowed here: '" + clip(line) + "'");
+                errors.add(Message.of("rules.outside-rule", "line", n, "text", clip(line)));
                 continue;
             }
             if (line.equals("end")) {
@@ -91,20 +92,20 @@ public final class RuleValidator {
             }
             checkWords(line, n, errors);
         }
-        if (inRule) errors.add("the last rule has no 'end'");
-        if (rules == 0) errors.add("the rule set has no rules");
-        if (!hasGlobal) errors.add("declare 'global QuoteLines lines;' so rules can add price lines");
-        if (!errors.isEmpty()) throw new DocValidationException(errors);
+        if (inRule) errors.add(Message.of("rules.unclosed"));
+        if (rules == 0) errors.add(Message.of("rules.empty"));
+        if (!hasGlobal) errors.add(Message.of("rules.global-missing"));
+        if (!errors.isEmpty()) throw DocValidationException.of(errors);
         return rules;
     }
 
-    private static void checkWords(String line, int n, List<String> errors) {
+    private static void checkWords(String line, int n, List<Message> errors) {
         Matcher m = IDENT.matcher(line);
         while (m.find()) {
             String word = m.group();
             if (word.startsWith("$") || ALLOWED.contains(word)) continue;
             if (Character.isDigit(line.charAt(Math.max(0, m.start() - 1))) && word.matches("[LlDdFf]")) continue; // 1000L
-            errors.add("line " + n + ": '" + word + "' is not allowed in a pricing rule");
+            errors.add(Message.of("rules.word", "line", n, "word", word));
         }
     }
 

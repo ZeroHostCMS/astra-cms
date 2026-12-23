@@ -14,7 +14,7 @@ final class PricingRules {
 
     private PricingRules() { }
 
-    /** fee(weight_g, zone, express, cod) in VND, run in the Tier 2 sandbox under the rule's deadline. */
+    /** fee(weight_g, zone, express, cod) in the smallest unit of the tenant's base currency (whole đồng for VND), run in the Tier 2 sandbox under the rule's deadline. */
     static long fee(ScriptRuntime scripts, Document rule, double weightKg, String zone, boolean express, long cod) {
         byte[] module = Base64.getDecoder().decode(rule.getString("module_wasm"));
         long timeout = Math.round(Numbers.toDouble(rule.get("timeout_ms")));

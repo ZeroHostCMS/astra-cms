@@ -1,6 +1,7 @@
 package io.astra.doctype.store;
 
 import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.time.BusinessClock;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -47,6 +48,7 @@ public class SeriesService {
             + "RETURNING current";
 
     @Inject TenantTransactions tx;
+    @Inject BusinessClock clock;
 
     @ConfigProperty(name = "astra.naming.block-size", defaultValue = "100")
     int blockSize;
@@ -55,11 +57,11 @@ public class SeriesService {
     private final Map<String, Block> blocks = new ConcurrentHashMap<>();
 
     String next(Connection conn, String pattern) throws SQLException {
-        return next(conn, pattern, true, LocalDate.now());
+        return next(conn, pattern, true, clock.today());
     }
 
     String next(Connection conn, String pattern, boolean gapless) throws SQLException {
-        return next(conn, pattern, gapless, LocalDate.now());
+        return next(conn, pattern, gapless, clock.today());
     }
 
     String next(Connection conn, String pattern, LocalDate today) throws SQLException {

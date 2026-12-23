@@ -1,6 +1,8 @@
 package io.astra.pluginhost.jvm;
 
 import io.astra.pluginhost.WasmSandbox;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.Message;
 import io.astra.spi.integration.PartnerHttp;
 import jakarta.enterprise.context.ApplicationScoped;
 import org.jboss.logging.Logger;
@@ -42,14 +44,12 @@ public class IsolatedJvmHost {
 
     /** Loads a jar, or returns the version already loaded from the same bytes. */
     public LoadedPlugin load(byte[] jar) {
-        if (jar == null || jar.length == 0) throw new IllegalArgumentException("empty plugin jar");
-        if (jar.length > MAX_JAR_BYTES) throw new IllegalArgumentException("plugin jar exceeds " + MAX_JAR_BYTES + " bytes");
+        if (jar == null || jar.length == 0) throw new InvalidArgumentException(Message.of("plugin.jar.empty"));
+        if (jar.length > MAX_JAR_BYTES) throw new InvalidArgumentException(Message.of("plugin.jar.too-large", "max", MAX_JAR_BYTES));
         String sha = WasmSandbox.sha256(jar);
         return loaded.computeIfAbsent(sha, k -> {
             Map<String, byte[]> entries = entries(jar);
-            byte[] yaml = entries.get(PluginManifest.PATH);
-            if (yaml == null) throw new IllegalArgumentException("jar has no " + PluginManifest.PATH);
-            PluginManifest manifest = PluginManifest.parse(yaml);
+            PluginManifest manifest = PluginManifest.of(entries);
             LoadedPlugin plugin = new LoadedPlugin(manifest, sha, new PluginClassLoader(manifest.identity(), entries, spiLoader), threads);
             LOG.infof("plugin %s loaded (sha256 %s, %d entries, network %s)", manifest.identity(), sha.substring(0, 12),
                     entries.size(), manifest.network());
@@ -63,11 +63,9 @@ public class IsolatedJvmHost {
      * is actually routed to it (then {@link #load}). Saving a jar must never run the jar.
      */
     public PluginManifest manifestOf(byte[] jar) {
-        if (jar == null || jar.length == 0) throw new IllegalArgumentException("empty plugin jar");
-        if (jar.length > MAX_JAR_BYTES) throw new IllegalArgumentException("plugin jar exceeds " + MAX_JAR_BYTES + " bytes");
-        byte[] yaml = entries(jar).get(PluginManifest.PATH);
-        if (yaml == null) throw new IllegalArgumentException("jar has no " + PluginManifest.PATH);
-        return PluginManifest.parse(yaml);
+        if (jar == null || jar.length == 0) throw new InvalidArgumentException(Message.of("plugin.jar.empty"));
+        if (jar.length > MAX_JAR_BYTES) throw new InvalidArgumentException(Message.of("plugin.jar.too-large", "max", MAX_JAR_BYTES));
+        return PluginManifest.of(entries(jar));
     }
 
     public List<LoadedPlugin> loaded() {
@@ -119,16 +117,16 @@ public class IsolatedJvmHost {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 for (int n; (n = in.read(buffer)) > 0; ) {
                     total += n;
-                    if (total > MAX_EXPANDED_BYTES) throw new IllegalArgumentException("plugin jar expands beyond " + MAX_EXPANDED_BYTES + " bytes");
+                    if (total > MAX_EXPANDED_BYTES) throw new InvalidArgumentException(Message.of("plugin.jar.expands-too-large", "max", MAX_EXPANDED_BYTES));
                     out.write(buffer, 0, n);
                 }
-                if (entries.size() >= MAX_ENTRIES) throw new IllegalArgumentException("plugin jar has more than " + MAX_ENTRIES + " entries");
+                if (entries.size() >= MAX_ENTRIES) throw new InvalidArgumentException(Message.of("plugin.jar.too-many-entries", "max", MAX_ENTRIES));
                 entries.put(e.getName(), out.toByteArray());
             }
         } catch (IOException e) {
-            throw new IllegalArgumentException("not a jar: " + e.getMessage(), e);
+            throw new InvalidArgumentException(Message.of("plugin.jar.unreadable", "cause", e.getMessage()), e);
         }
-        if (entries.isEmpty()) throw new IllegalArgumentException("not a jar, or an empty one");
+        if (entries.isEmpty()) throw new InvalidArgumentException(Message.of("plugin.jar.no-entries"));
         return entries;
     }
 

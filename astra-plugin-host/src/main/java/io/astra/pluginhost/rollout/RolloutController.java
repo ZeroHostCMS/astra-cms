@@ -5,6 +5,7 @@ import io.astra.pluginhost.WasmSandbox;
 import io.astra.pluginhost.jvm.IsolatedJvmHost;
 import io.astra.pluginhost.jvm.LoadedPlugin;
 import io.astra.spi.doc.Document;
+import io.astra.spi.i18n.Catalog;
 import io.astra.spi.release.Releases;
 import io.astra.spi.tenant.TenantContext;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -50,7 +51,7 @@ public class RolloutController implements Releases {
 
     /** An approved release as the controller needs it. */
     record Rel(String name, String slot, String tier, String app, String version, String customer, String stage,
-               Set<String> canaryPods, String sha256, String artifact) { }
+               Set<String> canaryPods, String sha256, String artifact, Catalog messages) { }
 
     record Pin(String slot, String customer, String app, String version) { }
 
@@ -96,7 +97,7 @@ public class RolloutController implements Releases {
     @Override
     public Optional<Artifact> artifact(String slot, String customer) {
         return resolve(slot, customer).filter(r -> !"isolated-jvm".equals(r.tier()))
-                .map(r -> new Artifact(r.name(), r.app(), r.version(), r.tier(), r.sha256(), bytes(r), pod.name()));
+                .map(r -> new Artifact(r.name(), r.app(), r.version(), r.tier(), r.sha256(), bytes(r), pod.name(), r.messages()));
     }
 
     @Override
@@ -227,7 +228,8 @@ public class RolloutController implements Releases {
         String artifact = d.getString("artifact");
         if (sha == null && artifact != null) sha = WasmSandbox.sha256(Base64.getDecoder().decode(artifact));
         return new Rel(d.name(), d.getString("slot"), d.getString("tier"), d.getString("app_id"), d.getString("version"),
-                emptyToNull(d.getString("customer")), d.getString("stage"), canaryPods, sha, artifact);
+                emptyToNull(d.getString("customer")), d.getString("stage"), canaryPods, sha, artifact,
+                Catalog.ofSentences(d.get("messages") instanceof Map<?, ?> m ? m : Map.of()));
     }
 
     static boolean blank(String s) { return s == null || s.isBlank(); }

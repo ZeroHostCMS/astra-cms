@@ -7,6 +7,8 @@ import io.astra.pluginhost.jvm.PluginManifest;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.Catalog;
+import io.astra.spi.i18n.Message;
 import io.astra.spi.release.SlotContract;
 import io.quarkus.arc.Arc;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -16,6 +18,8 @@ import org.jboss.logging.Logger;
 
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -46,16 +50,15 @@ public class AppReleaseHook implements DocLifecycleHook {
         String slot = release.getString("slot");
         String tier = release.getString("tier");
         SlotContract contract = contracts.stream().filter(c -> c.slot().equals(slot)).findFirst()
-                .orElseThrow(() -> new DocValidationException("unknown slot '" + slot + "'; known: "
-                        + contracts.stream().map(SlotContract::slot).sorted().toList()));
+                .orElseThrow(() -> DocValidationException.of("release.slot.unknown", "slot", slot, "known", contracts.stream().map(SlotContract::slot).sorted().toList()));
         if (!contract.tier().equals(tier)) {
-            throw new DocValidationException("slot " + slot + " takes " + contract.tier() + " releases, not " + tier);
+            throw DocValidationException.of("release.slot.wrong-tier", "slot", slot, "expected", contract.tier(), "tier", tier);
         }
         byte[] artifact;
         try {
             artifact = Base64.getDecoder().decode(release.getString("artifact"));
         } catch (IllegalArgumentException e) {
-            throw new DocValidationException("artifact must be base64: " + e.getMessage());
+            throw DocValidationException.of("release.artifact.not-base64", "cause", e.getMessage());
         }
         release.set("artifact_sha256", WasmSandbox.sha256(artifact));
         release.set("artifact_bytes", artifact.length);
@@ -65,10 +68,10 @@ public class AppReleaseHook implements DocLifecycleHook {
             try {
                 manifest = jvm.manifestOf(artifact);
             } catch (IllegalArgumentException e) {
-                throw new DocValidationException("plugin rejected: " + e.getMessage());
+                throw DocValidationException.of("release.plugin.rejected", "cause", Message.of(e));
             }
             if (contract.spi() != null && !contract.spi().getName().equals(manifest.spi())) {
-                throw new DocValidationException("slot " + slot + " needs " + contract.spi().getName() + ", the plugin declares " + manifest.spi());
+                throw DocValidationException.of("release.plugin.wrong-spi", "slot", slot, "expected", contract.spi().getName(), "actual", manifest.spi());
             }
             release.set("app_id", manifest.id());
             release.set("version", manifest.version());
@@ -76,15 +79,39 @@ public class AppReleaseHook implements DocLifecycleHook {
                     + "); loaded in the JVM only after approval");
         } else {
             if (blank(release.getString("app_id")) || blank(release.getString("version"))) {
-                throw new DocValidationException("app_id and version are required for " + tier + " releases");
+                throw DocValidationException.of("release.identity.required", "tier", tier);
             }
             long started = System.nanoTime();
             String summary = contract.selfTest(artifact);
             release.set("self_test", summary + " in " + (System.nanoTime() - started) / 1_000 + " µs");
         }
+        checkMessages(release, "isolated-jvm".equals(tier));
         if (release.get("generator") == null) release.set("generator", callerRoles().contains(RELEASE_BOT)
                 && !callerRoles().contains("admin") ? "claude-code" : "human");
         if (release.get("stage") == null) release.set("stage", "Draft");
+    }
+
+    /** {@code messages}: what the script's error codes say, by language. A jar carries its own catalog instead. */
+    private static void checkMessages(Document release, boolean jar) {
+        Object value = release.get("messages");
+        if (value == null) return;
+        if (jar) throw DocValidationException.of("release.messages.in-jar", "field", "messages", "path", Catalog.PATH);
+        String prefix = release.getString("app_id") + ".";
+        if (!(value instanceof Map<?, ?> byLocale) || !byLocale.values().stream().allMatch(Map.class::isInstance)) {
+            throw DocValidationException.of("release.messages.shape", "field", "messages",
+                    "example", "{\"en\": {\"" + prefix + "area\": \"no service in {area}\"}}");
+        }
+        byLocale.forEach((tag, sentences) -> {
+            if (!Catalog.SYSTEM_LOCALES.contains(Locale.forLanguageTag(tag.toString()))) {
+                throw DocValidationException.of("release.messages.locale", "field", "messages", "locale", tag,
+                        "locales", Catalog.SYSTEM_LOCALES);
+            }
+            for (Object code : ((Map<?, ?>) sentences).keySet()) {
+                if (!code.toString().startsWith(prefix)) {
+                    throw DocValidationException.of("release.messages.prefix", "field", "messages", "code", code, "prefix", prefix);
+                }
+            }
+        });
     }
 
     @Override
@@ -95,7 +122,7 @@ public class AppReleaseHook implements DocLifecycleHook {
         // the version approved after it (it would otherwise keep its pods and promote once this one goes Live).
         for (Document other : store.canaries()) {
             if (!other.name().equals(release.name()) && slot.equals(other.getString("slot")) && sameScope(customer, other.getString("customer"))) {
-                store.patch(other.name(), java.util.Map.of("stage", "Rolled back", "canary_pods", "",
+                store.patch(other.name(), Map.of("stage", "Rolled back", "canary_pods", "",
                         "stage_reason", "superseded by " + release.name()));
                 LOG.infof("release %s superseded canary %s on approval", release.name(), other.name());
             }

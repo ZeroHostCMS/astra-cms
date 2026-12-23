@@ -3,13 +3,17 @@ package io.astra.apps.express;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.i18n.Messages;
 import io.astra.spi.ledger.GeneralLedger;
 import io.astra.spi.ledger.GeneralLedger.Entry;
+import io.astra.spi.money.Money;
+import io.astra.spi.tenant.TenantProfile;
+import io.astra.spi.time.BusinessClock;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
-import java.math.BigDecimal;
-import java.time.LocalDate;
+import java.util.Currency;
 import java.util.List;
 
 /**
@@ -20,24 +24,27 @@ import java.util.List;
 public class RemittanceHook implements DocLifecycleHook {
 
     @Inject GeneralLedger ledger;
+    @Inject Messages messages;
+    @Inject TenantProfile tenant;
+    @Inject BusinessClock clock;
 
     @Override
     public String doctype() { return "CODRemittance"; }
 
     @Override
     public void beforeSave(Document doc) {
-        doc.set("outstanding", outstanding(doc).longValue());
+        doc.set("outstanding", Numbers.json(outstanding(doc)));
         check(doc);
     }
 
     @Override
     public void onSubmit(Document doc) {
         check(doc);
-        BigDecimal amount = BigDecimal.valueOf(Numbers.toDouble(doc.get("amount")));
+        Money amount = Numbers.money(doc, "amount");
         String customer = doc.getString("customer");
-        ledger.post("CODRemittance", doc.name(), LocalDate.now(), List.of(
+        ledger.post("CODRemittance", doc.name(), clock.today(), List.of(
                 Entry.debit(Accounts.COD_PAYABLE, customer, amount),
-                Entry.credit(Accounts.BANK, null, amount)), "COD payout to " + customer);
+                Entry.credit(Accounts.BANK, null, amount)), messages.text(Message.of("express.ledger.cod-payout", "customer", customer), tenant.defaultLocale()));
     }
 
     @Override
@@ -45,22 +52,23 @@ public class RemittanceHook implements DocLifecycleHook {
         ledger.reverse("CODRemittance", doc.name());
     }
 
-    private static String plain(BigDecimal v) {
-        return v.stripTrailingZeros().toPlainString();
+    private static String plain(Money v) {
+        return v.amount().stripTrailingZeros().toPlainString();
     }
 
-    private BigDecimal outstanding(Document doc) {
+    /** COD still owed to the shop in the payout's currency: each currency is collected and paid out on its own. */
+    private Money outstanding(Document doc) {
         String customer = doc.getString("customer");
-        return customer == null ? BigDecimal.ZERO : ledger.balance(Accounts.COD_PAYABLE, customer).negate();
+        Currency currency = doc.currencyOf("amount");
+        return customer == null ? Money.zero(currency) : Money.rounded(ledger.balance(Accounts.COD_PAYABLE, customer, currency).negate(), currency);
     }
 
     private void check(Document doc) {
-        BigDecimal amount = BigDecimal.valueOf(Numbers.toDouble(doc.get("amount")));
-        BigDecimal owed = outstanding(doc);
-        if (amount.signum() <= 0) throw new DocValidationException("amount must be positive");
-        if (amount.compareTo(owed) > 0) {
-            throw new DocValidationException("amount " + plain(amount) + " exceeds the COD owed to "
-                    + doc.getString("customer") + " (" + plain(owed) + ")");
+        Money amount = Numbers.money(doc, "amount");
+        Money owed = outstanding(doc);
+        if (amount.signum() <= 0) throw DocValidationException.of("express.remittance.amount-not-positive");
+        if (amount.minus(owed).signum() > 0) {
+            throw DocValidationException.of("express.remittance.exceeds-owed", "amount", plain(amount), "customer", doc.getString("customer"), "owed", plain(owed));
         }
     }
 }

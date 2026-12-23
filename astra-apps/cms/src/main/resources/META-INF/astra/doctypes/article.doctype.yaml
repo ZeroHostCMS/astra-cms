@@ -4,9 +4,9 @@ kind: content
 naming: { series: "ART-.#####" }
 
 fields:
-  - { name: title,   type: Data,   required: true, in-list: true }
+  - { name: title,   type: Data,   required: true, in-list: true, translatable: true }
   - { name: slug,    type: Data,   read-only: true, in-list: true, projected: true }
-  - { name: body,    type: Text }
+  - { name: body,    type: Text,   translatable: true }
   - { name: status,  type: Select, options: [Draft, Published], default: Draft, in-list: true, projected: true }
   - { name: tags,    type: JSON }
 
@@ -16,3 +16,13 @@ permissions:
   - { role: editor, read: true, create: true, write: true }
   - { role: author, read: true, create: true, write: true, if-owner: true }
   - { role: reader, read: true }
+
+translations:
+  vi:
+    label: Bài viết
+    fields:
+      title: Tiêu đề
+      slug: Đường dẫn
+      body: Nội dung
+      status: { label: Trạng thái, options: { Draft: Bản nháp, Published: Đã xuất bản } }
+      tags: Thẻ

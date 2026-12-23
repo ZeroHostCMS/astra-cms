@@ -21,4 +21,5 @@ routes:
       - { name: zone,         from: zone }
       - { name: cod_amount,   from: cod_amount, type: numeric }
       - { name: shipping_fee, from: shipping_fee, type: numeric }
+      - { name: currency,     from: currency }
       - { name: waybill,      from: waybill }

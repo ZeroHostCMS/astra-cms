@@ -127,9 +127,12 @@ async function api(method, path, body, extraHeaders) {
   const started = performance.now();
   let status = 0;
   let data = null;
+  let language = null;
   try {
     const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     status = res.status;
+    language = res.headers.get('Content-Language');
+    if (language) state.language = language;
     const lsn = res.headers.get('X-Tx-LSN');
     if (lsn) { state.lastLsn = lsn; headers['← X-Tx-LSN'] = lsn; }
     const text = await res.text();
@@ -139,7 +142,7 @@ async function api(method, path, body, extraHeaders) {
   }
   logCall(method, path, headers, body, status, data, Math.round(performance.now() - started));
   if (status === 401 && !embed) { auth.write(null); signIn(); }
-  return { status, ok: status >= 200 && status < 300, data };
+  return { status, ok: status >= 200 && status < 300, data, language };
 }
 
 function logCall(method, path, headers, body, status, data, ms) {
@@ -162,10 +165,15 @@ function logCall(method, path, headers, body, status, data, ms) {
 
 const money = new Intl.NumberFormat('vi-VN');
 
-function display(field, value) {
+/** The ISO 4217 code of a Currency field: fixed, from another field of the document, or the tenant's base. */
+function currencyCode(field, data) {
+  return (field.currencyField && data && data[field.currencyField]) || field.defaultCurrency;
+}
+
+function display(field, value, data) {
   if (value === null || value === undefined || value === '') return '';
   switch (field.type) {
-    case 'CURRENCY': return money.format(Number(value)) + ' ₫';
+    case 'CURRENCY': return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: currencyCode(field, data) }).format(Number(value));
     case 'DATETIME': return new Date(value).toLocaleString();
     case 'CHECK': return value ? '✓' : '';
     case 'JSON': return Array.isArray(value) ? value.length + ' item(s)' : JSON.stringify(value);
@@ -418,7 +426,7 @@ async function listView(doctype, q) {
       h('td', null, h('strong', null, doc.name)),
       def.submittable ? h('td', null, statusBadge(doc)) : null,
       columns.map((c) => h('td', { class: ['CURRENCY', 'FLOAT', 'INT'].includes(c.type) ? 'num' : '' },
-        c.name === 'stage' && doc.data.stage ? stageBadge(doc.data.stage) : display(c, doc.data[c.name]))),
+        c.name === 'stage' && doc.data.stage ? stageBadge(doc.data.stage) : display(c, doc.data[c.name], doc.data))),
       h('td', { class: 'muted' }, new Date(doc.modifiedAt).toLocaleString()))))));
 }
 
@@ -436,7 +444,7 @@ async function formView(doctype, name) {
         : doctype + ' ' + name + ' not found in tenant ' + state.tenant + ' (HTTP ' + res.status + ')'));
       return;
     }
-    doc = res.data;
+    doc = { ...res.data, language: res.language };
   }
   const linkOptions = await loadLinkOptions(def);
   drawForm(def, doc, linkOptions, null, null);
@@ -519,7 +527,7 @@ function drawForm(def, doc, linkOptions, errors, notice, draft) {
     const tag = f.readOnly ? h('span', { class: 'tag' }, 'set by hook') : f.projected ? h('span', { class: 'tag' }, '⚡ projected') : null;
     const head = h('span', null, fieldLabel(f), f.required ? h('span', { class: 'req' }, '*') : null, tag, overlayTag(def.name, f.name),
       f.pii ? h('span', { class: 'tag pii', title: 'Personal data: masked for AI agents (MCP)' }, 'PII') : null);
-    const { node, read } = control(f, value, locked, linkOptions[f.name]);
+    const { node, read } = control(f, value, locked, linkOptions[f.name], doc.data);
     if (read) inputs[f.name] = read;
     const wide = ['TEXT', 'JSON'].includes(f.type);
     let extra = null;
@@ -626,7 +634,7 @@ async function syncView() {
         : h('p', { class: 'muted' }, wb.ok ? 'No rows yet.' : 'No read access.')));
 }
 
-function control(f, value, locked, linkOptions) {
+function control(f, value, locked, linkOptions, data) {
   const v = value === null || value === undefined ? '' : value;
   if (f.type === 'JSON' && f.readOnly) {
     if (Array.isArray(v) && v.length && v[0] && v[0].status) {
@@ -672,8 +680,8 @@ function control(f, value, locked, linkOptions) {
     default:
       input = h('input', { disabled: locked, value: v });
   }
-  if (f.type === 'CURRENCY' && locked && v !== '') input = h('input', { disabled: true, value: display(f, v) });
-  if (f.readOnly) return { node: input };
+  if (f.type === 'CURRENCY' && locked && v !== '') input = h('input', { disabled: true, value: display(f, v, data) });
+  if (f.readOnly || f.type === 'DATETIME') return { node: input };   // shown in local words, which are not to be written back
   const el = input.tagName === 'DIV' ? input.querySelector('input') : input;
   return { node: input, read: () => readValue(f, el) };
 }
@@ -713,8 +721,8 @@ async function save(def, doc, inputs, linkOptions) {
     if (doc.name ? JSON.stringify(value) !== JSON.stringify(before) : value !== null) body[name] = value;
   }
   const res = doc.name
-    ? await api('PUT', '/api/doc/' + enc(def.name) + '/' + enc(doc.name), body)
-    : await api('POST', '/api/doc/' + enc(def.name), body);
+    ? await api('PUT', '/api/doc/' + enc(def.name) + '/' + enc(doc.name), body, doc.language ? { 'Content-Language': doc.language } : {}) // texts go back as the language they were read in
+    : await api('POST', '/api/doc/' + enc(def.name), body, state.language ? { 'Content-Language': state.language } : {}); // the language this user is answered in
   if (!res.ok) {
     drawForm(def, doc, linkOptions, rejection(res), null, body);
     return;
@@ -722,7 +730,7 @@ async function save(def, doc, inputs, linkOptions) {
   if (!doc.name) {
     history.replaceState(null, '', '#/form/' + enc(def.name) + '/' + enc(res.data.name));
   }
-  drawForm(def, res.data, linkOptions, null, (doc.name ? 'Saved ' : 'Created ') + res.data.name + ' · hooks ran in the same transaction');
+  drawForm(def, { ...res.data, language: res.language }, linkOptions, null, (doc.name ? 'Saved ' : 'Created ') + res.data.name + ' · hooks ran in the same transaction');
 }
 
 async function lifecycle(def, doc, action, linkOptions) {
@@ -733,7 +741,7 @@ async function lifecycle(def, doc, action, linkOptions) {
   }
   const done = { submit: 'Submitted', cancel: 'Cancelled', amend: 'Amended as' }[action];
   history.replaceState(null, '', '#/form/' + enc(def.name) + '/' + enc(res.data.name));
-  drawForm(def, res.data, linkOptions, null, done + ' ' + res.data.name);
+  drawForm(def, { ...res.data, language: res.language }, linkOptions, null, done + ' ' + res.data.name);
 }
 
 /** The kernel's messages plus the HTTP status it answered with, for the form's error banner. */

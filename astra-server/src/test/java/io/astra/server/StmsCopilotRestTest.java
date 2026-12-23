@@ -35,7 +35,11 @@ class StmsCopilotRestTest {
     @Inject DocumentStore store;
 
     private static ValidatableResponse copilot(String tenant, String plan, String instruction) {
-        return given().header("X-Astra-Tenant", tenant).contentType("application/json")
+        return copilot(tenant, plan, instruction, "vi");   // it explains in the caller's language
+    }
+
+    private static ValidatableResponse copilot(String tenant, String plan, String instruction, String language) {
+        return given().header("X-Astra-Tenant", tenant).header("Accept-Language", language).contentType("application/json")
                 .body(Map.of("plan", plan, "instruction", instruction)).post("/api/stms/copilot").then();
     }
 
@@ -102,7 +106,7 @@ class StmsCopilotRestTest {
         String plan = StmsFixtures.solvedPlan(store, "stms-s");
         String score = TenantContext.call("stms-s", () -> store.get("DispatchPlan", plan).orElseThrow().getString("score"));
 
-        copilot("stms-s", plan, BREAKDOWN).statusCode(403)
+        copilot("stms-s", plan, BREAKDOWN, "en").statusCode(403)
                 .header("X-Tx-LSN", nullValue())
                 .body("error", containsString("not permitted: read DispatchEvent"));
         given().header("X-Astra-Tenant", "stms-s").get("/api/stms/plans/" + plan + "/events").then().statusCode(403);
@@ -117,7 +121,7 @@ class StmsCopilotRestTest {
         StmsFixtures.tenant(store, "stms-t", 300, 250, 250);
         String plan = StmsFixtures.solvedPlan(store, "stms-t");
 
-        copilot("stms-u", plan, BREAKDOWN).statusCode(404)
+        copilot("stms-u", plan, BREAKDOWN, "en").statusCode(404)
                 .header("X-Tx-LSN", nullValue())
                 .body("error", containsString("not found"));
         given().header("X-Astra-Tenant", "stms-u").get("/api/stms/plans/" + plan + "/events").then().statusCode(404);

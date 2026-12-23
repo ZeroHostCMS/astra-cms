@@ -5,15 +5,19 @@ import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
 import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.i18n.Messages;
 import io.astra.spi.ledger.GeneralLedger;
 import io.astra.spi.ledger.GeneralLedger.Entry;
+import io.astra.spi.money.Money;
+import io.astra.spi.tenant.TenantProfile;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Currency;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +30,7 @@ import java.util.stream.Collectors;
 
 /**
  * The monthly payroll run. Saving a draft (re)builds a draft slip for every active employee who matches the
- * designation filter and has an assignment in force: inputs are read in this transaction, the slips are
+ * designation filter and has an assignment in force in the entry's currency: inputs are read in this transaction, the slips are
  * computed in parallel on virtual threads, then written here. Submitting submits every draft slip and posts
  * one accrual voucher for the run: Dr each earning's expense account (gross total), Cr each deduction's liability
  * account (statutory insurance totals), Cr 334 the net pay owed to employees. Cancelling cancels every submitted
@@ -45,6 +49,8 @@ public class PayrollEntryHook implements DocLifecycleHook {
     @Inject PayrollInputs inputs;
     @Inject SalaryCalculator calculator;
     @Inject GeneralLedger ledger;
+    @Inject Messages messages;
+    @Inject TenantProfile tenant;
 
     @Override
     public String doctype() { return "PayrollEntry"; }
@@ -53,8 +59,8 @@ public class PayrollEntryHook implements DocLifecycleHook {
     public void beforeSave(Document entry) {
         LocalDate start = Values.requireDate(entry, "start_date");
         LocalDate end = Values.requireDate(entry, "end_date");
-        if (end.isBefore(start)) throw new DocValidationException("end_date is before start_date");
-        if (start.plusMonths(1).isBefore(end)) throw new DocValidationException("a payroll period spans at most one month");
+        if (end.isBefore(start)) throw DocValidationException.of("hrm.period.reversed");
+        if (start.plusMonths(1).isBefore(end)) throw DocValidationException.of("hrm.period.too-long");
         if (Values.date(entry, "posting_date") == null) entry.set("posting_date", end.toString());
         if (entry.name() == null) return;
         // Slips already carry this period; a different period or designation is a different payroll run.
@@ -62,8 +68,11 @@ public class PayrollEntryHook implements DocLifecycleHook {
         if (saved.isPresent() && !slips(entry).isEmpty()) {
             for (String f : List.of("start_date", "end_date", "designation")) {
                 if (!Objects.equals(saved.get().getString(f), entry.getString(f))) {
-                    throw new DocValidationException(f + " cannot change once salary slips exist; create a new payroll entry");
+                    throw DocValidationException.of("hrm.payroll.locked-by-slips", "field", f);
                 }
+            }
+            if (!saved.get().currencyOf("total_net").equals(entry.currencyOf("total_net"))) {   // an older entry names none: the base currency
+                throw DocValidationException.of("hrm.payroll.locked-by-slips", "field", "currency");
             }
         }
     }
@@ -86,12 +95,13 @@ public class PayrollEntryHook implements DocLifecycleHook {
 
         List<SalaryInput> batch = new ArrayList<>();
         List<String> unassigned = new ArrayList<>();
+        Currency currency = entry.currencyOf("total_net");
         for (Document e : employees) {
             Document slip = existing.get(e.name());
             if (slip != null && slip.docstatus() != 0) continue;   // submitted or cancelled on its own: leave it
-            inputs.load(e, start, end).ifPresentOrElse(batch::add, () -> unassigned.add(e.name()));
+            inputs.load(e, start, end).filter(in -> in.assignment().currencyOf("base").equals(currency)).ifPresentOrElse(batch::add, () -> unassigned.add(e.name()));
         }
-        if (!unassigned.isEmpty()) LOG.log(System.Logger.Level.INFO, "Payroll {0}: no salary structure assignment for {1}", entry.name(), unassigned);
+        if (!unassigned.isEmpty()) LOG.log(System.Logger.Level.INFO, "Payroll {0}: no salary structure assignment in {1} for {2}", entry.name(), currency, unassigned);
 
         List<Map<String, Object>> computed = calculator.computeAll(batch);
         Map<String, Map<String, Object>> byEmployee = new HashMap<>();
@@ -120,25 +130,26 @@ public class PayrollEntryHook implements DocLifecycleHook {
     public void onSubmit(Document entry) {
         List<Document> slips = slips(entry);
         if (slips.stream().noneMatch(s -> s.docstatus() != 2)) {
-            throw new DocValidationException("payroll entry " + entry.name() + " has no salary slips; check the employees' structure assignments");
+            throw DocValidationException.of("hrm.payroll.no-slips", "entry", entry.name());
         }
         List<Document> submitted = new ArrayList<>();
         for (Document slip : slips) {
             if (slip.docstatus() == 0) docs.submit("SalarySlip", slip.name()).ifPresent(submitted::add);
             else if (slip.docstatus() == 1) submitted.add(slip);
         }
+        Currency currency = entry.currencyOf("total_net");
         entry.set("employee_count", submitted.size());
-        entry.set("total_gross", sum(submitted, "gross_pay"));
-        entry.set("total_deduction", sum(submitted, "total_deduction"));
-        entry.set("total_net", sum(submitted, "net_pay"));
+        entry.set("total_gross", Values.json(sum(submitted, "gross_pay", currency)));
+        entry.set("total_deduction", Values.json(sum(submitted, "total_deduction", currency)));
+        entry.set("total_net", Values.json(sum(submitted, "net_pay", currency)));
 
         List<Entry> lines = new ArrayList<>();
-        byAccount(submitted, "earnings").forEach((account, amount) -> lines.add(Entry.debit(account, null, amount)));
-        byAccount(submitted, "deductions").forEach((account, amount) -> lines.add(Entry.credit(account, null, amount)));
-        lines.add(Entry.credit(SALARY_PAYABLE, null, BigDecimal.valueOf(sum(submitted, "net_pay"))));
+        byAccount(submitted, "earnings", currency).forEach((account, amount) -> lines.add(Entry.debit(account, null, amount)));
+        byAccount(submitted, "deductions", currency).forEach((account, amount) -> lines.add(Entry.credit(account, null, amount)));
+        lines.add(Entry.credit(SALARY_PAYABLE, null, sum(submitted, "net_pay", currency)));
         ledger.post("PayrollEntry", entry.name(), Values.requireDate(entry, "posting_date"), lines,
-                "Payroll accrual " + entry.getString("start_date") + " – " + entry.getString("end_date")
-                        + " (" + submitted.size() + " slips)");
+                messages.text(Message.of("hrm.ledger.accrual", "start", entry.getString("start_date"), "end", entry.getString("end_date"),
+                        "count", submitted.size()), tenant.defaultLocale()));
     }
 
     @Override
@@ -157,19 +168,19 @@ public class PayrollEntryHook implements DocLifecycleHook {
 
     /** Amounts of the slips' earning or deduction rows, totalled per GL account. */
     @SuppressWarnings("unchecked")
-    private static Map<String, BigDecimal> byAccount(List<Document> slips, String field) {
-        Map<String, BigDecimal> out = new TreeMap<>();
+    private static Map<String, Money> byAccount(List<Document> slips, String field, Currency currency) {
+        Map<String, Money> out = new TreeMap<>();
         for (Document slip : slips) {
             if (!(slip.get(field) instanceof List<?> rows)) continue;
             for (Object r : rows) {
                 Map<String, Object> row = (Map<String, Object>) r;
-                out.merge(row.get("account").toString(), Values.vnd(row.get("amount")), BigDecimal::add);
+                out.merge(row.get("account").toString(), Values.money(row.get("amount"), currency), Money::plus);
             }
         }
         return out;
     }
 
-    private static long sum(List<Document> slips, String field) {
-        return slips.stream().map(s -> Values.vnd(s.get(field))).reduce(BigDecimal.ZERO, BigDecimal::add).longValueExact();
+    private static Money sum(List<Document> slips, String field, Currency currency) {
+        return slips.stream().map(s -> Values.money(s, field)).reduce(Money.zero(currency), Money::plus);
     }
 }

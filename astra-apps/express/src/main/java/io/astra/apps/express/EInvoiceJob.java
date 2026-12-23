@@ -8,6 +8,7 @@ import io.astra.spi.integration.EInvoiceProvider.InvoiceRequest;
 import io.astra.spi.integration.EInvoiceProvider.IssuedInvoice;
 import io.astra.spi.integration.EInvoiceProvider.Line;
 import io.astra.spi.job.TenantJob;
+import io.astra.spi.money.Money;
 import io.astra.spi.release.Releases;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -27,6 +28,8 @@ public class EInvoiceJob implements TenantJob {
 
     static final String SLOT = "einvoice.issue";
     static final String NO_PROVIDER = "Pending (no provider)";
+    /** The provider cannot invoice this order as it is, for example in its currency; another release may, so it is tried again then. */
+    static final String REFUSED = "Refused";
 
     @Inject DocumentService docs;
     @Inject Releases releases;
@@ -52,30 +55,32 @@ public class EInvoiceJob implements TenantJob {
             for (Document order : waiting) SystemFields.claim(docs, order, Map.of("einvoice_status", NO_PROVIDER));
             return;
         }
+        docs.find("CustomerOrder", Map.of("einvoice_status", REFUSED, "docstatus", "1"), CarrierBookingJob.BATCH).stream()
+                .filter(o -> !String.valueOf(o.getString("einvoice_by")).startsWith(release(provider.get())))
+                .forEach(waiting::add);
         JobBatches.forEach(JobBatches.share(waiting, releases), CarrierBookingJob.PARALLEL,
                 order -> SystemFields.claim(docs, order, Map.of("einvoice_status", "Issuing")).ifPresent(o -> issue(o, provider.get())));
     }
 
-    /** Minor units to text: cents for USD, đồng for VND. */
-    static String amount(long minor, String currency) {
-        return "USD".equals(currency) ? String.format(java.util.Locale.ROOT, "%.2f USD", minor / 100.0) : minor + " " + currency;
-    }
-
     private void issue(Document order, Releases.Bound<EInvoiceProvider> provider) {
         Document customer = docs.get("Customer", order.getString("customer")).orElse(null);
-        long fee = Math.round(Numbers.toDouble(order.get("shipping_fee")));
+        Money fee = Numbers.money(order, "shipping_fee");
         InvoiceRequest request = new InvoiceRequest(order.name(),
                 customer == null ? order.getString("customer") : customer.getString("customer_name"),
-                "", "VND",                                       // the demo customers carry no tax code
-                List.of(new Line("Cước vận chuyển " + order.getString("zone") + " / " + order.getString("service"), 1, fee)));
+                "", fee.currency().getCurrencyCode(),           // the demo customers carry no tax code
+                List.of(new Line("Cước vận chuyển " + order.getString("zone") + " / " + order.getString("service"), 1, fee.minorUnits())));
         try {
             IssuedInvoice inv = provider.target().issue(request);
             SystemFields.write(docs, "CustomerOrder", order.name(), Map.of("einvoice_status", "Issued",
                     "einvoice_no", inv.number(), "einvoice_lookup", inv.lookupCode(),
-                    "einvoice_by", provider.label() + " · " + amount(inv.total(), inv.currency())));
+                    "einvoice_by", provider.label() + " · " + Money.ofMinor(inv.total(), Money.currency(inv.currency()))));
         } catch (PluginException e) {
-            SystemFields.write(docs, "CustomerOrder", order.name(), Map.of("einvoice_status", "Pending",
-                    "einvoice_by", provider.label() + " failed: " + e.reason()));
+            boolean refused = "refused".equals(e.reason());
+            SystemFields.write(docs, "CustomerOrder", order.name(), Map.of("einvoice_status", refused ? REFUSED : "Pending",
+                    "einvoice_by", refused ? release(provider) + e.getMessage() : provider.label() + " failed: " + e.reason()));
         }
     }
+
+    /** What a refusal is recorded under: the release, on whichever pod. */
+    private static String release(Releases.Bound<?> provider) { return provider.app() + "@" + provider.version() + ": "; }
 }

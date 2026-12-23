@@ -4,15 +4,22 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.astra.spi.doctype.DocTypeDefinition;
+import io.astra.spi.doctype.DocTypeDefinition.FieldTranslation;
+import io.astra.spi.doctype.DocTypeDefinition.Translation;
 import io.astra.spi.doctype.FieldDefinition;
 import io.astra.spi.doctype.FieldType;
 import io.astra.spi.doctype.PermissionRule;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.Message;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /** Parses a DocType YAML resource into an immutable {@link DocTypeDefinition}. */
 final class DocTypeLoader {
@@ -34,17 +41,21 @@ final class DocTypeLoader {
     static FieldDefinition field(JsonNode f, String where) {
         String fieldName = f.path("name").asText("");
         if (!fieldName.matches("[a-z][a-z0-9_]{0,50}")) {
-            throw new IllegalStateException(where + ": field name '" + fieldName + "' must be snake_case");
+            throw new InvalidArgumentException(Message.of("doctype.field.name-invalid", "where", where, "field", fieldName));
         }
         JsonNode projected = f.path("projected");
         boolean materialised = projected.isTextual() && "materialised".equals(projected.asText());
         if (projected.isTextual() && !materialised) {
-            throw new IllegalStateException(where + ": field '" + fieldName + "': projected must be true, false or materialised");
+            throw new InvalidArgumentException(Message.of("doctype.field.projected-invalid", "where", where, "field", fieldName));
         }
+        String typeName = f.path("type").asText("Data");
+        FieldType type = Arrays.stream(FieldType.values()).filter(t -> t.name().replace("_", "").equals(typeName.toUpperCase(Locale.ROOT))).findFirst()
+                .orElseThrow(() -> new InvalidArgumentException(Message.of("doctype.field.type-invalid",
+                        "where", where, "field", fieldName, "type", typeName)));
         try {
             return new FieldDefinition(
                     fieldName,
-                    FieldType.valueOf(f.path("type").asText("Data").toUpperCase(Locale.ROOT)),
+                    type,
                     f.path("label").asText(null),
                     f.path("required").asBoolean(false),
                     f.path("read-only").asBoolean(false),
@@ -53,9 +64,12 @@ final class DocTypeLoader {
                     options(f),
                     f.hasNonNull("default") ? YAML.convertValue(f.get("default"), Object.class) : null,
                     f.path("pii").asBoolean(false),
-                    materialised);
+                    materialised,
+                    f.path("translatable").asBoolean(false),
+                    f.path("currency").asText(null),
+                    f.path("currency-field").asText(null));
         } catch (IllegalArgumentException e) {
-            throw new IllegalStateException(where + ": " + e.getMessage());
+            throw new InvalidArgumentException(Message.of("doctype.field.definition-invalid", "where", where, "cause", Message.of(e)), e);
         }
     }
 
@@ -64,6 +78,38 @@ final class DocTypeLoader {
         if (f.path("options").isArray()) f.path("options").forEach(o -> options.add(o.asText()));
         else if (f.hasNonNull("options")) options.add(f.get("options").asText());
         return options;
+    }
+
+    /**
+     * The {@code translations} block of a DocType or an overlay: language → its label and its fields' labels, a field
+     * being a plain label or {@code { label: …, options: { value: label } }}. What it names must exist in {@code fields}.
+     */
+    static Map<Locale, Translation> translations(JsonNode block, List<FieldDefinition> fields, String where) {
+        Map<Locale, Translation> out = new LinkedHashMap<>();
+        block.properties().forEach(language -> {
+            Locale locale = Locale.forLanguageTag(language.getKey());
+            if (locale.getLanguage().isEmpty()) {
+                throw new InvalidArgumentException(Message.of("doctype.translation.locale-invalid", "where", where, "locale", language.getKey()));
+            }
+            Map<String, FieldTranslation> translated = new LinkedHashMap<>();
+            language.getValue().path("fields").properties().forEach(f -> {
+                FieldDefinition field = fields.stream().filter(d -> d.name().equals(f.getKey())).findFirst()
+                        .orElseThrow(() -> new InvalidArgumentException(Message.of("doctype.translation.field-unknown",
+                                "where", where, "locale", language.getKey(), "field", f.getKey())));
+                Map<String, String> options = new LinkedHashMap<>();
+                f.getValue().path("options").properties().forEach(o -> {
+                    if (field.type() != FieldType.SELECT || !field.options().contains(o.getKey())) {
+                        throw new InvalidArgumentException(Message.of("doctype.translation.option-unknown",
+                                "where", where, "locale", language.getKey(), "field", field.name(), "option", o.getKey()));
+                    }
+                    options.put(o.getKey(), o.getValue().asText());
+                });
+                String label = f.getValue().isValueNode() ? f.getValue().asText(null) : f.getValue().path("label").asText(null);
+                translated.put(field.name(), new FieldTranslation(label, options));
+            });
+            out.put(locale, new Translation(language.getValue().path("label").asText(null), translated));
+        });
+        return out;
     }
 
     static Object value(JsonNode node) {
@@ -106,7 +152,8 @@ final class DocTypeLoader {
                     permissions,
                     root.path("segregation-of-duties").asBoolean(false),
                     "global".equals(root.path("transaction").asText("local")),
-                    partition.equals("month"));
+                    partition.equals("month"),
+                    translations(root.path("translations"), fields, "DocType " + resource));
         } catch (IllegalArgumentException e) {
             throw new IllegalStateException(resource + ": " + e.getMessage());
         }

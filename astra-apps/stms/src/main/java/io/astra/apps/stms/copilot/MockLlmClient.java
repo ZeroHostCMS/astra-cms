@@ -1,5 +1,8 @@
 package io.astra.apps.stms.copilot;
 
+import io.astra.spi.i18n.Catalog;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.i18n.RequestLocale;
 import jakarta.enterprise.context.ApplicationScoped;
 
 import java.util.ArrayList;
@@ -12,8 +15,8 @@ import java.util.regex.Pattern;
 
 /**
  * NOT a language model. A deterministic stand-in for the demo: each clause of the instruction is matched against a
- * few Vietnamese patterns (breakdown, urgent order, congestion, time window, priorities) and mapped to the tool calls
- * a model would be expected to return. Places are looked up in a small built-in gazetteer instead of being geocoded.
+ * few Vietnamese and English patterns (breakdown, urgent order, congestion, time window, priorities) and mapped to the
+ * tool calls a model would be expected to return. Places are looked up in a small built-in gazetteer instead of being geocoded.
  * Anything outside the script yields no tool call. The copilot labels every answer produced through this client.
  */
 @ApplicationScoped
@@ -23,19 +26,21 @@ public class MockLlmClient implements LlmClient {
     static final int FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
 
     static final Pattern BREAKDOWN = Pattern.compile(
-            "xe\\s+(\\d{2}[a-z]{1,2}\\d?-?[\\d.]{4,6})\\b.*?(hỏng|hư|chết máy|nổ lốp|bể lốp|tai nạn|không chạy|nghỉ)", FLAGS);
-    static final Pattern URGENT = Pattern.compile("(đơn|điểm|giao|lấy)\\s+(gấp|hỏa tốc|khẩn)", FLAGS);
+            "(?:xe|vehicle|truck)\\s+(\\d{2}[a-z]{1,2}\\d?-?[\\d.]{4,6})\\b.*?(hỏng|hư|chết máy|nổ lốp|bể lốp|tai nạn|không chạy|nghỉ"
+                    + "|broke|flat tyre|flat tire|accident|out of service)", FLAGS);
+    static final Pattern URGENT = Pattern.compile("(đơn|điểm|giao|lấy)\\s+(gấp|hỏa tốc|khẩn)|urgent\\s+(order|stop|delivery|pickup)", FLAGS);
     static final Pattern KG = Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*kg", FLAGS);
-    static final Pattern BEFORE = Pattern.compile("trước\\s*(\\d{1,2})\\s*(?:h|giờ|:)\\s*(\\d{2})?", FLAGS);
-    static final Pattern TRAFFIC = Pattern.compile("(kẹt xe|tắc đường|ùn tắc|kẹt|tắc)", FLAGS);
-    static final Pattern FACTOR = Pattern.compile("(?:chậm|gấp)\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:lần|x)", FLAGS);
+    static final Pattern BEFORE = Pattern.compile("(?:trước|before)\\s*(\\d{1,2})\\s*(?:h|giờ|:)\\s*(\\d{2})?", FLAGS);
+    static final Pattern TRAFFIC = Pattern.compile("(kẹt xe|tắc đường|ùn tắc|kẹt|tắc|congestion|traffic jam)", FLAGS);
+    static final Pattern FACTOR = Pattern.compile(
+            "(?:(?:chậm|gấp)\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:lần|x))|(?:(\\d+(?:[.,]\\d+)?)\\s*(?:x|times)\\s*slower)", FLAGS);
     static final Pattern STOP = Pattern.compile("(DS-\\d{4}-\\d{5})", FLAGS);
     static final Pattern WINDOW = Pattern.compile(
-            "(\\d{1,2})\\s*(?:h|:)\\s*(\\d{2})?\\s*(?:-|–|đến|tới)\\s*(\\d{1,2})\\s*(?:h|:)\\s*(\\d{2})?", FLAGS);
-    static final Pattern VIP = Pattern.compile("ưu tiên.*(vip|quan trọng|gấp)", FLAGS);
-    static final Pattern BALANCE = Pattern.compile("(cân bằng|chia đều)", FLAGS);
-    static final Pattern DISTANCE = Pattern.compile("(tiết kiệm|giảm|ngắn).*(quãng đường|km|xăng|nhiên liệu)", FLAGS);
-    static final Pattern OPTIMIZE = Pattern.compile("(tối ưu|xếp lại|chạy lại|lập lại)", FLAGS);
+            "(\\d{1,2})\\s*(?:h|:)\\s*(\\d{2})?\\s*(?:-|–|đến|tới|to)\\s*(\\d{1,2})\\s*(?:h|:)\\s*(\\d{2})?", FLAGS);
+    static final Pattern VIP = Pattern.compile("(?:ưu tiên|prioriti[sz]e).*(vip|quan trọng|gấp|important|urgent)", FLAGS);
+    static final Pattern BALANCE = Pattern.compile("(cân bằng|chia đều|balance)", FLAGS);
+    static final Pattern DISTANCE = Pattern.compile("(tiết kiệm|giảm|ngắn|save|reduce|shorten).*(quãng đường|km|xăng|nhiên liệu|distance|fuel)", FLAGS);
+    static final Pattern OPTIMIZE = Pattern.compile("(tối ưu|xếp lại|chạy lại|lập lại|optimi[sz]e|replan)", FLAGS);
 
     /** The demo's gazetteer: well-known areas of Ho Chi Minh City and Hanoi with approximate centres. */
     static final Map<String, double[]> PLACES = new LinkedHashMap<>();
@@ -83,7 +88,7 @@ public class MockLlmClient implements LlmClient {
                 if (place == null) continue;
                 double[] at = PLACES.get(place);
                 Map<String, Object> in = args(plan);
-                in.put("label", "Đơn gấp " + place);
+                in.put("label", Catalog.installed().format(Message.of("stms.stop.urgent-label", "place", place), RequestLocale.locale()));
                 in.put("latitude", at[0]);
                 in.put("longitude", at[1]);
                 Matcher kg = KG.matcher(c);
@@ -102,7 +107,7 @@ public class MockLlmClient implements LlmClient {
                 in.put("longitude", at[1]);
                 in.put("radius_km", 3.0);
                 Matcher f = FACTOR.matcher(instruction.substring(Math.max(0, instruction.indexOf(clause)))); // "…, chậm gấp 3 lần"
-                in.put("factor", f.find() ? Math.min(10, Double.parseDouble(f.group(1).replace(',', '.'))) : 2.0);
+                in.put("factor", f.find() ? Math.min(10, Double.parseDouble((f.group(1) != null ? f.group(1) : f.group(2)).replace(',', '.'))) : 2.0);
                 calls.add(call(calls, "stms_traffic_delay", in));
             } else if ((m = STOP.matcher(c)).find()) {
                 Matcher w = WINDOW.matcher(c);

@@ -22,11 +22,11 @@ public class AssignmentHook implements DocLifecycleHook {
     public void beforeSave(Document a) {
         a.set("employee_name", EmployeeHook.require(docs, a).getString("employee_name"));
         Values.requireDate(a, "from_date");
-        if (Values.vnd(a.get("base")).signum() <= 0) throw new DocValidationException("base must be a positive amount");
+        if (Values.money(a, "base").signum() <= 0) throw DocValidationException.of("hrm.assignment.base-not-positive");
         String code = a.getString("salary_structure");
         Document structure = docs.get("SalaryStructure", code)
-                .orElseThrow(() -> new DocValidationException("field 'salary_structure': SalaryStructure '" + code + "' not found"));
-        if (structure.docstatus() != 1) throw new DocValidationException("salary structure " + code + " is not submitted");
+                .orElseThrow(() -> DocValidationException.of("hrm.assignment.structure-not-found", "structure", code));
+        if (structure.docstatus() != 1) throw DocValidationException.of("hrm.structure.not-submitted", "structure", code);
     }
 
     @Override
@@ -35,8 +35,7 @@ public class AssignmentHook implements DocLifecycleHook {
                 .filter(other -> a.getString("from_date").equals(other.getString("from_date")))
                 .findFirst()
                 .ifPresent(other -> {
-                    throw new DocValidationException(a.getString("employee") + " already has assignment " + other.name()
-                            + " from " + a.getString("from_date") + "; cancel it first");
+                    throw DocValidationException.of("hrm.assignment.duplicate", "employee", a.getString("employee"), "assignment", other.name(), "date", a.getString("from_date"));
                 });
     }
 }

@@ -9,7 +9,8 @@ naming: { series: "PCL-.YYYYMMDD.-.#######", gapless: false }
 
 fields:
   - { name: customer, type: Link,     options: Customer, required: true, projected: true }
-  - { name: amount,   type: Currency, default: 0, projected: materialised }
+  - { name: currency, type: CurrencyCode }
+  - { name: amount,   type: Currency, currency-field: currency, default: 0, projected: materialised }
   - { name: parcel,   type: Link,     options: TestParcel }
 
 permissions:

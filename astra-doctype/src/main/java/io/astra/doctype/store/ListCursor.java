@@ -27,7 +27,7 @@ record ListCursor(Instant modifiedAt, String name) {
             Instant at = Instant.ofEpochSecond(Math.floorDiv(micros, 1_000_000L), Math.floorMod(micros, 1_000_000L) * 1_000L);
             return new ListCursor(at, raw.substring(colon + 1));
         } catch (IllegalArgumentException e) {
-            throw new DocValidationException("invalid list cursor");
+            throw DocValidationException.of("doc.cursor.invalid");
         }
     }
 }

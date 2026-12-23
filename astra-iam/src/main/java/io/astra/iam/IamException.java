@@ -1,19 +1,17 @@
 package io.astra.iam;
 
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
+
 /** An IAM request that cannot be honoured, carrying the HTTP status to answer with. */
-public class IamException extends RuntimeException {
+public class IamException extends LocalizedException {
 
-    private final int status;
-
-    IamException(int status, String message) {
-        super(message);
-        this.status = status;
+    IamException(int status, Message message) {
+        super(status, message);
     }
 
-    static IamException badRequest(String message) { return new IamException(400, message); }
-    static IamException forbidden(String message) { return new IamException(403, message); }
-    static IamException notFound(String message) { return new IamException(404, "not found: " + message); }
-    static IamException conflict(String message) { return new IamException(409, message); }
-
-    public int status() { return status; }
+    static IamException badRequest(Message message) { return new IamException(400, message); }
+    static IamException forbidden(Message message) { return new IamException(403, message); }
+    static IamException notFound(Message message) { return new IamException(404, message); }
+    static IamException conflict(Message message) { return new IamException(409, message); }
 }

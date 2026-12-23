@@ -1,0 +1,158 @@
+# Languages, time zones and currencies
+
+<p><b>English</b> · <a href="internationalisation.vi.md">Tiếng Việt</a></p>
+
+One deployment serves tenants that speak different languages, live in different time zones and keep their books in different currencies. This page describes what runs today and its limits. The Desk's own interface is not translated.
+
+## Tenant settings
+
+Each tenant has at most one `TenantSettings` document, written by its admin. Without one, the defaults below apply.
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `default_locale` | Language of answers when the caller asks for none, and the language of the plain `data` values | `en` |
+| `locales` | Languages the tenant offers, for example `["vi", "en"]` | The platform's languages, `en` and `vi` |
+| `time_zone` | IANA zone that decides the tenant's business dates | `astra.tenancy.default-time-zone` (`UTC`) |
+| `base_currency` | ISO 4217 code of the currency the ledger is kept in | `astra.tenancy.default-currency` (`VND`) |
+
+```bash
+curl -X POST "$BASE/api/doc/TenantSettings" -H "Authorization: Bearer $TOKEN" -H "X-Astra-Tenant: hanoi-express" \
+  -H "Content-Type: application/json" \
+  -d '{"default_locale":"vi","time_zone":"Asia/Ho_Chi_Minh","base_currency":"VND"}'
+```
+
+Two settings lock once data depends on them. `base_currency` cannot change after the first ledger entry (`tenant.currency.in-use`), and `default_locale` cannot change after a document has a translation (`tenant.locale.in-use`).
+
+## Language
+
+### How the language is chosen
+
+1. `Accept-Language`, matched against the languages the tenant offers (`vi-VN` finds `vi`).
+2. The tenant's `default_locale`.
+3. English, for requests that have no tenant.
+
+A malformed header is ignored. The answer says which language it is in with `Content-Language`, and carries `Vary: Accept-Language, X-Astra-Timezone`.
+
+### Errors
+
+The sentence is for people and changes with the language. `code` and `params` are for programs and never do.
+
+```json
+{ "error": "không có tỷ giá …", "code": "money.rate.missing", "params": { "from": "USD", "to": "VND", "date": "2026-12-23" } }
+```
+
+A rejected document (HTTP 422) keeps the older shape and adds `details`:
+
+```json
+{
+  "error": "validation",
+  "code": "validation.failed",
+  "errors": ["field 'title' is required"],
+  "details": [{ "code": "doctype.field.required", "field": "title", "message": "field 'title' is required" }]
+}
+```
+
+Match on `code`, not on the sentence. Two answers come from the framework before any of Astra's code runs and have no code: 401 without a valid token, and 404 for an unknown URL.
+
+### Messages in code
+
+Every sentence lives in `META-INF/astra/i18n/messages.properties` (English, the reference) and `messages_vi.properties` of the module that owns it. `Catalog` reads them all at start; the same code in two modules stops the server.
+
+```java
+throw DocValidationException.of("money.rate.missing", "from", "USD", "to", "VND", "date", date);
+```
+
+Placeholders are named: `{field}`, `{n,number}`, `{day,date}`. `MessageCatalogCompletenessTest` fails when a code lacks a translation or when the placeholders of two languages differ. To add a language to the platform, add `messages_<locale>.properties` to every module and the language to `Catalog.SYSTEM_LOCALES`.
+
+### DocType labels
+
+A DocType carries its own translations. Stored values stay as they are: a Select stores `Published` in every language, and only its label changes.
+
+```yaml
+translations:
+  vi:
+    label: Bài viết
+    fields:  { title: Tiêu đề }
+    options: { status: { Published: Đã xuất bản } }
+```
+
+`GET /api/doctype` answers in the caller's language. A tenant overlay can override these texts with its own `translations` block. A translation for a field or option that does not exist is refused.
+
+### Content
+
+A field marked `translatable: true` holds one text per language.
+
+| To do this | Send |
+| --- | --- |
+| Write one language | `Content-Language: vi` and the usual body |
+| Write several at once | `"translations": { "vi": { "title": "…" } }` in the body |
+| Remove a translation | An empty text in that language |
+| Read in a language | `Accept-Language: vi`; a field without that translation comes in the default language |
+| Read every language | `?locale=all` on one document |
+
+`data.<field>` always stores the default language, so indexes, filters, hooks and replicas see that text only. **Filtering on a translatable field searches the default language.**
+
+## Time
+
+- Instants are stored in UTC. The tenant's `time_zone` decides every business date: posting dates, dated naming series, tariff days and rate days.
+- A `Datetime` sent without an offset is read in the tenant's zone. A `Datetime` filter without an offset is too.
+- `X-Astra-Timezone: Europe/Paris` changes only how date-times are shown in that answer. It never changes a business date. An unknown zone is refused with 400 `request.timezone.invalid`.
+- App code asks `BusinessClock` in the SPI for `today()` and `now()`, not `LocalDate.now()`.
+- Monthly partitions of the ledger are created by UTC month.
+
+## Money
+
+### Amounts
+
+Every `Currency` field knows its ISO 4217 code: from another field (`currency-field: currency`, a field of type `CurrencyCode`), from a fixed `currency: USD`, or from the tenant's base currency.
+
+```yaml
+- { name: currency,   type: CurrencyCode }
+- { name: cod_amount, type: Currency, currency-field: currency }
+```
+
+An amount may not have more decimals than its currency: VND refuses `1000.5`, USD accepts two decimals and KWD three. Codes without a defined number of decimals (`XXX`, `XAU`) are refused. In Java, `Money` pairs an amount with its currency and refuses to add two different ones.
+
+A range filter compares numbers, not values: `cod_amount__gt=100` finds 101 USD and 101 VND alike. Add `currency=USD` to the filter when a tenant uses several.
+
+### Exchange rates
+
+An `ExchangeRate` document says what one unit of `from_currency` is worth in `to_currency` from `effective_date` on. The latest rate that is in force on the document's date applies. When only the opposite direction is declared, its inverse is used. Without either, the operation stops with `money.rate.missing`; nothing assumes a rate.
+
+### The ledger
+
+The books are kept in the base currency: `debit`, `credit`, the trial balance and `GeneralLedger.balance(account, party)` are always in it. An entry made in another currency also keeps `currency`, `txn_debit`, `txn_credit` and `exchange_rate`; those four are empty on a base-currency entry.
+
+- A voucher is in one currency and balances in both. What is left over from rounding each entry is added to the largest entry of the smaller side.
+- Reversing a voucher uses the voucher's own rate, so both amounts return to zero.
+
+### Astra Express and HRM
+
+- The standard tariff and the COD cap are written in đồng. A tenant with another base currency therefore needs a VND exchange rate before it can price an order.
+- An order has one currency for its COD and its shipping fee. Price rules and pricing plugins work in the base currency; the fee is converted to the order's currency at the end.
+- An electronic invoice the country's provider cannot issue in the order's currency ends as `Refused`, and is tried again when another release of the provider is live.
+- For an order in đồng of a tenant with another base currency, the fee passes through that currency, so it may differ from the tariff by a few đồng to a few hundred đồng.
+- A payroll entry pays the employees whose salary is assigned in the entry's currency. Run one entry per currency.
+- An amount in an MCP tool's answer has its currency in its name, for example `_vnd` or `_usd`.
+
+## Limits
+
+- An equality filter on a `Datetime` finds the text as it was stored; the same moment written with another offset does not match.
+- Open foreign-currency balances are not revalued, and there is no gain or loss posting for a rate that moved.
+- Rates are entered by hand or through the API. Nothing fetches them.
+- Filters and indexes see the default language of translatable fields only.
+- The Desk's interface is in English, and it saves a document in the language it read it in.
+- `Waybill` has no currency field because it holds no amount; the amounts are on its order.
+- Partner carriers take COD in đồng, so an order in another currency is converted when it is booked, and waits if there is no rate.
+
+## Upgrading a running system
+
+Back up the database first.
+
+- **Ledger.** `V9__ledger_currency.sql` changes the ledger's amount columns to four decimals and adds the transaction columns. It rewrites the table under an exclusive lock, so postings wait while it runs. No entry changes value. On a laptop (PostgreSQL 16 in Docker) one million entries, 185 MB with indexes, took 4.8 seconds; measure on a copy of your own ledger.
+- **Range filters on amounts.** The kernel adds a new column per materialised Currency field, `m4_<field>`, in ten-thousandths, and fills it in the background. Filters return the same results meanwhile, only slower. The old `m_<field>` column stays and keeps being written, so the old version still reads correct numbers. It can be dropped by a later migration.
+- **Rolling back.** Pods of the old version that are already running keep working, but one that starts after the migration stops with "applied migration not resolved locally: 9". Set `QUARKUS_FLYWAY_IGNORE_MIGRATION_PATTERNS=*:future` on the old version before the upgrade, or when rolling back. It knows no currencies, so it reads the amounts of orders in a second currency as if they were in the base currency.
+- **Default time zone.** Business dates of a tenant without a `time_zone` now follow `ASTRA_DEFAULT_TIME_ZONE`, which is `UTC` unless set. Prices used to follow Vietnam time in every deployment; `deploy/k8s/base` sets `Asia/Ho_Chi_Minh` to keep that. Set it in your own deployment too.
+- **Default currency.** Do not change `ASTRA_DEFAULT_CURRENCY` once tenants without `TenantSettings` have ledger entries: it is their base currency, and only the setting in the document is locked.
+- **Older documents.** A document without a currency is in the base currency, in answers and in filters. An amount with more decimals than its currency is rounded when it is read. A `Datetime` without an offset is UTC, and answers now say so. `replica_order.currency` stays empty until the order next changes; empty means the base currency.
+- **Plugins.** Compiled `CarrierAdapter` and `EInvoiceProvider` jars keep working, but an invoice plugin that ignores `InvoiceRequest.currency` must be rebuilt before its tenant uses a second currency. Code that builds `PriceLine`, `QuoteLines`, `QuoteRequest`, `DocTypeDefinition` or `Releases.Artifact`, or implements `PluginContext` or `GeneralLedger`, must be recompiled against the new SPI.

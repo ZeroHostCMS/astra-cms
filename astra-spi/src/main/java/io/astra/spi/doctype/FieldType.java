@@ -7,6 +7,7 @@ public enum FieldType {
     INT,
     FLOAT,
     CURRENCY,
+    CURRENCY_CODE, // ISO 4217 code; "CurrencyCode" in YAML. Left empty it becomes the tenant's base currency
     CHECK,      // boolean
     DATE,
     DATETIME,

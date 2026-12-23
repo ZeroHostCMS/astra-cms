@@ -38,7 +38,7 @@ public class PayrollInputs {
 
         String code = assignment.get().getString("salary_structure");
         Document structure = docs.get("SalaryStructure", code).filter(s -> s.docstatus() == 1)
-                .orElseThrow(() -> new DocValidationException("salary structure " + code + " of " + employee.name() + " is not submitted"));
+                .orElseThrow(() -> DocValidationException.of("hrm.structure.of-employee-not-submitted", "structure", code, "employee", employee.name()));
         List<Document> attendance = inPeriod("Attendance", "attendance_date", employee, start, end);
         List<Document> additional = inPeriod("AdditionalSalary", "payroll_date", employee, start, end);
 
@@ -47,7 +47,7 @@ public class PayrollInputs {
                                 .map(r -> r.get("component").toString()),
                         additional.stream().map(a -> a.getString("salary_component")))
                 .forEach(abbr -> components.computeIfAbsent(abbr, k -> docs.get("SalaryComponent", k)
-                        .orElseThrow(() -> new DocValidationException("SalaryComponent '" + k + "' not found"))));
+                        .orElseThrow(() -> DocValidationException.of("hrm.component.not-found", "component", k))));
         return Optional.of(new SalaryInput(employee, assignment.get(), structure, components, attendance, additional, start, end));
     }
 

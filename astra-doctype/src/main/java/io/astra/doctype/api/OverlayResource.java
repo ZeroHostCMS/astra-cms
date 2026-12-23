@@ -3,13 +3,14 @@ package io.astra.doctype.api;
 import io.astra.doctype.permission.DocPermissions.AccessDeniedException;
 import io.astra.doctype.registry.DocTypeOverlays;
 import io.astra.kernel.tenant.TenantRequest;
-import io.astra.spi.tenant.TenantContext;
+import io.astra.kernel.tenant.TenantScope;
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
-import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -33,6 +34,7 @@ public class OverlayResource {
 
     @Inject DocTypeOverlays overlays;
     @Inject TenantRequest tenant;
+    @Inject TenantScope scope;
 
     @GET
     public List<String> list() {
@@ -42,29 +44,34 @@ public class OverlayResource {
     @GET
     @Path("/{doctype}")
     public Map<String, Object> get(@PathParam("doctype") String doctype) {
-        return scoped(() -> overlays.get(doctype).orElseThrow(() -> new NotFoundException("no overlay for " + doctype)));
+        return scoped(() -> overlays.get(doctype).orElseThrow(() -> noOverlay(doctype)));
     }
 
     @PUT
     @Path("/{doctype}")
     @Consumes({"application/yaml", "text/yaml", MediaType.TEXT_PLAIN})
     public Map<String, Object> put(@PathParam("doctype") String doctype, String yaml) {
-        requireAdmin("change the overlay of " + doctype);
+        requireAdmin(Message.of("permission.overlay.change", "doctype", doctype));
         return scoped(() -> overlays.put(doctype, yaml, tenant.userId()));
     }
 
     @DELETE
     @Path("/{doctype}")
     public Response delete(@PathParam("doctype") String doctype) {
-        requireAdmin("remove the overlay of " + doctype);
-        return scoped(() -> overlays.delete(doctype)) ? Response.noContent().build() : Response.status(404).build();
+        requireAdmin(Message.of("permission.overlay.remove", "doctype", doctype));
+        if (!scoped(() -> overlays.delete(doctype))) throw noOverlay(doctype);
+        return Response.noContent().build();
     }
 
-    private void requireAdmin(String what) {
-        if (!tenant.roles().contains(ADMIN_ROLE)) throw new AccessDeniedException(what);
+    private static LocalizedException noOverlay(String doctype) {
+        return new LocalizedException(404, Message.of("overlay.not-found", "doctype", doctype));
+    }
+
+    private void requireAdmin(Message denied) {
+        if (!tenant.roles().contains(ADMIN_ROLE)) throw new AccessDeniedException(denied);
     }
 
     private <T> T scoped(ScopedValue.CallableOp<T, RuntimeException> work) {
-        return TenantContext.call(tenant.tenantId(), work);
+        return scope.call(work);
     }
 }

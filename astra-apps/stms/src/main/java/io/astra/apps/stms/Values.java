@@ -15,11 +15,11 @@ public final class Values {
 
     public static double number(Object v, String field) {
         if (v instanceof Number n) return n.doubleValue();
-        if (v == null || v.toString().isBlank()) throw new DocValidationException("'" + field + "' is required");
+        if (v == null || v.toString().isBlank()) throw DocValidationException.of("stms.field.required", "field", field);
         try {
             return Double.parseDouble(v.toString().trim().replace(',', '.'));
         } catch (NumberFormatException e) {
-            throw new DocValidationException("'" + field + "' must be a number");
+            throw DocValidationException.of("stms.field.not-a-number", "field", field);
         }
     }
 
@@ -29,7 +29,7 @@ public final class Values {
 
     public static String text(Map<String, Object> args, String key) {
         Object v = args.get(key);
-        if (v == null || v.toString().isBlank()) throw new DocValidationException("'" + key + "' is required");
+        if (v == null || v.toString().isBlank()) throw DocValidationException.of("stms.field.required", "field", key);
         return v.toString().trim();
     }
 
@@ -39,12 +39,12 @@ public final class Values {
 
     /** "08:30", "8:30" or "8h30" → minutes after midnight. */
     public static int minutes(Object v, String field) {
-        if (v == null) throw new DocValidationException("'" + field + "' is required (HH:mm)");
+        if (v == null) throw DocValidationException.of("stms.field.time-required", "field", field);
         Matcher m = CLOCK.matcher(v.toString().trim());
-        if (!m.matches()) throw new DocValidationException("'" + field + "' must be a time HH:mm, got '" + v + "'");
+        if (!m.matches()) throw DocValidationException.of("stms.field.not-a-time", "field", field, "value", v);
         int h = Integer.parseInt(m.group(1));
         int min = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
-        if (h > 23 || min > 59) throw new DocValidationException("'" + field + "' must be a time HH:mm, got '" + v + "'");
+        if (h > 23 || min > 59) throw DocValidationException.of("stms.field.not-a-time", "field", field, "value", v);
         return h * 60 + min;
     }
 
@@ -54,7 +54,7 @@ public final class Values {
 
     public static void requireLatLon(double lat, double lon) {
         if (lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-            throw new DocValidationException("latitude must be within ±90 and longitude within ±180");
+            throw DocValidationException.of("stms.location.out-of-range");
         }
     }
 }

@@ -9,7 +9,8 @@ fields:
   - { name: employee,         type: Link,     options: Employee, required: true, in-list: true, projected: true }
   - { name: employee_name,    type: Data,     read-only: true, in-list: true, pii: true }
   - { name: salary_component, type: Link,     options: SalaryComponent, required: true, in-list: true }
-  - { name: amount,           type: Currency, required: true, in-list: true }
+  - { name: currency,         type: CurrencyCode }
+  - { name: amount,           type: Currency, currency-field: currency, required: true, in-list: true }
   - { name: payroll_date,     type: Date,     required: true, in-list: true }
   - { name: month,            type: Data,     read-only: true, projected: true }   # yyyy-MM of payroll_date
   - { name: reason,           type: Data }
@@ -18,3 +19,16 @@ permissions:
   - { role: admin,      read: true, create: true, write: true, submit: true, cancel: true }
   - { role: hr,         read: true, create: true, write: true, submit: true, cancel: true }
   - { role: accountant, read: true }
+
+translations:
+  vi:
+    label: Lương bổ sung
+    fields:
+      employee: Nhân viên
+      employee_name: Tên nhân viên
+      salary_component: Thành phần lương
+      currency: Tiền tệ
+      amount: Số tiền
+      payroll_date: Ngày tính lương
+      month: Tháng
+      reason: Lý do

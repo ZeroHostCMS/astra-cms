@@ -1,6 +1,6 @@
 # Lộ trình
 
-**Đã xong** (xem [Chạy lát cắt mỏng ngay hôm nay](what-runs-today.vi.md)): tenancy với row-level security và guard fail-closed, lưu trữ JSONB zero-DDL kèm REST và Desk sinh tự động, projection materialised cho lọc khoảng, partition theo tháng (tuỳ chọn), vòng đời submittable, sổ cái append-only, overlay theo tenant, sandbox Wasm Tier 2, MCP server, worker CDC Rust với Sync-Aware LSN, Seata AT + TCC, Keycloak với SAML SSO và SCIM, lát mỏng Tier 1 với canary theo pod và tự rollback, luật giá là dữ liệu (Drools), hai kernel pod trên k3d.
+**Đã xong** (xem [Chạy lát cắt mỏng ngay hôm nay](what-runs-today.vi.md)): tenancy với row-level security và guard fail-closed, lưu trữ JSONB zero-DDL kèm REST và Desk sinh tự động, projection materialised cho lọc khoảng, partition theo tháng (tuỳ chọn), vòng đời submittable, sổ cái append-only, overlay theo tenant, [ngôn ngữ, múi giờ và tiền tệ theo tenant](internationalisation.vi.md), sandbox Wasm Tier 2, MCP server, worker CDC Rust với Sync-Aware LSN, Seata AT + TCC, Keycloak với SAML SSO và SCIM, lát mỏng Tier 1 với canary theo pod và tự rollback, luật giá là dữ liệu (Drools), hai kernel pod trên k3d.
 
 **Tiếp theo:** chữ ký và SBOM cho release, điều kiện quyền theo dòng, audit hash-chain, mã hoá trường, CDC streaming và agent ngoài các tool MCP. Các phase dưới đây sắp thứ tự cho toàn bộ nền tảng; phần tuân thủ là các **profile được bật dần theo thời gian**, không phải một deliverable duy nhất của Phase 5.
 

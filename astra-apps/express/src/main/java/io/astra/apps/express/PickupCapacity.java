@@ -27,14 +27,14 @@ public class PickupCapacity implements TccParticipant {
     @Override
     public void prepare(String branchId, String day, Map<String, Object> args) {
         if (counters.get("tcc-done:" + branchId) > 0) {
-            throw new DocValidationException("pickup reservation " + branchId + " was already cancelled"); // late try after rollback
+            throw DocValidationException.of("express.pickup.cancelled", "reservation", branchId); // late try after rollback
         }
         counters.add("tcc-try:" + branchId, 1, KEEP);
         long capacity = Math.round(Numbers.toDouble(args.get("capacity")));
         long reserved = counters.add(reservedKey(day), 1, KEEP);
         if (reserved + counters.get(bookedKey(day)) > capacity) {
             // The branch is registered, so Seata calls rollback, which gives this slot back.
-            throw new DocValidationException("no pickup slot left for " + day + " (capacity " + capacity + ")");
+            throw DocValidationException.of("express.pickup.full", "day", day, "capacity", capacity);
         }
     }
 

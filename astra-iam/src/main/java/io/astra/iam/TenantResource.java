@@ -2,6 +2,7 @@ package io.astra.iam;
 
 import io.astra.kernel.security.Memberships;
 import io.astra.kernel.tenant.WithoutTenant;
+import io.astra.spi.i18n.Message;
 import io.quarkus.security.Authenticated;
 import io.quarkus.security.identity.SecurityIdentity;
 import io.smallrye.common.annotation.RunOnVirtualThread;
@@ -64,7 +65,7 @@ public class TenantResource {
     @RolesAllowed(Memberships.PLATFORM_ADMIN)
     public Response create(CreateTenant body) {
         if (body == null || body.id() == null || !body.id().matches(TENANT_ID)) {
-            throw IamException.badRequest("id must match " + TENANT_ID);
+            throw IamException.badRequest(Message.of("iam.tenant.id-invalid", "pattern", TENANT_ID));
         }
         KeycloakDirectory.Tenant t = directory.createTenant(body.id(), body.name(), Boolean.TRUE.equals(body.publicSignup()));
         return Response.status(201).entity(t).build();
@@ -74,7 +75,7 @@ public class TenantResource {
     @Path("/{tenant}")
     @RolesAllowed(Memberships.PLATFORM_ADMIN)
     public KeycloakDirectory.Tenant update(@PathParam("tenant") String tenant, UpdateTenant body) {
-        if (body == null) throw IamException.badRequest("body required");
+        if (body == null) throw IamException.badRequest(Message.of("iam.body.required"));
         return directory.updateTenant(tenant, body.name(), body.publicSignup());
     }
 
@@ -82,11 +83,11 @@ public class TenantResource {
     @POST
     @Path("/{tenant}/join")
     public Map<String, Object> join(@PathParam("tenant") String tenant) {
-        KeycloakDirectory.Tenant t = directory.tenant(tenant).orElseThrow(() -> IamException.notFound("tenant " + tenant));
+        KeycloakDirectory.Tenant t = directory.tenant(tenant).orElseThrow(() -> IamException.notFound(Message.of("iam.tenant.not-found", "tenant", tenant)));
         String userId = identity.getPrincipal().getName();
         String role = directory.roleOf(tenant, userId).orElse(null);
         if (role == null) {
-            if (!t.publicSignup()) throw IamException.forbidden("tenant " + tenant + " does not allow public sign-up");
+            if (!t.publicSignup()) throw IamException.forbidden(Message.of("iam.tenant.signup-closed", "tenant", tenant));
             role = directory.selfJoinRole();
             directory.assignRole(tenant, userId, role);
         }
@@ -113,13 +114,13 @@ public class TenantResource {
     public Response addMember(@PathParam("tenant") String tenant, AddMember body) {
         requireTenantAdmin(tenant);
         if (body == null || body.username() == null || body.username().isBlank() || body.role() == null) {
-            throw IamException.badRequest("username and role are required");
+            throw IamException.badRequest(Message.of("iam.user.username-and-role-required"));
         }
         String userId = directory.findUserId(body.username()).orElse(null);
         boolean created = userId == null;
         if (created) {
             if (body.temporaryPassword() == null || body.temporaryPassword().isBlank()) {
-                throw IamException.badRequest("temporaryPassword is required to create a new user");
+                throw IamException.badRequest(Message.of("iam.user.password-required"));
             }
             userId = directory.createUser(new KeycloakDirectory.NewUser(body.username(), body.email(),
                     body.firstName(), body.lastName(), body.temporaryPassword()));
@@ -133,9 +134,9 @@ public class TenantResource {
     public KeycloakDirectory.Member changeRole(@PathParam("tenant") String tenant, @PathParam("userId") String userId,
                                                ChangeRole body) {
         requireTenantAdmin(tenant);
-        if (body == null || body.role() == null) throw IamException.badRequest("role is required");
+        if (body == null || body.role() == null) throw IamException.badRequest(Message.of("iam.role.required"));
         if (directory.roleOf(tenant, userId).isEmpty()) {
-            throw IamException.notFound("user " + userId + " is not a member of " + tenant);
+            throw IamException.notFound(Message.of("iam.member.not-found", "user", userId, "tenant", tenant));
         }
         directory.assignRole(tenant, userId, body.role());
         return member(tenant, userId);
@@ -151,13 +152,13 @@ public class TenantResource {
 
     private KeycloakDirectory.Member member(String tenant, String userId) {
         return directory.members(tenant).stream().filter(x -> x.userId().equals(userId)).findFirst()
-                .orElseThrow(() -> IamException.notFound("user " + userId));
+                .orElseThrow(() -> IamException.notFound(Message.of("iam.user.not-found", "user", userId)));
     }
 
     private void requireTenantAdmin(String tenant) {
         Memberships m = Memberships.of(identity);
         if (!m.platformAdmin() && !m.roles(tenant).contains(KeycloakDirectory.ADMIN_ROLE)) {
-            throw IamException.forbidden("tenant admin role required for " + tenant);
+            throw IamException.forbidden(Message.of("iam.tenant.admin-required", "tenant", tenant));
         }
     }
 }

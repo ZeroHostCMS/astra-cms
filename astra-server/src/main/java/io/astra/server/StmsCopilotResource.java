@@ -2,19 +2,21 @@ package io.astra.server;
 
 import io.astra.ai.AppToolInvoker;
 import io.astra.ai.PiiMasking;
+import io.astra.doctype.api.DocView;
 import io.astra.doctype.permission.DocPermissions;
 import io.astra.doctype.permission.DocPermissions.Action;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.sync.SyncAwareLsnFilter;
 import io.astra.kernel.tenant.TenantRequest;
+import io.astra.kernel.tenant.TenantScope;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
-import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
-import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -43,6 +45,8 @@ public class StmsCopilotResource {
 
     @Inject AppToolInvoker tools;
     @Inject TenantRequest tenant;
+    @Inject TenantScope scope;
+    @Inject DocView view;
     @Inject DocumentStore store;
     @Inject DocPermissions permissions;
     @Inject PiiMasking pii;
@@ -51,7 +55,7 @@ public class StmsCopilotResource {
     @POST
     @Path("/copilot")
     public Response copilot(Map<String, Object> body) {
-        if (body == null) throw new DocValidationException("body must be {\"plan\": …, \"instruction\": …}");
+        if (body == null) throw DocValidationException.of("stms.copilot.body-required");
         String plan = text(body, "plan");
         String instruction = text(body, "instruction");
         tools.authorize(COPILOT_TOOL);   // 403 before revealing whether the plan exists
@@ -72,31 +76,30 @@ public class StmsCopilotResource {
         permissions.require(PLAN, tenant.roles(), Action.READ);
         permissions.require(EVENT, tenant.roles(), Action.READ);
         requirePlan(name);
-        return TenantContext.call(tenant.tenantId(),
-                () -> pii.mask(store.list(EVENT, Map.of("plan", name), 200, 0).stream().map(StmsCopilotResource::doc).toList()));
+        return scope.call(
+                () -> pii.mask(store.list(EVENT, Map.of("plan", name), 200, 0).stream().map(this::doc).toList()));
     }
 
     /** A plan of another tenant is invisible here (row-level security), so it is a 404 like a plan that never existed. */
     private void requirePlan(String name) {
-        boolean exists = TenantContext.call(tenant.tenantId(), () -> store.get(PLAN, name).isPresent());
+        boolean exists = scope.call(() -> store.get(PLAN, name).isPresent());
         if (!exists) {
-            throw new NotFoundException(Response.status(404)
-                    .entity(Map.of("error", "dispatch plan " + name + " not found")).type(MediaType.APPLICATION_JSON).build());
+            throw new LocalizedException(404, Message.of("stms.plan.not-found", "plan", name));
         }
     }
 
     private static String text(Map<String, Object> body, String key) {
-        if (!(body.get(key) instanceof String s) || s.isBlank()) throw new DocValidationException("'" + key + "' is required (text)");
+        if (!(body.get(key) instanceof String s) || s.isBlank()) throw DocValidationException.of("stms.copilot.text-required", "field", key);
         return s.strip();
     }
 
-    private static Map<String, Object> doc(Document d) {
+    private Map<String, Object> doc(Document d) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("doctype", d.doctype());
         m.put("name", d.name());
         m.put("owner", d.owner());
-        m.put("createdAt", String.valueOf(d.createdAt()));
-        m.put("data", d.data());
+        m.put("createdAt", String.valueOf(DocView.time(d.createdAt())));
+        m.put("data", view.data(d));
         return m;
     }
 }

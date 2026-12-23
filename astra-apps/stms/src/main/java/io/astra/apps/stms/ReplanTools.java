@@ -122,10 +122,9 @@ public final class ReplanTools {
             String planName = Values.text(args, "plan");
             String plate = Values.text(args, "vehicle");
             Document plan = replanner.draftPlan(planName);
-            Document vehicle = docs.get("Vehicle", plate).orElseThrow(() -> new DocValidationException("vehicle " + plate + " not found"));
+            Document vehicle = docs.get("Vehicle", plate).orElseThrow(() -> DocValidationException.of("stms.vehicle.not-found", "vehicle", plate));
             if (!plan.getString("hub").equals(vehicle.getString("depot_hub"))) {
-                throw new DocValidationException("vehicle " + plate + " belongs to hub " + vehicle.getString("depot_hub")
-                        + ", not " + plan.getString("hub"));
+                throw DocValidationException.of("stms.vehicle.other-hub", "vehicle", plate, "actual", vehicle.getString("depot_hub"), "expected", plan.getString("hub"));
             }
             Set<String> off = new LinkedHashSet<>(DispatchProblems.unavailable(plan));
             off.add(plate);
@@ -258,9 +257,9 @@ public final class ReplanTools {
             String planName = Values.text(args, "plan");
             Document plan = replanner.draftPlan(planName);
             String stopName = Values.text(args, "stop");
-            Document stop = docs.get("DeliveryStop", stopName).orElseThrow(() -> new DocValidationException("stop " + stopName + " not found"));
+            Document stop = docs.get("DeliveryStop", stopName).orElseThrow(() -> DocValidationException.of("stms.stop.not-found", "stop", stopName));
             if (!plan.getString("hub").equals(stop.getString("hub")) || !plan.getString("plan_date").equals(stop.getString("plan_date"))) {
-                throw new DocValidationException("stop " + stopName + " is not part of plan " + planName);
+                throw DocValidationException.of("stms.stop.other-plan", "stop", stopName, "plan", planName);
             }
             String from = Values.clock(Values.minutes(Values.text(args, "window_from"), "window_from"));
             String to = Values.clock(Values.minutes(Values.text(args, "window_to"), "window_to"));
@@ -307,7 +306,7 @@ public final class ReplanTools {
                     any = true;
                 }
             }
-            if (!any) throw new DocValidationException("give at least one of distance, priority, balance");
+            if (!any) throw DocValidationException.of("stms.weights.none-given");
             return replanner.replan(planName, "Weights", Map.of("weights", weights), Map.of("weights", weights));
         }
     }

@@ -2,6 +2,8 @@ package io.astra.doctype.registry;
 
 import io.astra.kernel.app.AppRegistry;
 import io.astra.spi.doctype.DocTypeDefinition;
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
@@ -50,7 +52,7 @@ public class DocTypeRegistry {
         return owners.entrySet().stream().filter(e -> e.getValue().equals(appId)).map(Map.Entry::getKey).toList();
     }
 
-    public static class DocTypeNotFoundException extends RuntimeException {
-        public DocTypeNotFoundException(String name) { super("Unknown DocType: " + name); }
+    public static class DocTypeNotFoundException extends LocalizedException {
+        public DocTypeNotFoundException(String name) { super(404, Message.of("doctype.unknown", "doctype", name)); }
     }
 }

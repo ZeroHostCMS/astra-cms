@@ -46,6 +46,7 @@ Những gì demo kiểm chứng, tất cả từ code thật trong repository n�
 | Desk UI sinh từ metadata DocType, có API inspector và màn hình so sánh hai tenant | `astra-server` `META-INF/resources/desk` |
 | Sổ cái append-only (chặn bằng trigger), phân vùng theo tháng, bút toán kép cân, bút toán đảo; maker/checker (phân tách nhiệm vụ) khi submit | `V3__ledger.sql`, `LedgerStore`, SPI `GeneralLedger`, `DocPermissions` |
 | Overlay DocType theo tenant, áp dụng lúc chạy, không cần restart | `Overlays`, `DocTypeOverlays`, `tenants/*/overlays` |
+| Ngôn ngữ, múi giờ và tiền tệ theo tenant: lỗi có mã ổn định, bằng tiếng Anh và tiếng Việt theo `Accept-Language`, nhãn DocType và nội dung được dịch, ngày nghiệp vụ theo múi giờ của tenant, số tiền có mã ISO 4217, tỷ giá, và sổ cái giữ cả số tiền giao dịch lẫn số tiền gốc ([hướng dẫn](internationalisation.vi.md)) | `Catalog`, `LocaleResolverFilter`, `TenantSettingsService`, `BusinessClock`, `ExchangeRateService`, `LedgerStore`, `V9__ledger_currency.sql` |
 | Sandbox Tier 2: WebAssembly của tenant (viết bằng Rust) chạy trên Chicory, giới hạn bộ nhớ và thời gian | `astra-plugin-host`, `astra-apps/express/wasm` |
 | MCP server (Streamable HTTP) dùng token, tenant và quyền của người gọi; che trường `pii`; tool do app đóng góp | `astra-ai`, SPI `McpTool` |
 | Worker CDC bằng Rust giải mã `pgoutput` vào bảng replica; Sync-Aware LSN (`X-Tx-LSN`, `X-Required-LSN` → `202 Sync Pending`) | `astra-cdc-rust`, `SyncAwareLsnFilter`, `ReplicaResource` |

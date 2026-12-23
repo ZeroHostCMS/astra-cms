@@ -95,7 +95,7 @@ public class ProjectionIndexer {
                              + "JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = ?")) {
             for (FieldDefinition f : def.fields()) {
                 if (!f.projected()) continue;
-                String name = f.materialised() ? MaterialisedProjections.indexName(table, f.name()) : indexName(table, f.name());
+                String name = f.materialised() ? MaterialisedProjections.indexName(table, f.name(), f.type()) : indexName(table, f.name());
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("field", f.name());
                 row.put("kind", f.materialised() ? "materialised" : "expression");

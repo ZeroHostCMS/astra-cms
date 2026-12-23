@@ -57,4 +57,13 @@ class MockLlmClientTest {
         assertTrue(llm.toolCalls("Thêm đơn gấp ở chỗ không có trong danh bạ", ctx).isEmpty());
         assertTrue(llm.simulated());
     }
+
+    @Test
+    void readsTheSameRequestInEnglish() {
+        List<ToolCall> calls = llm.toolCalls("Vehicle 51C-12345 broke down in Thủ Đức, move its orders, prioritise VIP customers before 10h", ctx);
+        assertEquals(List.of("stms_vehicle_unavailable", "stms_set_weights", "stms_explain_plan"), names(calls));
+        assertEquals("10:00", calls.get(2).input().get("priority_deadline"));
+        List<ToolCall> traffic = llm.toolCalls("Congestion at Bến Thành, 3 times slower", ctx);
+        assertEquals(3.0, traffic.getFirst().input().get("factor"));
+    }
 }

@@ -3,6 +3,8 @@ package io.astra.apps.express;
 import io.astra.spi.ai.McpTool;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -32,7 +34,7 @@ public class TrackWaybillTool implements McpTool {
 
     @Override public Object call(Map<String, Object> arguments) {
         String name = String.valueOf(arguments.get("waybill"));
-        Document waybill = docs.get("Waybill", name).orElseThrow(() -> new IllegalArgumentException("waybill " + name + " not found"));
+        Document waybill = docs.get("Waybill", name).orElseThrow(() -> new InvalidArgumentException(Message.of("express.waybill.not-found", "waybill", name)));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("waybill", doc(waybill));
         docs.get("CustomerOrder", waybill.getString("order")).ifPresent(o -> out.put("order", doc(o)));

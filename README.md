@@ -130,6 +130,7 @@ The target design, section by section: [docs/blueprint](docs/blueprint/README.md
 | [What runs today](docs/what-runs-today.md) | Commands, mechanisms and where each one lives in the code |
 | [Tour](docs/tour.md) | The one demo video, with commands and limits for each chapter |
 | [Plugin tiers guide](docs/plugin-tiers.md) | Where to start on the plugin tiers, the release path and price rules |
+| [Languages, time zones and currencies](docs/internationalisation.md) | Per-tenant language, business dates, currencies and the two-currency ledger |
 | [Blueprint](docs/blueprint/README.md) | Target design: DocType engine, plugins, compatibility, tenancy, compliance, AI |
 | [Roadmap](docs/roadmap.md) | Phases and what comes next |
 | [Documentation site](https://docfolk.sagozen.digital/astra-cms/en/overview) | The same material as a browsable site |

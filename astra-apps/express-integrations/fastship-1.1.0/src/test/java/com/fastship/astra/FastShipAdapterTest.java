@@ -1,6 +1,8 @@
 package com.fastship.astra;
 
 import io.astra.spi.app.PluginContext;
+import io.astra.spi.i18n.Catalog;
+import io.astra.spi.i18n.Messages;
 import io.astra.spi.integration.CapabilityDeniedException;
 import io.astra.spi.integration.PartnerHttp;
 import org.junit.jupiter.api.Test;
@@ -39,6 +41,7 @@ class FastShipAdapterTest {
         FakeContext(String answer) { this.answer = answer; }
         @Override public String identity() { return "test@0"; }
         @Override public Map<String, String> config() { return Map.of(); }
+        @Override public Messages messages() { return Catalog.installed()::format; }
         @Override public System.Logger log() { return System.getLogger("test"); }
         @Override public PartnerHttp http() {
             return new PartnerHttp() {

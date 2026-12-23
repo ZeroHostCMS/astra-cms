@@ -13,7 +13,10 @@ import io.astra.spi.doc.DocumentService;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.FieldDefinition;
 import io.astra.spi.doctype.FieldType;
+import io.astra.spi.i18n.Message;
 import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.tenant.TenantProfile;
+import io.astra.spi.time.BusinessClock;
 import io.quarkus.arc.Arc;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
@@ -57,6 +60,8 @@ public class DocumentStore implements DocumentService {
     @Inject SeriesService series;
     @Inject DocPermissions permissions;
     @Inject MaterialisedProjections materialised;
+    @Inject TenantProfile profile;
+    @Inject BusinessClock clock;
 
     /**
      * Lists documents, newest first. {@code filters} match declared fields by equality (the generated
@@ -120,7 +125,8 @@ public class DocumentStore implements DocumentService {
      * One filter: {@code field=value} (equality) or {@code field__gt|__gte|__lt|__lte=value} (range).
      * <ul>
      *   <li>{@code docstatus}: equality on the core column.</li>
-     *   <li>{@code created_at}, {@code modified_at}: any comparison on the core columns (ISO date or date-time).</li>
+     *   <li>{@code created_at}, {@code modified_at}: any comparison on the core columns (ISO date or date-time;
+     *       without an offset, the tenant's local time).</li>
      *   <li>A materialised field ({@code projected: materialised}): any comparison on its typed column, which an
      *       index serves under row-level security; until existing rows are backfilled, the same comparison on the
      *       value computed from {@code data}, so results are complete either way.</li>
@@ -138,35 +144,49 @@ public class DocumentStore implements DocumentService {
         }
         switch (name) {
             case "docstatus" -> {
-                if (!op.equals("=")) throw new DocValidationException("filter 'docstatus' supports equality only");
+                if (!op.equals("=")) throw DocValidationException.of("doctype.filter.docstatus-equality");
                 sql.append(" AND docstatus = ?");
                 params.add(parseDocstatus(value));
             }
             case "created_at", "modified_at" -> {
                 sql.append(" AND ").append(name).append(' ').append(op).append(" ?");
                 try {
-                    params.add(MaterialisedProjections.parseInstant(value.trim()));
+                    params.add(Datetimes.parse(value, clock.zone()));
                 } catch (RuntimeException e) {
-                    throw new DocValidationException("filter on '" + name + "' must be an ISO date or date-time, not '" + value + "'");
+                    throw DocValidationException.of("doctype.filter.not-a-date", "field", name, "value", value);
                 }
             }
             default -> {
                 String fieldName = name;
                 FieldDefinition field = def.field(fieldName)
-                        .orElseThrow(() -> new DocValidationException("unknown filter '" + key + "' for DocType " + def.name()));
+                        .orElseThrow(() -> DocValidationException.of("doctype.filter.unknown", "field", key, "doctype", def.name()));
                 Optional<MaterialisedProjections.Column> column = field.materialised()
                         ? materialised.column(table, fieldName) : Optional.empty();
                 if (column.isPresent()) {
                     MaterialisedProjections.Column c = column.get();
                     sql.append(" AND ").append(materialised.ready(c) ? c.name() : "(" + c.expression("data") + ")")
                             .append(' ').append(op).append(" ?");
-                    params.add(c.parse(value));
+                    params.add(c.parse(value, clock::zone));
+                } else if (op.equals("=") && field.type() == FieldType.DATETIME) {
+                    // Stored as written with an offset; text from before that rule matches only as it was written.
+                    String e = ProjectionIndexer.expression(field);
+                    sql.append(" AND (").append(e).append(" = ? OR ").append(e).append(" = ?)");
+                    try {
+                        params.add(Datetimes.text(Datetimes.parse(value, clock.zone())));
+                    } catch (java.time.DateTimeException notADate) {
+                        throw DocValidationException.of("doctype.filter.not-a-date", "field", fieldName, "value", value);
+                    }
+                    params.add(value);
+                } else if (op.equals("=") && field.type() == FieldType.CURRENCY_CODE && value.equals(profile.baseCurrency().getCurrencyCode())) {
+                    // A document that names no currency is in the base one, and is shown so.
+                    String e = ProjectionIndexer.expression(field);
+                    sql.append(" AND (").append(e).append(" = ? OR ").append(e).append(" IS NULL OR ").append(e).append(" = '')");
+                    params.add(value);
                 } else if (op.equals("=")) {
                     sql.append(" AND ").append(ProjectionIndexer.expression(field)).append(" = ?");
                     params.add(value);
                 } else {
-                    throw new DocValidationException("range filter on '" + fieldName + "' needs the field to be declared "
-                            + "projected: materialised (Currency, Int, Float, Date, Datetime, Check)");
+                    throw DocValidationException.of("doctype.filter.range-unsupported", "field", fieldName);
                 }
             }
         }
@@ -198,22 +218,33 @@ public class DocumentStore implements DocumentService {
 
     @Override
     public Document insert(String doctype, Map<String, Object> data, String owner) {
+        return insert(doctype, data, owner, null);
+    }
+
+    /** Creates a document whose translatable fields are written in {@code contentLanguage} (null: the tenant's default). */
+    public Document insert(String doctype, Map<String, Object> data, String owner, String contentLanguage) {
         DocTypeDefinition def = overlays.effective(doctype);
-        DocumentValidator.rejectReadOnly(def, data);
-        return inTenantTx(conn -> persistNew(conn, def, new Document(doctype, data).owner(owner)));
+        ContentTranslations.Input input = ContentTranslations.split(def, data, contentLanguage, profile);
+        ContentTranslations.fillDefaults(input);
+        DocumentValidator.rejectReadOnly(def, input.data());
+        Datetimes.normalise(def, input.data(), clock::zone);
+        Document doc = new Document(doctype, input.data()).owner(owner);
+        ContentTranslations.merge(doc, input.texts());
+        return inTenantTx(conn -> persistNew(conn, def, doc));
     }
 
     @Override
     public Optional<Document> update(String doctype, String name, Map<String, Object> patch) {
-        return update(doctype, name, patch, existing -> { });
+        return update(doctype, name, patch, null, existing -> { });
     }
 
     /**
      * Updates a draft; {@code check} sees the stored document before anything changes (the REST resource
      * evaluates write permission, including if-owner rules, there). Reading, checking and writing happen in
      * one transaction, so a request costs one round of tenant binding and one read, not two.
+     * Translatable fields in the patch are in {@code contentLanguage} (null: the tenant's default).
      */
-    public Optional<Document> update(String doctype, String name, Map<String, Object> patch,
+    public Optional<Document> update(String doctype, String name, Map<String, Object> patch, String contentLanguage,
                                      java.util.function.Consumer<Document> check) {
         DocTypeDefinition def = overlays.effective(doctype);
         return inTenantTx(conn -> {
@@ -221,10 +252,13 @@ public class DocumentStore implements DocumentService {
             if (existing.isEmpty()) return Optional.empty();
             Document doc = existing.get();
             check.accept(doc);
-            DocumentValidator.rejectReadOnly(def, patch);
+            ContentTranslations.Input input = ContentTranslations.split(def, patch, contentLanguage, profile);
+            DocumentValidator.rejectReadOnly(def, input.data());
+            Datetimes.normalise(def, input.data(), clock::zone);
             requireDraft(doc);
-            patch.forEach(doc::set);
-            DocumentValidator.applyDefaultsAndValidate(def, doc);
+            input.data().forEach(doc::set);
+            ContentTranslations.merge(doc, input.texts());
+            DocumentValidator.applyDefaultsAndValidate(def, doc, profile::baseCurrency);
             hooks.beforeSave(doc);
             validateLinks(conn, def, doc);
             Document saved = write(conn, doc, doc.docstatus());
@@ -248,7 +282,7 @@ public class DocumentStore implements DocumentService {
             requireDraft(doc);
             requireCaller(doc, Action.SUBMIT);
             hooks.onSubmit(doc);
-            DocumentValidator.applyDefaultsAndValidate(def, doc);
+            DocumentValidator.applyDefaultsAndValidate(def, doc, profile::baseCurrency);
             validateLinks(conn, def, doc);
             return Optional.of(write(conn, doc, 1));
         }));
@@ -265,7 +299,7 @@ public class DocumentStore implements DocumentService {
             Optional<Document> existing = get(doctype, name);
             if (existing.isEmpty()) return Optional.empty();
             Document doc = existing.get();
-            if (doc.docstatus() != 1) throw new DocValidationException("only submitted documents can be cancelled");
+            if (doc.docstatus() != 1) throw DocValidationException.of("doc.cancel.not-submitted");
             requireCaller(doc, Action.CANCEL);
             hooks.onCancel(doc);
             return Optional.of(write(conn, doc, 2));
@@ -277,7 +311,7 @@ public class DocumentStore implements DocumentService {
         DocTypeDefinition def = overlays.effective(doctype);
         for (String f : fields.keySet()) {
             if (def.field(f).filter(FieldDefinition::readOnly).isEmpty()) {
-                throw new DocValidationException("field '" + f + "' of " + doctype + " is not a read-only system field");
+                throw DocValidationException.of("doctype.field.not-system", "field", f, "doctype", doctype);
             }
         }
         String table = DocTables.of(def);
@@ -316,13 +350,13 @@ public class DocumentStore implements DocumentService {
             Optional<Document> existing = get(doctype, name);
             if (existing.isEmpty()) return Optional.empty();
             Document cancelled = existing.get();
-            if (cancelled.docstatus() != 2) throw new DocValidationException("only cancelled documents can be amended");
+            if (cancelled.docstatus() != 2) throw DocValidationException.of("doc.amend.not-cancelled");
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT name FROM " + DocTables.of(def) + " WHERE doctype = ? AND amended_from = ?")) {
                 ps.setString(1, doctype);
                 ps.setString(2, name);
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) throw new DocValidationException(name + " was already amended as " + rs.getString(1));
+                    if (rs.next()) throw DocValidationException.of("doc.amend.already", "name", name, "amendment", rs.getString(1));
                 }
             }
             // Read-only fields belong to the kernel and hooks; the new revision recomputes them.
@@ -330,12 +364,14 @@ public class DocumentStore implements DocumentService {
             def.fields().stream().filter(FieldDefinition::readOnly).forEach(f -> copy.remove(f.name()));
             Document draft = new Document(doctype, copy).owner(owner)
                     .name(amendedName(cancelled)).amendedFrom(name);
+            def.fields().stream().filter(FieldDefinition::readOnly).forEach(f -> ContentTranslations.forget(draft, f.name()));
             return Optional.of(persistNew(conn, def, draft));
         });
     }
 
     private Document persistNew(Connection conn, DocTypeDefinition def, Document doc) throws SQLException {
-        DocumentValidator.applyDefaultsAndValidate(def, doc);
+        withCurrencies(doc);
+        DocumentValidator.applyDefaultsAndValidate(def, doc, profile::baseCurrency);
         hooks.beforeSave(doc);
         validateLinks(conn, def, doc);
         String table = DocTables.of(def);
@@ -360,7 +396,7 @@ public class DocumentStore implements DocumentService {
             }
         } catch (SQLException e) {
             if ("23505".equals(e.getSQLState())) {
-                throw new DocValidationException(doc.doctype() + " '" + doc.name() + "' already exists");
+                throw DocValidationException.of("doc.already-exists", "doctype", doc.doctype(), "name", doc.name());
             }
             throw e;
         }
@@ -370,7 +406,8 @@ public class DocumentStore implements DocumentService {
      * For a month-partitioned DocType named by a dated series, the earliest {@code created_at} its document can have:
      * a name is issued when the document is created (amendments later still), so nothing named on day D was created
      * before D. Given to PostgreSQL as {@code created_at >= ?}, it skips every older month's partition, so a lookup
-     * by name reads one or two partitions instead of all. One day of margin covers the JVM's time zone.
+     * by name reads one or two partitions instead of all. The name is dated in
+     * the tenant's time zone, at most 14 hours ahead of UTC, so one day of margin covers every zone.
      */
     static Optional<java.time.OffsetDateTime> createdNotBefore(DocTypeDefinition def, String name) {
         if (!def.partitionedByMonth() || !def.naming().bySeries()) return Optional.empty();
@@ -395,7 +432,7 @@ public class DocumentStore implements DocumentService {
             ps.setString(5, doc.name());
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
-                if (rs.getBoolean(2)) throw new DocValidationException(doc.doctype() + " '" + doc.name() + "' already exists");
+                if (rs.getBoolean(2)) throw DocValidationException.of("doc.already-exists", "doctype", doc.doctype(), "name", doc.name());
             }
         }
     }
@@ -415,7 +452,7 @@ public class DocumentStore implements DocumentService {
             ps.setInt(5, doc.version());
             if (notBefore.isPresent()) ps.setObject(6, notBefore.get());
             try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) throw new DocValidationException("concurrent modification of " + doc.doctype() + "/" + doc.name());
+                if (!rs.next()) throw DocValidationException.of("doc.concurrent-modification", "doctype", doc.doctype(), "name", doc.name());
                 return read(rs);
             }
         }
@@ -498,26 +535,26 @@ public class DocumentStore implements DocumentService {
                 while (rs.next()) found.add(rs.getString(1) + '\u0000' + rs.getString(2));
             }
         }
-        List<String> errors = new ArrayList<>();
+        List<Message> errors = new ArrayList<>();
         for (int i = 0; i < links.size(); i++) {
             String target = links.get(i).options().getFirst();
             if (!found.contains(target + '\u0000' + targets.get(i))) {
-                errors.add("field '" + links.get(i).name() + "': " + target + " '" + targets.get(i) + "' not found");
+                errors.add(Message.of("doc.link.not-found", "field", links.get(i).name(), "doctype", target, "target", targets.get(i)));
             }
         }
-        if (!errors.isEmpty()) throw new DocValidationException(errors);
+        if (!errors.isEmpty()) throw DocValidationException.of(errors);
     }
 
     /** Fails with a validation error when the DocType has no submit lifecycle. */
     public DocTypeDefinition requireSubmittable(String doctype) {
         DocTypeDefinition def = overlays.effective(doctype);
-        if (!def.submittable()) throw new DocValidationException("DocType " + doctype + " is not submittable");
+        if (!def.submittable()) throw DocValidationException.of("doctype.not-submittable", "doctype", doctype);
         return def;
     }
 
     private static void requireDraft(Document doc) {
-        if (doc.docstatus() == 1) throw new DocValidationException("submitted documents are immutable; cancel and amend instead");
-        if (doc.docstatus() == 2) throw new DocValidationException("cancelled documents are immutable; amend instead");
+        if (doc.docstatus() == 1) throw DocValidationException.of("doc.submitted-immutable");
+        if (doc.docstatus() == 2) throw DocValidationException.of("doc.cancelled-immutable");
     }
 
     private static String amendedName(Document cancelled) {
@@ -531,14 +568,14 @@ public class DocumentStore implements DocumentService {
     private static int parseDocstatus(String v) {
         return switch (v) {
             case "0", "1", "2" -> Integer.parseInt(v);
-            default -> throw new DocValidationException("filter 'docstatus' must be 0, 1 or 2");
+            default -> throw DocValidationException.of("doctype.filter.docstatus-value");
         };
     }
 
     private String assignName(Connection conn, DocTypeDefinition def, Document doc) throws SQLException {
         if (def.naming().byField()) {
             String v = doc.getString(def.naming().field());
-            if (v == null || v.isBlank()) throw new DocValidationException("naming field '" + def.naming().field() + "' is empty");
+            if (v == null || v.isBlank()) throw DocValidationException.of("doctype.naming.empty", "field", def.naming().field());
             return v;
         }
         if (def.naming().bySeries()) return series.next(conn, def.naming().series(), def.naming().gapless());
@@ -549,14 +586,14 @@ public class DocumentStore implements DocumentService {
         try {
             return json.writeValueAsString(data);
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-            throw new DocValidationException("document data is not serialisable: " + e.getOriginalMessage());
+            throw DocValidationException.of("doc.not-serialisable", "cause", e.getOriginalMessage());
         }
     }
 
     private Document read(ResultSet rs) throws SQLException {
         try {
             Map<String, Object> data = json.readValue(rs.getString("data"), MAP);
-            return new Document(rs.getString("doctype"), data)
+            return withCurrencies(new Document(rs.getString("doctype"), data))
                     .name(rs.getString("name"))
                     .docstatus(rs.getInt("docstatus"))
                     .owner(rs.getString("owner"))
@@ -567,6 +604,11 @@ public class DocumentStore implements DocumentService {
         } catch (java.io.IOException e) {
             throw new SQLException("corrupt JSONB payload", e);
         }
+    }
+
+    /** Lets hooks read amounts as money: the DocType says where a field's currency comes from. */
+    private Document withCurrencies(Document doc) {
+        return doc.currencies(field -> overlays.effective(doc.doctype()).currencyOf(field, doc.data(), profile::baseCurrency));
     }
 
     private <T> T inTenantTx(TenantTransactions.SqlWork<T> work) {

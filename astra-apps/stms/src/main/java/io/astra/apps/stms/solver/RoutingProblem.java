@@ -1,5 +1,8 @@
 package io.astra.apps.stms.solver;
 
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.Message;
+
 import java.util.List;
 import java.util.Map;
 
@@ -45,7 +48,7 @@ public record RoutingProblem(Depot depot, List<VehicleSpec> vehicles, List<StopS
         public static final Weights DEFAULT = new Weights(1, 20, 0);
 
         public Weights {
-            if (distance < 0 || priority < 0 || balance < 0) throw new IllegalArgumentException("weights cannot be negative");
+            if (distance < 0 || priority < 0 || balance < 0) throw new InvalidArgumentException(Message.of("stms.weights.negative"));
         }
 
         public Map<String, Object> toMap() {

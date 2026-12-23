@@ -25,3 +25,19 @@ permissions:
   - { role: accountant,  read: true, write: true }
   - { role: care,        read: true, write: true }
   - { role: release-bot, read: true }
+
+translations:
+  vi:
+    label: Cảnh báo vận hành
+    fields:
+      kind: { label: Loại, options: { Weight mismatch: Lệch khối lượng, COD payout: Chi trả COD, Failed delivery: Giao thất bại } }
+      severity: Mức độ
+      reason: Lý do
+      detail: Chi tiết
+      ref_doctype: Loại chứng từ
+      ref_name: Chứng từ
+      assigned_role: { label: Giao cho, options: { ops: Vận hành, accountant: Kế toán, care: Chăm sóc khách hàng } }
+      status: { label: Trạng thái, options: { Open: Mở, Acknowledged: Đã nhận, Dismissed: Bỏ qua } }
+      note: Ghi chú
+      raised_by: Phát hiện bởi
+      release: Bản phát hành

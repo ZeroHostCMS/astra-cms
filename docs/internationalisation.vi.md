@@ -1,0 +1,158 @@
+# Ngôn ngữ, múi giờ và tiền tệ
+
+<p><a href="internationalisation.md">English</a> · <b>Tiếng Việt</b></p>
+
+Một bản triển khai phục vụ nhiều tenant nói ngôn ngữ khác nhau, ở múi giờ khác nhau và ghi sổ bằng tiền tệ khác nhau. Trang này mô tả phần đang chạy và các giới hạn của nó. Giao diện của chính Desk chưa được dịch.
+
+## Thiết lập của tenant
+
+Mỗi tenant có tối đa một chứng từ `TenantSettings`, do admin của tenant ghi. Khi chưa có, các giá trị mặc định dưới đây được dùng.
+
+| Trường | Ý nghĩa | Mặc định |
+| --- | --- | --- |
+| `default_locale` | Ngôn ngữ trả lời khi người gọi không yêu cầu, và ngôn ngữ của các giá trị trong `data` | `en` |
+| `locales` | Các ngôn ngữ tenant cung cấp, ví dụ `["vi", "en"]` | Các ngôn ngữ của nền tảng: `en` và `vi` |
+| `time_zone` | Múi giờ IANA quyết định ngày nghiệp vụ của tenant | `astra.tenancy.default-time-zone` (`UTC`) |
+| `base_currency` | Mã ISO 4217 của tiền tệ dùng để ghi sổ cái | `astra.tenancy.default-currency` (`VND`) |
+
+```bash
+curl -X POST "$BASE/api/doc/TenantSettings" -H "Authorization: Bearer $TOKEN" -H "X-Astra-Tenant: hanoi-express" \
+  -H "Content-Type: application/json" \
+  -d '{"default_locale":"vi","time_zone":"Asia/Ho_Chi_Minh","base_currency":"VND"}'
+```
+
+Hai thiết lập bị khóa khi đã có dữ liệu phụ thuộc vào chúng. `base_currency` không đổi được sau bút toán đầu tiên (`tenant.currency.in-use`), và `default_locale` không đổi được sau khi có chứng từ được dịch (`tenant.locale.in-use`).
+
+## Ngôn ngữ
+
+### Cách chọn ngôn ngữ
+
+1. `Accept-Language`, so với các ngôn ngữ tenant cung cấp (`vi-VN` khớp `vi`).
+2. `default_locale` của tenant.
+3. Tiếng Anh, với yêu cầu không có tenant.
+
+Header sai cú pháp được bỏ qua. Câu trả lời cho biết ngôn ngữ của nó qua `Content-Language`, và kèm `Vary: Accept-Language, X-Astra-Timezone`.
+
+### Lỗi
+
+Câu thông báo dành cho người đọc và đổi theo ngôn ngữ. `code` và `params` dành cho chương trình và không bao giờ đổi.
+
+```json
+{ "error": "không có tỷ giá …", "code": "money.rate.missing", "params": { "from": "USD", "to": "VND", "date": "2026-12-23" } }
+```
+
+Chứng từ bị từ chối (HTTP 422) giữ dạng cũ và có thêm `details`:
+
+```json
+{
+  "error": "validation",
+  "code": "validation.failed",
+  "errors": ["field 'title' is required"],
+  "details": [{ "code": "doctype.field.required", "field": "title", "message": "field 'title' is required" }]
+}
+```
+
+Hãy so theo `code`, đừng so theo câu. Hai câu trả lời đến từ framework, trước khi code của Astra chạy, nên không có mã: 401 khi thiếu token hợp lệ, và 404 với URL không tồn tại.
+
+### Thông báo trong code
+
+Mỗi câu nằm trong `META-INF/astra/i18n/messages.properties` (tiếng Anh, bản gốc) và `messages_vi.properties` của module sở hữu nó. `Catalog` đọc tất cả khi khởi động; hai module dùng trùng mã thì server không khởi động.
+
+```java
+throw DocValidationException.of("money.rate.missing", "from", "USD", "to", "VND", "date", date);
+```
+
+Tham số có tên: `{field}`, `{n,number}`, `{day,date}`. `MessageCatalogCompletenessTest` báo lỗi khi một mã thiếu bản dịch hoặc khi tham số giữa hai ngôn ngữ khác nhau. Để thêm một ngôn ngữ cho nền tảng, thêm `messages_<locale>.properties` vào mọi module và thêm ngôn ngữ đó vào `Catalog.SYSTEM_LOCALES`.
+
+### Nhãn của DocType
+
+DocType mang theo bản dịch của chính nó. Giá trị lưu trữ giữ nguyên: Select lưu `Published` ở mọi ngôn ngữ, chỉ nhãn thay đổi.
+
+```yaml
+translations:
+  vi:
+    label: Bài viết
+    fields:  { title: Tiêu đề }
+    options: { status: { Published: Đã xuất bản } }
+```
+
+`GET /api/doctype` trả lời theo ngôn ngữ của người gọi. Overlay của tenant ghi đè được các câu này bằng khối `translations` riêng. Bản dịch cho trường hoặc lựa chọn không tồn tại bị từ chối.
+
+### Nội dung
+
+Trường đánh dấu `translatable: true` giữ một văn bản cho mỗi ngôn ngữ.
+
+| Muốn | Gửi |
+| --- | --- |
+| Ghi một ngôn ngữ | `Content-Language: vi` và body như thường |
+| Ghi nhiều ngôn ngữ một lúc | `"translations": { "vi": { "title": "…" } }` trong body |
+| Bỏ một bản dịch | Văn bản rỗng ở ngôn ngữ đó |
+| Đọc theo ngôn ngữ | `Accept-Language: vi`; trường chưa dịch trả về ngôn ngữ mặc định |
+| Đọc mọi ngôn ngữ | `?locale=all` trên một chứng từ |
+
+`data.<field>` luôn lưu ngôn ngữ mặc định, nên index, bộ lọc, hook và bản sao chỉ thấy văn bản đó. **Lọc trên trường dịch được là tìm trong ngôn ngữ mặc định.**
+
+## Thời gian
+
+- Thời điểm được lưu theo UTC. `time_zone` của tenant quyết định mọi ngày nghiệp vụ: ngày hạch toán, số chứng từ theo ngày, ngày tính cước và ngày tỷ giá.
+- `Datetime` gửi lên không có offset được hiểu theo múi giờ của tenant. Bộ lọc `Datetime` không có offset cũng vậy.
+- `X-Astra-Timezone: Europe/Paris` chỉ đổi cách hiển thị ngày giờ trong câu trả lời đó. Header này không bao giờ đổi ngày nghiệp vụ. Múi giờ không tồn tại bị từ chối với 400 `request.timezone.invalid`.
+- Code của app hỏi `BusinessClock` trong SPI để lấy `today()` và `now()`, không gọi `LocalDate.now()`.
+- Phân vùng tháng của sổ cái được tạo theo tháng UTC.
+
+## Tiền
+
+### Số tiền
+
+Mỗi trường `Currency` biết mã ISO 4217 của nó: từ một trường khác (`currency-field: currency`, trường kiểu `CurrencyCode`), từ mã cố định `currency: USD`, hoặc từ tiền tệ gốc của tenant.
+
+```yaml
+- { name: currency,   type: CurrencyCode }
+- { name: cod_amount, type: Currency, currency-field: currency }
+```
+
+Số tiền không được có nhiều chữ số thập phân hơn tiền tệ của nó: VND từ chối `1000.5`, USD nhận hai chữ số và KWD nhận ba. Mã không có số chữ số thập phân xác định (`XXX`, `XAU`) bị từ chối. Trong Java, `Money` ghép số tiền với tiền tệ và từ chối cộng hai loại tiền khác nhau.
+
+Bộ lọc khoảng so sánh con số, không so sánh giá trị: `cod_amount__gt=100` tìm thấy cả 101 USD lẫn 101 VND. Thêm `currency=USD` vào bộ lọc khi tenant dùng nhiều loại tiền.
+
+### Tỷ giá
+
+Chứng từ `ExchangeRate` cho biết một đơn vị `from_currency` đổi được bao nhiêu `to_currency` kể từ `effective_date`. Tỷ giá mới nhất có hiệu lực vào ngày của chứng từ được áp dụng. Khi chỉ khai chiều ngược lại, hệ thống dùng nghịch đảo của nó. Khi không có chiều nào, thao tác dừng với `money.rate.missing`; không nơi nào tự giả định tỷ giá.
+
+### Sổ cái
+
+Sổ được ghi bằng tiền tệ gốc: `debit`, `credit`, bảng cân đối thử và `GeneralLedger.balance(account, party)` luôn theo tiền tệ này. Bút toán bằng tiền tệ khác còn giữ `currency`, `txn_debit`, `txn_credit` và `exchange_rate`; bốn trường này để trống ở bút toán bằng tiền tệ gốc.
+
+- Một chứng từ dùng một loại tiền và cân ở cả hai loại. Phần lệch do làm tròn từng bút toán được cộng vào bút toán lớn nhất của bên nhỏ hơn.
+- Đảo một chứng từ dùng lại tỷ giá của chính nó, nên cả hai số tiền về không.
+
+### Astra Express và HRM
+
+- Bảng cước chuẩn và mức trần COD viết bằng đồng. Vì vậy tenant có tiền tệ gốc khác cần có tỷ giá với VND trước khi tính cước cho đơn.
+- Mỗi đơn hàng có một loại tiền cho cả COD và cước. Luật giá và plugin tính giá làm việc bằng tiền tệ gốc; cước được quy đổi sang tiền tệ của đơn ở bước cuối.
+- Hóa đơn điện tử mà nhà cung cấp của quốc gia đó không phát hành được bằng tiền tệ của đơn sẽ dừng ở `Refused`, và được thử lại khi một bản phát hành khác của nhà cung cấp được bật.
+- Với đơn bằng đồng của tenant có tiền tệ gốc khác, cước đi qua tiền tệ gốc, nên có thể lệch so với bảng cước từ vài đồng đến vài trăm đồng.
+- Một kỳ lương trả cho nhân viên có mức lương được gán bằng tiền tệ của kỳ đó. Hãy chạy mỗi loại tiền một kỳ lương.
+- Số tiền trong câu trả lời của tool MCP có tiền tệ trong tên, ví dụ `_vnd` hoặc `_usd`.
+
+## Giới hạn
+
+- Lọc bằng nhau trên `Datetime` so theo văn bản đã lưu; cùng một thời điểm ghi bằng offset khác sẽ không khớp.
+- Số dư ngoại tệ chưa tất toán không được đánh giá lại, và không có bút toán lãi lỗ khi tỷ giá thay đổi.
+- Tỷ giá được nhập tay hoặc qua API. Không có phần nào tự lấy tỷ giá.
+- Bộ lọc và index chỉ thấy ngôn ngữ mặc định của trường dịch được.
+- Giao diện Desk bằng tiếng Anh, và Desk lưu chứng từ theo ngôn ngữ mà nó đã đọc.
+- `Waybill` không có trường tiền tệ vì không chứa số tiền; số tiền nằm trên đơn hàng.
+- Hãng vận chuyển đối tác nhận COD bằng đồng, nên đơn bằng tiền tệ khác được quy đổi khi đặt vận chuyển, và phải chờ nếu chưa có tỷ giá.
+
+## Nâng cấp hệ thống đang chạy
+
+Hãy sao lưu cơ sở dữ liệu trước.
+
+- **Sổ cái.** `V9__ledger_currency.sql` đổi các cột số tiền của sổ cái sang bốn chữ số thập phân và thêm các cột tiền giao dịch. Migration ghi lại cả bảng dưới khóa độc quyền, nên việc hạch toán phải chờ trong lúc nó chạy. Không bút toán nào đổi giá trị. Trên một máy laptop (PostgreSQL 16 trong Docker), một triệu bút toán, 185 MB kể cả index, mất 4,8 giây; hãy đo trên bản sao sổ cái của bạn.
+- **Lọc khoảng trên số tiền.** Kernel thêm cho mỗi trường Currency materialised một cột mới, `m4_<field>`, tính theo phần vạn, và điền dữ liệu ở nền. Trong lúc đó bộ lọc trả kết quả như cũ, chỉ chậm hơn. Cột cũ `m_<field>` vẫn còn và vẫn được ghi, nên bản cũ vẫn đọc đúng số. Một migration sau này có thể bỏ cột đó.
+- **Rollback.** Các pod bản cũ đang chạy vẫn hoạt động, nhưng pod bản cũ khởi động sau migration sẽ dừng với lỗi "applied migration not resolved locally: 9". Hãy đặt `QUARKUS_FLYWAY_IGNORE_MIGRATION_PATTERNS=*:future` cho bản cũ trước khi nâng cấp, hoặc khi rollback. Bản cũ không biết về tiền tệ, nên nó đọc số tiền của đơn dùng loại tiền thứ hai như thể theo tiền tệ gốc.
+- **Múi giờ mặc định.** Ngày nghiệp vụ của tenant không khai `time_zone` nay theo `ASTRA_DEFAULT_TIME_ZONE`, mặc định là `UTC`. Trước đây cước luôn tính theo giờ Việt Nam ở mọi bản triển khai; `deploy/k8s/base` đặt `Asia/Ho_Chi_Minh` để giữ như vậy. Hãy đặt biến này trong bản triển khai của bạn.
+- **Tiền tệ mặc định.** Đừng đổi `ASTRA_DEFAULT_CURRENCY` khi các tenant không có `TenantSettings` đã có bút toán: đó là tiền tệ gốc của họ, và chỉ thiết lập trong chứng từ mới được khóa.
+- **Chứng từ cũ.** Chứng từ không có tiền tệ được hiểu là theo tiền tệ gốc, trong câu trả lời lẫn trong bộ lọc. Số tiền có nhiều chữ số thập phân hơn tiền tệ của nó được làm tròn khi đọc. `Datetime` không có offset là giờ UTC, và câu trả lời nay ghi rõ điều đó. `replica_order.currency` để trống cho đến lần thay đổi tiếp theo của đơn; để trống nghĩa là tiền tệ gốc.
+- **Plugin.** Các jar `CarrierAdapter` và `EInvoiceProvider` đã biên dịch vẫn chạy, nhưng plugin hóa đơn bỏ qua `InvoiceRequest.currency` phải được build lại trước khi tenant của nó dùng loại tiền thứ hai. Code tạo `PriceLine`, `QuoteLines`, `QuoteRequest`, `DocTypeDefinition` hoặc `Releases.Artifact`, hay cài đặt `PluginContext` hoặc `GeneralLedger`, phải biên dịch lại với SPI mới.

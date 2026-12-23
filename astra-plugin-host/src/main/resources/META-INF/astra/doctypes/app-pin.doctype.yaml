@@ -15,3 +15,13 @@ permissions:
   - { role: admin,       read: true, create: true, write: true }
   - { role: release-bot, read: true }
   - { role: ops,         read: true }
+
+translations:
+  vi:
+    label: Ghim phiên bản app
+    fields:
+      slot: Vị trí
+      customer: Khách hàng
+      app_id: App
+      version: Phiên bản
+      note: Ghi chú

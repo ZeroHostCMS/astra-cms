@@ -52,11 +52,11 @@ class StorageLayoutTest {
     void codRangeFiltersUseTheMaterialisedColumn() throws Exception {
         String t = "st-range";
         ExpressFixtures.tenant(store, t);
-        for (String cod : List.of("0", "500000", "1200000.50")) {
+        for (String cod : List.of("0", "500000", "1200000")) {
             as(t).body(ORDER.formatted(cod)).post("/api/doc/CustomerOrder").then().statusCode(201);
         }
         as(t).queryParam("cod_amount__gt", "600000").get("/api/doc/CustomerOrder").then().statusCode(200)
-                .body("size()", equalTo(1)).body("[0].data.cod_amount", equalTo(1200000.50f));
+                .body("size()", equalTo(1)).body("[0].data.cod_amount", equalTo(1200000));
         as(t).queryParam("cod_amount__gte", "500000").get("/api/doc/CustomerOrder").then().statusCode(200).body("size()", equalTo(2));
         as(t).queryParam("cod_amount", "0").get("/api/doc/CustomerOrder").then().statusCode(200).body("size()", equalTo(1));
         as(t).queryParam("weight_kg__gt", "1").get("/api/doc/CustomerOrder").then().statusCode(422)
@@ -64,15 +64,15 @@ class StorageLayoutTest {
         as(t).queryParam("cod_amount__gt", "lots").get("/api/doc/CustomerOrder").then().statusCode(422);
 
         try (Connection c = tenantConnection(t); Statement st = c.createStatement()) {
-            // Currency is stored in hundredths, computed by the trigger.
-            try (ResultSet rs = st.executeQuery("SELECT m_cod_amount FROM astra_doc WHERE doctype = 'CustomerOrder' ORDER BY 1")) {
+            // Currency is stored in ten-thousandths, computed by the trigger.
+            try (ResultSet rs = st.executeQuery("SELECT m4_cod_amount FROM astra_doc WHERE doctype = 'CustomerOrder' ORDER BY 1")) {
                 rs.next(); assertEquals(0L, rs.getLong(1));
-                rs.next(); assertEquals(50_000_000L, rs.getLong(1));
-                rs.next(); assertEquals(120_000_050L, rs.getLong(1));
+                rs.next(); assertEquals(5_000_000_000L, rs.getLong(1));
+                rs.next(); assertEquals(12_000_000_000L, rs.getLong(1));
             }
             st.execute("SET LOCAL enable_seqscan = off");
-            String plan = plan(st, "SELECT * FROM astra_doc WHERE doctype = 'CustomerOrder' AND m_cod_amount > 60000000");
-            assertTrue(plan.contains("astra_doc_pm_cod_amount") && plan.contains("Index Cond"), plan);
+            String plan = plan(st, "SELECT * FROM astra_doc WHERE doctype = 'CustomerOrder' AND m4_cod_amount > 6000000000");
+            assertTrue(plan.contains("astra_doc_pm4_cod_amount") && plan.contains("Index Cond"), plan);
             c.rollback();
         }
     }
@@ -86,14 +86,14 @@ class StorageLayoutTest {
         try (Connection c = tenantConnection(t); Statement st = c.createStatement()) {
             // Setting only the column does not fire the trigger (it runs on changes of data): a row as it was
             // before the field was materialised.
-            st.executeUpdate("UPDATE astra_doc SET m_cod_amount = NULL WHERE doctype = 'CustomerOrder'");
+            st.executeUpdate("UPDATE astra_doc SET m4_cod_amount = NULL WHERE doctype = 'CustomerOrder'");
             c.commit();
         }
         materialised.refill("astra_doc", "cod_amount");
         try (Connection c = tenantConnection(t); Statement st = c.createStatement();
-             ResultSet rs = st.executeQuery("SELECT m_cod_amount FROM astra_doc WHERE doctype = 'CustomerOrder'")) {
+             ResultSet rs = st.executeQuery("SELECT m4_cod_amount FROM astra_doc WHERE doctype = 'CustomerOrder'")) {
             rs.next();
-            assertEquals(75_000_000L, rs.getLong(1));
+            assertEquals(7_500_000_000L, rs.getLong(1));
             c.rollback();
         }
     }
@@ -108,10 +108,10 @@ class StorageLayoutTest {
                 .then().statusCode(201).body("name", org.hamcrest.Matchers.startsWith("PCL-")).extract().path("name");
 
         try (Connection c = tenantConnection(t); Statement st = c.createStatement()) {
-            try (ResultSet rs = st.executeQuery("SELECT tableoid::regclass::text, m_amount FROM astra_doc_txn WHERE name = '" + name + "'")) {
+            try (ResultSet rs = st.executeQuery("SELECT tableoid::regclass::text, m4_amount FROM astra_doc_txn WHERE name = '" + name + "'")) {
                 rs.next();
                 assertEquals("astra_doc_txn_" + today, rs.getString(1));
-                assertEquals(12_500_000L, rs.getLong(2));
+                assertEquals(1_250_000_000L, rs.getLong(2));
             }
             // An old parcel in an old month, and one named on an old day but created now (an amendment, say):
             // lookups that skip months older than the name's date must still find both.
@@ -163,10 +163,10 @@ class StorageLayoutTest {
 
         as(t).get("/api/doc/TestParcel/PCL-20250215-LEGACY").then().statusCode(200);
         try (Connection c = tenantConnection(t); Statement st = c.createStatement()) {
-            try (ResultSet rs = st.executeQuery("SELECT tableoid::regclass::text, m_amount FROM astra_doc_txn WHERE name = 'PCL-20250215-LEGACY'")) {
+            try (ResultSet rs = st.executeQuery("SELECT tableoid::regclass::text, m4_amount FROM astra_doc_txn WHERE name = 'PCL-20250215-LEGACY'")) {
                 rs.next();
                 assertEquals("astra_doc_txn_2025_02", rs.getString(1), "moved into its own month, not the default partition");
-                assertEquals(1_000L, rs.getLong(2), "the trigger fills the materialised column on the move");
+                assertEquals(100_000L, rs.getLong(2), "the trigger fills the materialised column on the move");
             }
             try (ResultSet rs = st.executeQuery("SELECT count(*) FROM astra_doc WHERE name = 'PCL-20250215-LEGACY'")) {
                 rs.next(); assertEquals(0, rs.getInt(1));

@@ -1,6 +1,8 @@
 package io.astra.doctype.sync;
 
 import io.agroal.api.AgroalDataSource;
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -38,7 +40,7 @@ public class SyncWatermark {
                 return rs.getBoolean(1);
             }
         } catch (SQLException e) {
-            throw new IllegalArgumentException("invalid LSN '" + required + "'");
+            throw new LocalizedException(400, Message.of("sync.lsn.invalid", "lsn", required));
         }
     }
 

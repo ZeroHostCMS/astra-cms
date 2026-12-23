@@ -1,6 +1,7 @@
 package io.astra.iam;
 
 import io.astra.kernel.security.Memberships;
+import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.WebApplicationException;
@@ -70,7 +71,7 @@ public class KeycloakDirectory {
 
     /** Creates {@code /tenants/<id>} and one subgroup per tenant role. */
     public Tenant createTenant(String id, String name, boolean publicSignup) {
-        if (tenant(id).isPresent()) throw IamException.conflict("tenant " + id + " already exists");
+        if (tenant(id).isPresent()) throw IamException.conflict(Message.of("iam.tenant.exists", "tenant", id));
         GroupRepresentation root = group(TENANTS_ROOT).orElseThrow();
         GroupRepresentation rep = new GroupRepresentation();
         rep.setName(id);
@@ -85,7 +86,7 @@ public class KeycloakDirectory {
     }
 
     public Tenant updateTenant(String id, String name, Boolean publicSignup) {
-        GroupRepresentation g = group(TENANTS_ROOT + "/" + id).orElseThrow(() -> IamException.notFound("tenant " + id));
+        GroupRepresentation g = group(TENANTS_ROOT + "/" + id).orElseThrow(() -> IamException.notFound(Message.of("iam.tenant.not-found", "tenant", id)));
         Tenant current = toTenant(g);
         g.setAttributes(attributes(name == null || name.isBlank() ? current.name() : name,
                 publicSignup == null ? current.publicSignup() : publicSignup));
@@ -126,7 +127,7 @@ public class KeycloakDirectory {
             realm().users().get(id).resetPassword(cred);
         } catch (WebApplicationException e) {
             realm().users().get(id).remove(); // do not leave a user without a usable credential
-            throw IamException.badRequest("password rejected by the realm password policy");
+            throw IamException.badRequest(Message.of("iam.password.rejected"));
         }
         return id;
     }
@@ -150,14 +151,14 @@ public class KeycloakDirectory {
         if (current.equals(Optional.of(role))) return;
         if (current.equals(Optional.of(ADMIN_ROLE))) guardLastAdmin(tenant, userId);
         UserResource user = user(userId);
-        user.joinGroup(roleGroup(tenant, role).orElseThrow(() -> IamException.notFound("role " + role)).getId());
+        user.joinGroup(roleGroup(tenant, role).orElseThrow(() -> IamException.notFound(Message.of("iam.role.not-found", "role", role))).getId());
         current.flatMap(r -> roleGroup(tenant, r)).ifPresent(g -> user.leaveGroup(g.getId()));
     }
 
     public void removeMember(String tenant, String userId) {
         requireTenant(tenant);
         Optional<String> current = roleOf(tenant, userId);
-        if (current.isEmpty()) throw IamException.notFound("user " + userId + " is not a member of " + tenant);
+        if (current.isEmpty()) throw IamException.notFound(Message.of("iam.member.not-found", "user", userId, "tenant", tenant));
         if (current.get().equals(ADMIN_ROLE)) guardLastAdmin(tenant, userId);
         UserResource user = user(userId);
         for (String role : tenantRoles) roleGroup(tenant, role).ifPresent(g -> user.leaveGroup(g.getId()));
@@ -168,15 +169,15 @@ public class KeycloakDirectory {
                 .flatMap(g -> realm().groups().group(g.getId()).members(0, 10_000, true).stream())
                 .filter(u -> !u.getId().equals(leavingUserId))
                 .count();
-        if (otherAdmins == 0) throw IamException.conflict("tenant " + tenant + " must keep at least one admin");
+        if (otherAdmins == 0) throw IamException.conflict(Message.of("iam.tenant.last-admin", "tenant", tenant));
     }
 
     private void requireTenant(String tenant) {
-        if (tenant(tenant).isEmpty()) throw IamException.notFound("tenant " + tenant);
+        if (tenant(tenant).isEmpty()) throw IamException.notFound(Message.of("iam.tenant.not-found", "tenant", tenant));
     }
 
     private void requireRole(String role) {
-        if (!tenantRoles.contains(role)) throw IamException.badRequest("role must be one of " + tenantRoles);
+        if (!tenantRoles.contains(role)) throw IamException.badRequest(Message.of("iam.role.not-allowed", "roles", tenantRoles));
     }
 
     private Optional<GroupRepresentation> roleGroup(String tenant, String role) {
@@ -188,7 +189,7 @@ public class KeycloakDirectory {
         try {
             user.toRepresentation();
         } catch (WebApplicationException e) {
-            if (e.getResponse().getStatus() == 404) throw IamException.notFound("user " + userId);
+            if (e.getResponse().getStatus() == 404) throw IamException.notFound(Message.of("iam.user.not-found", "user", userId));
             throw e;
         }
         return user;
@@ -209,7 +210,7 @@ public class KeycloakDirectory {
 
     static String createdId(Response response) {
         try (response) {
-            if (response.getStatus() == 409) throw IamException.conflict("already exists (username or email in use)");
+            if (response.getStatus() == 409) throw IamException.conflict(Message.of("iam.user.exists"));
             if (response.getStatus() >= 400) {
                 throw new IllegalStateException("Keycloak admin call failed: HTTP " + response.getStatus());
             }

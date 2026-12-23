@@ -37,10 +37,10 @@ public class OrderWaybillHook implements DocLifecycleHook {
     public void onCancel(Document order) {
         String name = order.getString("waybill");
         if (name == null) return;
-        Document waybill = docs.get("Waybill", name).orElseThrow(() -> new DocValidationException("waybill " + name + " not found"));
+        Document waybill = docs.get("Waybill", name).orElseThrow(() -> DocValidationException.of("express.waybill.not-found", "waybill", name));
         String status = waybill.getString("ops_status");
         if (!CANCELLABLE.contains(status)) {
-            throw new DocValidationException("cannot cancel " + order.name() + ": waybill " + name + " is already '" + status + "'");
+            throw DocValidationException.of("express.order.waybill-moving", "order", order.name(), "waybill", name, "status", status);
         }
         docs.update("Waybill", name, Map.of("ops_status", "Cancelled"));
     }

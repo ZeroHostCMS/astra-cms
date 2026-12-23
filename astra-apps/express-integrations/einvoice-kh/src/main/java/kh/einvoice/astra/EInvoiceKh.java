@@ -2,6 +2,9 @@ package kh.einvoice.astra;
 
 import io.astra.spi.app.AstraPlugin;
 import io.astra.spi.app.PluginContext;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
 import io.astra.spi.integration.EInvoiceProvider;
 import io.astra.spi.integration.PartnerHttp;
 
@@ -11,7 +14,8 @@ import java.util.regex.Pattern;
 
 /**
  * Cambodia electronic invoices: issued in USD with the KHR equivalent, VAT 10 %, bilingual Khmer and English line
- * descriptions. Order amounts arrive in VND and are converted at the configured demo rate.
+ * descriptions. Orders in USD are invoiced as they are; amounts in VND or KHR are converted at the configured demo
+ * rates, and another currency is refused.
  */
 public class EInvoiceKh implements EInvoiceProvider, AstraPlugin {
 
@@ -33,8 +37,13 @@ public class EInvoiceKh implements EInvoiceProvider, AstraPlugin {
 
     @Override
     public IssuedInvoice issue(InvoiceRequest r) {
-        long subtotalVnd = r.lines().stream().mapToLong(l -> l.quantity() * l.unitPrice()).sum();
-        long subtotalCents = Math.round(subtotalVnd / vndPerUsd * 100);
+        long subtotal = r.lines().stream().mapToLong(l -> l.quantity() * l.unitPrice()).sum();
+        long subtotalCents = switch (r.currency()) {
+            case "USD" -> subtotal;
+            case "VND" -> Math.round(subtotal / vndPerUsd * 100);
+            case "KHR" -> Math.round(subtotal / khrPerUsd);     // ISO 4217 gives the riel two decimals, like the cent
+            default -> throw new InvalidArgumentException(Message.of("einvoice-kh.currency-unsupported", "currency", r.currency()));
+        };
         long vatCents = Math.round(subtotalCents * 0.10);
         long totalCents = subtotalCents + vatCents;
         long totalKhr = Math.round(totalCents / 100.0 * khrPerUsd);
@@ -44,14 +53,14 @@ public class EInvoiceKh implements EInvoiceProvider, AstraPlugin {
                 r.order(), r.buyerName() == null ? "" : r.buyerName().replace("\"", "'"),
                 subtotalCents / 100.0, vatCents / 100.0, totalCents / 100.0, totalKhr);
         PartnerHttp.Response resp = http.postJson(baseUrl + "/tax/kh/invoices", body);
-        if (!resp.ok()) throw new IllegalStateException("GDT sandbox answered HTTP " + resp.status() + ": " + resp.body());
+        if (!resp.ok()) throw new LocalizedException(502, Message.of("einvoice-kh.sandbox-failed", "status", resp.status(), "body", resp.body()));
         return new IssuedInvoice(field(resp.body(), "number"), field(resp.body(), "lookup"), field(resp.body(), "status"),
                 subtotalCents, vatCents, totalCents, "USD");
     }
 
     static String field(String json, String name) {
         Matcher m = Pattern.compile("\"" + name + "\"\\s*:\\s*\"?([^\",}]*)").matcher(json);
-        if (!m.find()) throw new IllegalStateException("GDT sandbox answer has no '" + name + "': " + json);
+        if (!m.find()) throw new LocalizedException(502, Message.of("einvoice-kh.answer-incomplete", "field", name, "body", json));
         return m.group(1).trim();
     }
 }
