@@ -1,0 +1,65 @@
+name: PosPromotion
+module: pos
+kind: setup
+submittable: true                   # a till knows submitted promotions only; cancelling stops one early
+naming: { series: "PRM-.#####" }
+
+# A promotion is data and not a program, so that a till without a connection gives the same price as the server.
+fields:
+  - { name: title,       type: Data,     required: true, in-list: true, label: Name }
+  - { name: kind,        type: Select,   options: [PercentOff, AmountOff, BuyGet, Combo], required: true, in-list: true, label: Kind }
+  - { name: percent,     type: Float,    label: "Percent off (%)" }                              # PercentOff
+  - { name: amount_off,  type: Currency, label: Amount off each piece }                          # AmountOff
+  - { name: buy_qty,     type: Int,      label: Pieces to buy }                                  # BuyGet
+  - { name: get_qty,     type: Int,      label: Pieces free with them }                          # BuyGet: the cheapest of each set
+  - { name: combo_price, type: Currency, label: "Price of one combo (options are extra)" }       # Combo
+  - { name: combo,       type: Table,    options: PosComboPart, label: What a combo consists of } # Combo
+  - { name: applies_to,  type: Table,    options: MenuTarget, label: "Items and groups (empty: everything)" }   # all but Combo
+  - { name: priority,    type: Int,      default: 0, in-list: true, label: "Priority (the highest goes first)" }
+  - { name: stores,      type: Table,    options: PosPromotionStore, label: "Stores (empty: all)" }
+  - { name: start_date,  type: Date,     required: true, in-list: true, label: First day }
+  - { name: end_date,    type: Date,     in-list: true, label: "Last day (empty: until cancelled)" }
+  # HH:MM. An end at or before the start is on the next day, and the hours after midnight belong to the day it started.
+  - { name: start_time,  type: Data,     label: "From (HH:MM, empty: all day)" }
+  - { name: end_time,    type: Data,     label: "Until (HH:MM)" }
+  - { name: monday,      type: Check,    default: false, label: "Monday (no day ticked: every day)" }
+  - { name: tuesday,     type: Check,    default: false, label: Tuesday }
+  - { name: wednesday,   type: Check,    default: false, label: Wednesday }
+  - { name: thursday,    type: Check,    default: false, label: Thursday }
+  - { name: friday,      type: Check,    default: false, label: Friday }
+  - { name: saturday,    type: Check,    default: false, label: Saturday }
+  - { name: sunday,      type: Check,    default: false, label: Sunday }
+
+# Whoever may submit may also submit their own draft: a shop run by one person approves what an agent drafted for them.
+permissions:
+  - { role: admin,         read: true, create: true, write: true, submit: true, cancel: true }
+  - { role: store-manager, read: true, create: true, write: true, submit: true, cancel: true }
+  - { role: accountant,    read: true }
+  - { role: release-bot,   read: true, create: true }   # the AI's token: proposes a draft and can never approve one
+
+translations:
+  vi:
+    label: Khuyến mãi
+    fields:
+      title: Tên
+      kind: { label: Loại, options: { PercentOff: Giảm theo phần trăm, AmountOff: Giảm số tiền, BuyGet: Mua N tặng M, Combo: Giá combo } }
+      percent: Phần trăm giảm (%)
+      amount_off: Số tiền giảm mỗi món
+      buy_qty: Số món cần mua
+      get_qty: Số món được tặng
+      combo_price: Giá một combo (tùy chọn tính thêm)
+      combo: Combo gồm
+      applies_to: "Mặt hàng và nhóm (để trống: tất cả)"
+      priority: Mức ưu tiên (cao nhất xét trước)
+      stores: "Cửa hàng (để trống: tất cả)"
+      start_date: Ngày bắt đầu
+      end_date: "Ngày cuối (để trống: đến khi hủy)"
+      start_time: "Từ giờ (HH:MM, để trống: cả ngày)"
+      end_time: Đến giờ (HH:MM)
+      monday: "Thứ hai (không chọn ngày nào: mọi ngày)"
+      tuesday: Thứ ba
+      wednesday: Thứ tư
+      thursday: Thứ năm
+      friday: Thứ sáu
+      saturday: Thứ bảy
+      sunday: Chủ nhật

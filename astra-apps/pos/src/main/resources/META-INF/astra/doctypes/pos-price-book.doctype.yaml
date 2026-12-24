@@ -1,0 +1,27 @@
+name: PosPriceBook
+module: pos
+kind: transaction
+naming: { field: digest }
+
+# What a till needs to price a cart without a connection: the menu, the modifiers, the promotions that run or are still to
+# come, and how the company pays VAT. A till asks for the current one with POST and an empty body. The server writes the
+# content, and nobody can change it afterwards: every field is read-only and no role may write. A book is named by a digest
+# of its content, so a menu that did not change is stored once: the answer is then 409 pos.price-book.unchanged, with the
+# name of the book in params.version, to be read with GET if the till does not have it.
+fields:
+  - { name: digest,  type: Data, read-only: true, in-list: true, label: Version }
+  - { name: content, type: JSON, read-only: true, label: Content }
+
+permissions:
+  - { role: admin,         read: true, create: true }
+  - { role: store-manager, read: true, create: true }
+  - { role: cashier,       read: true, create: true }
+  - { role: accountant,    read: true }
+  - { role: release-bot,   read: true }
+
+translations:
+  vi:
+    label: Bảng giá
+    fields:
+      digest: Phiên bản
+      content: Nội dung

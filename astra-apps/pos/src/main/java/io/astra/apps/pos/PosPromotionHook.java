@@ -1,0 +1,147 @@
+package io.astra.apps.pos;
+
+import io.astra.apps.pos.Promotion.Kind;
+import io.astra.spi.doc.DocValidationException;
+import io.astra.spi.doc.Document;
+import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.Message;
+import jakarta.enterprise.context.ApplicationScoped;
+
+import java.math.BigDecimal;
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+
+/**
+ * A promotion says everything that its kind needs and nothing that it ignores, so that whoever approves it does not read
+ * a limit into it that a till would not apply. Who may submit is a matter of the DocType's permissions alone.
+ */
+@ApplicationScoped
+public class PosPromotionHook implements DocLifecycleHook {
+
+    static final String DOCTYPE = "PosPromotion";
+
+    private static final Map<Kind, Set<String>> NEEDS = new EnumMap<>(Map.of(
+            Kind.PercentOff, Set.of("percent"), Kind.AmountOff, Set.of("amount_off"),
+            Kind.BuyGet, Set.of("buy_qty", "get_qty"), Kind.Combo, Set.of("combo_price", "combo")));
+    private static final Pattern TIME = Pattern.compile("([01][0-9]|2[0-3]):[0-5][0-9]");
+    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
+    private static final int PERCENT_DECIMALS = 2;
+    private static final int MAX_PIECES = 100;
+    private static final int MAX_PRIORITY = 1000;
+
+    @Override
+    public String doctype() { return DOCTYPE; }
+
+    @Override
+    public void beforeSave(Document promotion) { check(promotion); }
+
+    @Override
+    public void onSubmit(Document promotion) { check(promotion); }   // a draft from before a rule was added
+
+    private static void check(Document p) {
+        List<Message> errors = new ArrayList<>();
+        Kind kind = kind(p.getString("kind"), errors);
+        if (kind != null) checkFields(p, kind, errors);
+        BigDecimal percent = MenuTargets.number(p.get("percent"));
+        if (percent != null && (percent.signum() <= 0 || percent.compareTo(HUNDRED) > 0 || percent.stripTrailingZeros().scale() > PERCENT_DECIMALS)) {
+            errors.add(Message.of("pos.promotion.percent-invalid", "field", "percent", "value", p.get("percent"), "digits", PERCENT_DECIMALS));
+        }
+        for (String field : List.of("amount_off", "combo_price")) {
+            if (!MenuTargets.blank(p.get(field)) && p.money(field).signum() <= 0) errors.add(Message.of("pos.promotion.amount-invalid", "field", field, "value", p.get(field)));
+        }
+        for (String field : List.of("buy_qty", "get_qty")) checkPieces(field, p.get(field), errors);
+        MenuTargets.check(p, "applies_to", errors);
+        checkCombo(p, errors);
+        long priority = priority(p);
+        if (priority < 0 || priority > MAX_PRIORITY) errors.add(Message.of("pos.promotion.priority-invalid", "field", "priority", "value", priority, "max", MAX_PRIORITY));
+        Set<String> stores = new HashSet<>();
+        int i = 0;
+        for (Document.Row row : p.rows("stores")) {
+            String at = "stores[" + i++ + "].store";
+            if (!stores.add(row.getString("store"))) errors.add(Message.of("pos.menu.repeated", "field", at, "value", row.getString("store")));
+        }
+        checkDates(p, errors);
+        checkTimes(p, errors);
+        if (!errors.isEmpty()) throw DocValidationException.of(errors);
+    }
+
+    /** An overlay may add options that no till knows. */
+    private static Kind kind(String name, List<Message> errors) {
+        for (Kind kind : Kind.values()) if (kind.name().equals(name)) return kind;
+        errors.add(Message.of("pos.promotion.kind-unknown", "field", "kind", "value", name));
+        return null;
+    }
+
+    private static void checkFields(Document p, Kind kind, List<Message> errors) {
+        Set<String> needed = NEEDS.get(kind);
+        Set<String> others = new TreeSet<>();
+        NEEDS.values().forEach(others::addAll);
+        if (kind == Kind.Combo) others.add("applies_to");
+        others.removeAll(needed);
+        for (String field : new TreeSet<>(needed)) if (MenuTargets.blank(p.get(field))) errors.add(Message.of("pos.promotion.field-missing", "field", field, "kind", kind.name()));
+        for (String field : others) if (!MenuTargets.blank(p.get(field))) errors.add(Message.of("pos.promotion.field-unused", "field", field, "kind", kind.name()));
+    }
+
+    private static void checkPieces(String field, Object value, List<Message> errors) {
+        BigDecimal pieces = MenuTargets.number(value);
+        if (pieces != null && (pieces.signum() <= 0 || pieces.compareTo(BigDecimal.valueOf(MAX_PIECES)) > 0)) {
+            errors.add(Message.of("pos.promotion.pieces-invalid", "field", field, "value", value, "max", MAX_PIECES));
+        }
+    }
+
+    private static void checkCombo(Document p, List<Message> errors) {
+        if (p.rows("combo").isEmpty()) return;
+        MenuTargets.check(p, "combo", errors);
+        int i = 0;
+        for (Document.Row row : p.rows("combo")) checkPieces("combo[" + i++ + "].qty", row.get("qty"), errors);
+        if (i == 1 && pieces(p.rows("combo").getFirst()) == 1) errors.add(Message.of("pos.promotion.combo-too-small", "field", "combo"));
+    }
+
+    private static void checkDates(Document p, List<Message> errors) {
+        LocalDate start = date(p, "start_date", errors);
+        LocalDate end = date(p, "end_date", errors);
+        if (start != null && end != null && end.isBefore(start)) errors.add(Message.of("pos.promotion.dates-reversed", "field", "end_date", "start", start, "end", end));
+    }
+
+    /** The kernel keeps whatever text a Date field is given. */
+    private static LocalDate date(Document p, String field, List<Message> errors) {
+        if (MenuTargets.blank(p.get(field))) return null;
+        String text = p.getString(field);
+        try {
+            if (text.length() == 10) return LocalDate.parse(text);   // longer text is a year that no till could compare
+        } catch (DateTimeException notADate) {
+            // reported below
+        }
+        errors.add(Message.of("pos.promotion.date-invalid", "field", field, "value", text));
+        return null;
+    }
+
+    private static void checkTimes(Document p, List<Message> errors) {
+        boolean start = !MenuTargets.blank(p.get("start_time"));
+        boolean end = !MenuTargets.blank(p.get("end_time"));
+        if (start != end) {
+            errors.add(Message.of("pos.promotion.time-missing", "field", start ? "end_time" : "start_time"));
+            return;
+        }
+        if (!start) return;
+        boolean valid = true;
+        for (String field : List.of("start_time", "end_time")) {
+            if (TIME.matcher(p.getString(field)).matches()) continue;
+            errors.add(Message.of("pos.promotion.time-invalid", "field", field, "value", p.get(field)));
+            valid = false;
+        }
+        if (valid && p.getString("start_time").equals(p.getString("end_time"))) errors.add(Message.of("pos.promotion.times-equal", "field", "end_time"));
+    }
+
+    static long priority(Document p) { return MenuTargets.blank(p.get("priority")) ? 0 : MenuTargets.number(p.get("priority")).longValueExact(); }
+
+    static long pieces(Document.Row part) { return MenuTargets.blank(part.get("qty")) ? 1 : MenuTargets.number(part.get("qty")).longValueExact(); }
+}
