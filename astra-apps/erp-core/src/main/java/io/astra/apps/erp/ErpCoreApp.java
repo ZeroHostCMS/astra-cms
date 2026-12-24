@@ -23,7 +23,7 @@ public class ErpCoreApp implements AstraApp {
                 "META-INF/astra/doctypes/customer.doctype.yaml",
                 "META-INF/astra/doctypes/item.doctype.yaml",
                 "META-INF/astra/doctypes/item-group.doctype.yaml",
-                "META-INF/astra/doctypes/item-purchase-unit.doctype.yaml",
+                "META-INF/astra/doctypes/item-unit.doctype.yaml",
                 "META-INF/astra/doctypes/store.doctype.yaml",
                 "META-INF/astra/doctypes/tax-category.doctype.yaml",
                 "META-INF/astra/doctypes/uom.doctype.yaml",

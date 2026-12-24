@@ -257,7 +257,7 @@ async function dispatchView(q, lastResult) {
     h('label', { class: 'inline-label', for: 'dispatch-plan' }, 'Kế hoạch'), picker,
     h('a', { class: 'btn ghost', href: '#/form/DispatchPlan/' + enc(plan.name) }, 'Mở biểu mẫu'));
 
-  const mayReplan = can('DispatchEvent').read && can('DispatchPlan').write !== 'none';
+  const mayReplan = can('DispatchEvent').readScope === 'all' && can('DispatchPlan').write !== 'none';
   const frozen = plan.docstatus !== 0;
   const prompt = h('textarea', { id: 'copilot-instruction', name: 'instruction', rows: '3', maxlength: '2000', required: true,
     disabled: !mayReplan || frozen, 'aria-describedby': 'copilot-help',
@@ -317,5 +317,5 @@ async function dispatchView(q, lastResult) {
   render(head(actions), planSummary(plan), copilotCard, resultHost,
     h('div', { class: 'card' }, h('h3', null, 'Tuyến hiện tại theo xe'), routeTables(plan.data.routes)));
   if (result) result.heading.focus();
-  if (can('DispatchEvent').read) main().append(await eventsCard(plan.name));
+  if (can('DispatchEvent').readScope === 'all') main().append(await eventsCard(plan.name));
 }

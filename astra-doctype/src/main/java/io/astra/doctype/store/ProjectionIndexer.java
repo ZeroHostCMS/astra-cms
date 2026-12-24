@@ -4,6 +4,7 @@ import io.agroal.api.AgroalDataSource;
 import io.astra.doctype.registry.DocTypeRegistry;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.FieldDefinition;
+import io.astra.spi.doctype.PermissionRule;
 import io.quarkus.runtime.StartupEvent;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -34,7 +35,8 @@ import java.util.Set;
  * reads n index entries without a sort. Each index is partial ({@code WHERE field IS NOT NULL}): documents of
  * DocTypes without the field get no entry, so the index stays small and writing such a document does not touch
  * it. An equality filter implies the predicate, so the planner still matches it. A {@code created_at} index
- * serves the date-range filters every transaction DocType has.
+ * serves the date-range filters every transaction DocType has. A table that holds a DocType with a {@code read: own}
+ * rule gets an index by owner: without it, the list of a user with few documents would read everybody's.
  */
 @ApplicationScoped
 public class ProjectionIndexer {
@@ -68,6 +70,11 @@ public class ProjectionIndexer {
         try (Connection conn = dataSource.getConnection()) {
             conn.setAutoCommit(true); // CREATE INDEX CONCURRENTLY cannot run inside a transaction block
             OnlineIndexes.ensure(conn, DocTables.SHARED, "astra_doc_created_idx", "(tenant_id, doctype, created_at DESC)");
+            Set<String> ownReads = new LinkedHashSet<>();
+            registry.all().stream().filter(d -> d.permissions().stream().anyMatch(PermissionRule::readOwn)).forEach(d -> ownReads.add(DocTables.of(d)));
+            for (String table : ownReads) {
+                OnlineIndexes.ensure(conn, table, DocTables.indexPrefix(table) + "owner_idx", "(tenant_id, doctype, owner, modified_at DESC, name DESC)");
+            }
             for (Map.Entry<String, Set<String>> e : tablesByField().entrySet()) {
                 FieldDefinition f = field(e.getKey());
                 for (String table : e.getValue()) {

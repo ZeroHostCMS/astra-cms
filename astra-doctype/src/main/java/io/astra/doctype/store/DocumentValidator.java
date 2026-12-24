@@ -36,6 +36,9 @@ final class DocumentValidator {
 
     static final int MAX_ATTACHMENT_BYTES = 1 << 20;
 
+    /** Digits before the decimal point: an amount in ten-thousandths then fits a long, as projected columns keep it. */
+    static final int MAX_AMOUNT_DIGITS = 14;
+
     private static void checkAttachment(String field, Object value, List<Message> errors) {
         try {
             int size = java.util.Base64.getDecoder().decode(value.toString()).length;
@@ -127,9 +130,16 @@ final class DocumentValidator {
             if ((own ? unknown : parentUnknown).contains(f.currencyField() == null ? "" : f.currencyField())) continue;
             BigDecimal amount;
             try {
-                amount = new BigDecimal(value.toString().trim());
+                String text = value.toString().trim();
+                if (text.length() > 100) throw new NumberFormatException();
+                amount = new BigDecimal(text);
             } catch (NumberFormatException e) {
                 errors.add(Message.of("doctype.field.not-an-amount", "field", at + f.name(), "value", value));
+                continue;
+            }
+            // Before anything writes the number out: 1e60000000 is short to send and takes a gigabyte to expand.
+            if ((long) amount.precision() - amount.scale() > MAX_AMOUNT_DIGITS || amount.scale() > 100) {
+                errors.add(Message.of("doctype.field.amount-out-of-range", "field", at + f.name(), "value", value, "digits", MAX_AMOUNT_DIGITS));
                 continue;
             }
             Currency currency = def.currencyOf(f.name(), own ? data : parent, base);

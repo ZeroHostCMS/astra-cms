@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The master data that shops share: what each document must hold, and which role may see it. */
@@ -168,6 +170,30 @@ class ErpCoreTest {
     }
 
     @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/erp-closed/admin")
+    void aWorkingStoreSellsFromAWorkingWarehouse() {
+        cafe("erp-closed");
+        change("erp-closed", "Warehouse", "W1", "{\"active\":false}").statusCode(200);
+        change("erp-closed", "Store", "S1", "{\"default_warehouse\":\"W1\"}").statusCode(422).body("details.code", contains("erp.store.warehouse-inactive"));
+        change("erp-closed", "Store", "S1", "{\"default_warehouse\":\"W1\",\"active\":false}").statusCode(200);
+        change("erp-closed", "Store", "S1", "{\"active\":true}").statusCode(422).body("details.code", contains("erp.store.warehouse-inactive"));
+        change("erp-closed", "Warehouse", "W1", "{\"active\":true}").statusCode(200);
+        change("erp-closed", "Store", "S1", "{\"active\":true}").statusCode(200);
+        change("erp-closed", "Warehouse", "W1", "{\"active\":false}").statusCode(422).body("details.code", contains("erp.warehouse.in-use")).body("details[0].field", equalTo("active"));
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/erp-overlay/admin")
+    void anOverlayCannotLoosenWhatPostingsRelyOn() {
+        cafe("erp-overlay");
+        in("erp-overlay").contentType("text/plain").body("fields: { modify: [ { name: tax_method, required: false, options: [Deduction, Direct, Other] } ] }").put("/api/overlay/Company").then().statusCode(200);
+        create("erp-overlay", "Company", COMPANY.replace("Deduction", "Other")).statusCode(422).body("details.code", contains("erp.company.tax-method"));
+        create("erp-overlay", "Company", COMPANY.replace(",\"tax_method\":\"Deduction\"", "")).statusCode(422).body("details.code", contains("erp.company.tax-method"));
+        in("erp-overlay").contentType("text/plain").body("fields: { modify: [ { name: stock_unit, required: false } ] }").put("/api/overlay/Item").then().statusCode(200);
+        change("erp-overlay", "Item", "LATTE", "{\"stock_unit\":null}").statusCode(422).body("details.code", contains("erp.item.stock-unit-missing"));
+    }
+
+    @Test
     void aWarehouseCannotChangeHandsWhileAStoreTakesIt() throws Exception {
         cafe("erp-hands");
         CountDownLatch taken = new CountDownLatch(1);
@@ -209,7 +235,11 @@ class ErpCoreTest {
             create("erp-tax", "TaxCategory", "{\"code\":\"T\",\"receipt_label\":\"T\",\"rate_percent\":" + rate + "}").statusCode(422)
                     .body("details.code", contains("erp.tax.rate-out-of-range")).body("details[0].field", equalTo("rate_percent"));
         }
-        create("erp-tax", "TaxCategory", "{\"code\":\"T\",\"receipt_label\":\"T\"}").statusCode(422).body("details[0].code", equalTo("doctype.field.required"));
+        create("erp-tax", "TaxCategory", "{\"code\":\"T\",\"receipt_label\":\"T\"}").statusCode(422).body("details[0].code", equalTo("erp.tax.rate-out-of-range"));
+        create("erp-tax", "TaxCategory", "{\"code\":\"FREE\",\"receipt_label\":\"T\",\"treatment\":\"Exempt\"}").statusCode(201);
+        for (String rate : List.of("0", "8")) {
+            change("erp-tax", "TaxCategory", "FREE", "{\"rate_percent\":" + rate + "}").statusCode(422).body("details.code", contains("erp.tax.exempt-has-rate"));
+        }
         for (String rate : List.of("0", "100", "8.5")) {
             create("erp-tax", "TaxCategory", "{\"code\":\"T" + rate + "\",\"receipt_label\":\"T\",\"rate_percent\":" + rate + "}").statusCode(201);
         }
@@ -231,6 +261,11 @@ class ErpCoreTest {
         change("erp-item", "Item", "MILK", "{\"sellable\":true,\"sale_price\":0,\"tax_category\":\"VAT8\"}").statusCode(200);
         change("erp-item", "Item", "MILK", "{\"sale_price\":null}").statusCode(422).body("details.field", contains("sale_price"));
         change("erp-item", "Item", "MILK", "{\"sale_price\":-1}").statusCode(422).body("details.code", contains("erp.item.price-negative"));
+        for (String price : List.of("\"1e60000000\"", "\"1e-60000000\"", "1e300", "100000000000000", "\"-1e60000000\"")) {   // refused before anything expands them
+            assertTimeoutPreemptively(Duration.ofSeconds(5), () -> change("erp-item", "Item", "MILK", "{\"sale_price\":" + price + "}").statusCode(422)
+                    .body("details.code", contains("doctype.field.amount-out-of-range")));
+        }
+        change("erp-item", "Item", "MILK", "{\"sale_price\":99999999999999}").statusCode(200);
         change("erp-item", "Item", "MILK", "{\"sale_price\":0.5}").statusCode(422).body("details.code", contains("doctype.field.too-precise"));
         change("erp-item", "Item", "MILK", "{\"group\":\"NONE\",\"stock_unit\":\"NONE\",\"tax_category\":\"NONE\"}").statusCode(422)
                 .body("details.code", everyLinkMissing(3)).body("details.field", containsInAnyOrder("group", "stock_unit", "tax_category"));
@@ -241,31 +276,38 @@ class ErpCoreTest {
         in("erp-item").get("/api/doctype/Item").then().body("fields.name", not(hasItem("cost")));
     }
 
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/erp-filter/admin")
+    void aFilterRefusesANumberTooLongToExpand() {
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> in("erp-filter").queryParam("cod_amount__gt", "1e60000000").get("/api/doc/CustomerOrder").then()
+                .statusCode(422).body("details[0].code", equalTo("doctype.filter.wrong-type")));
+    }
+
     private static org.hamcrest.Matcher<Iterable<? extends String>> everyLinkMissing(int times) {
         return contains(java.util.Collections.nCopies(times, "doc.link.not-found").toArray(String[]::new));
     }
 
     @Test
     @TestSecurity(user = "u-admin", roles = "/tenants/erp-units/admin")
-    void purchaseUnitsConvertToTheStockUnit() {
+    void otherUnitsConvertToTheStockUnit() {
         cafe("erp-units");
-        create("erp-units", "Item", milk(",\"purchase_units\":[{\"unit\":\"CARTON\",\"factor\":12},{\"unit\":\"BOTTLE\",\"factor\":0.75}]")).statusCode(201)
-                .body("data.purchase_units.unit", contains("CARTON", "BOTTLE")).body("data.purchase_units[0].factor", equalTo(12))
-                .body("data.purchase_units[0].row_id", notNullValue());
-        change("erp-units", "Item", "MILK", "{\"purchase_units\":[{\"unit\":\"CARTON\",\"factor\":12},{\"unit\":\"CARTON\",\"factor\":24},{\"unit\":\"L\",\"factor\":1}]}").statusCode(422)
+        create("erp-units", "Item", milk(",\"units\":[{\"unit\":\"CARTON\",\"factor\":12},{\"unit\":\"BOTTLE\",\"factor\":0.001}]")).statusCode(201)
+                .body("data.units.unit", contains("CARTON", "BOTTLE")).body("data.units[0].factor", equalTo(12))
+                .body("data.units[0].row_id", notNullValue());
+        change("erp-units", "Item", "MILK", "{\"units\":[{\"unit\":\"CARTON\",\"factor\":12},{\"unit\":\"CARTON\",\"factor\":24},{\"unit\":\"L\",\"factor\":1}]}").statusCode(422)
                 .body("details.code", contains("erp.item.unit-repeated", "erp.item.unit-is-stock-unit"))
-                .body("details.field", contains("purchase_units[1].unit", "purchase_units[2].unit"));
-        for (String factor : List.of("0", "-12", "\"12\"")) {
-            change("erp-units", "Item", "MILK", "{\"purchase_units\":[{\"unit\":\"BOTTLE\",\"factor\":1},{\"unit\":\"CARTON\",\"factor\":" + factor + "}]}").statusCode(422)
-                    .body("details.code", contains("erp.item.factor-invalid")).body("details.field", contains("purchase_units[1].factor"));
+                .body("details.field", contains("units[1].unit", "units[2].unit"));
+        for (String factor : List.of("0", "-12", "\"12\"", "1000001", "0.0000001", "1e300")) {
+            change("erp-units", "Item", "MILK", "{\"units\":[{\"unit\":\"BOTTLE\",\"factor\":1},{\"unit\":\"CARTON\",\"factor\":" + factor + "}]}").statusCode(422)
+                    .body("details.code", contains("erp.item.factor-invalid")).body("details.field", contains("units[1].factor"));
         }
-        change("erp-units", "Item", "MILK", "{\"purchase_units\":[{\"unit\":\"CARTON\"}]}").statusCode(422)
-                .body("details.code", contains("doctype.field.required")).body("details.field", contains("purchase_units[0].factor"));
-        change("erp-units", "Item", "MILK", "{\"purchase_units\":[{\"unit\":\"NONE\",\"factor\":1}]}").statusCode(422)
-                .body("details.code", contains("doc.link.not-found")).body("details.field", contains("purchase_units[0].unit"));
-        // The stock unit cannot become one of the units it is bought in either
+        change("erp-units", "Item", "MILK", "{\"units\":[{\"unit\":\"CARTON\"}]}").statusCode(422)
+                .body("details.code", contains("doctype.field.required")).body("details.field", contains("units[0].factor"));
+        change("erp-units", "Item", "MILK", "{\"units\":[{\"unit\":\"NONE\",\"factor\":1}]}").statusCode(422)
+                .body("details.code", contains("doc.link.not-found")).body("details.field", contains("units[0].unit"));
+        // The stock unit cannot become one of the other units either
         change("erp-units", "Item", "MILK", "{\"stock_unit\":\"CARTON\"}").statusCode(422).body("details.code", contains("erp.item.unit-is-stock-unit"));
-        change("erp-units", "Item", "MILK", "{\"purchase_units\":[]}").statusCode(200);
+        change("erp-units", "Item", "MILK", "{\"units\":[]}").statusCode(200);
     }
 
     @Test
@@ -288,7 +330,7 @@ class ErpCoreTest {
     void labelsNamesAndErrorsAreInVietnamese() {
         cafe("erp-vi");
         Map.of("Company", "Công ty", "Store", "Cửa hàng", "Warehouse", "Kho", "UoM", "Đơn vị tính", "ItemGroup", "Nhóm mặt hàng", "TaxCategory", "Loại thuế",
-                "Item", "Mặt hàng", "ItemPurchaseUnit", "Đơn vị mua").forEach((doctype, label) ->
+                "Item", "Mặt hàng", "ItemUnit", "Đơn vị quy đổi").forEach((doctype, label) ->
                 in("erp-vi").header("Accept-Language", "vi").get("/api/doctype/" + doctype).then().statusCode(200).body("label", equalTo(label)));
         in("erp-vi").header("Accept-Language", "vi").get("/api/doctype/Company").then()
                 .body("fields.find { it.name == 'tax_method' }.optionLabels", equalTo(Map.of("Deduction", "Khấu trừ", "Direct", "Trực tiếp")));
@@ -300,9 +342,9 @@ class ErpCoreTest {
             in("erp-vi").header("Accept-Language", "en").get("/api/doc/" + doctype + "/" + name).then().body("data.title", not(equalTo("Tên tiếng Việt")));
         });
 
-        in("erp-vi").header("Accept-Language", "vi").body(milk(",\"sellable\":true,\"sale_price\":1000,\"purchase_units\":[{\"unit\":\"CARTON\",\"factor\":0}]"))
+        in("erp-vi").header("Accept-Language", "vi").body(milk(",\"sellable\":true,\"sale_price\":1000,\"units\":[{\"unit\":\"CARTON\",\"factor\":0}]"))
                 .post("/api/doc/Item").then().statusCode(422)
-                .body("errors", contains("trường 'tax_category' là bắt buộc với mặt hàng đang bán", "trường 'purchase_units[0].factor' phải là số lớn hơn 0, không phải '0'"));
+                .body("errors", contains("trường 'tax_category' là bắt buộc với mặt hàng đang bán", "trường 'units[0].factor' phải là số lớn hơn 0 và không quá 1000000, tối đa 6 chữ số thập phân, không phải '0'"));
     }
 
     // --- Roles ---
@@ -322,6 +364,16 @@ class ErpCoreTest {
         for (String doctype : doctypes) create(tenant, doctype, "{}").statusCode(403);
     }
 
+    /** A patch that would be valid for whoever may write, so only the permission can refuse it. */
+    private static void cannotChange(String tenant, String... doctypes) {
+        Map<String, String> names = Map.of("Store", "S1", "Warehouse", "W1", "UoM", "L", "ItemGroup", "COFFEE", "TaxCategory", "VAT8", "Item", "LATTE", "Company", "company");
+        for (String doctype : doctypes) change(tenant, doctype, names.get(doctype), "{}").statusCode(403);
+    }
+
+    private void company(String tenant) {
+        TenantContext.run(tenant, () -> store.insert("Company", Map.of("legal_name", "Mai", "tax_code", "1", "address", "x", "tax_method", "Direct"), "fixture"));
+    }
+
     private static final String[] ALL = {"Company", "Store", "Warehouse", "UoM", "ItemGroup", "TaxCategory", "Item", "Customer", "Account"};
 
     @Test
@@ -331,7 +383,8 @@ class ErpCoreTest {
         reads("erp-cashier", "Item", "ItemGroup", "UoM", "TaxCategory", "Store", "Company");
         cannotRead("erp-cashier", "Customer", "Account", "Warehouse");
         cannotCreate("erp-cashier", ALL);
-        change("erp-cashier", "Item", "LATTE", "{\"sale_price\":1}").statusCode(403);
+        company("erp-cashier");
+        cannotChange("erp-cashier", "Company", "Store", "Warehouse", "UoM", "ItemGroup", "TaxCategory", "Item");
         for (String hidden : List.of("Customer", "Account", "Warehouse")) {
             mcp("erp-cashier", "search_documents", "{\"doctype\":\"" + hidden + "\"}").body("result.isError", equalTo(true));
         }
@@ -350,6 +403,8 @@ class ErpCoreTest {
         create("erp-manager", "Warehouse", "{\"code\":\"W3\",\"title\":\"Warehouse 3\",\"store\":\"S3\"}").statusCode(201);
         change("erp-manager", "Store", "S3", "{\"default_warehouse\":\"W3\"}").statusCode(200);
         cannotCreate("erp-manager", "Company", "Customer", "Account");
+        company("erp-manager");
+        cannotChange("erp-manager", "Company");
         cannotRead("erp-manager", "Customer", "Account");
     }
 
@@ -357,11 +412,11 @@ class ErpCoreTest {
     @TestSecurity(user = "u-accountant", roles = "/tenants/erp-accountant/accountant")
     void anAccountantReadsEverythingAndKeepsTaxesRight() {
         cafe("erp-accountant");
-        TenantContext.run("erp-accountant", () -> store.insert("Company", Map.of("legal_name", "Mai", "tax_code", "1", "address", "x", "tax_method", "Direct"), "fixture"));
+        company("erp-accountant");
         reads("erp-accountant", ALL);
         change("erp-accountant", "TaxCategory", "VAT8", "{\"rate_percent\":10}").statusCode(200);
         change("erp-accountant", "Company", "company", "{\"tax_method\":\"Deduction\"}").statusCode(200);
-        change("erp-accountant", "Item", "LATTE", "{\"sale_price\":1}").statusCode(403);
+        cannotChange("erp-accountant", "Store", "Warehouse", "UoM", "ItemGroup", "Item");
         cannotCreate("erp-accountant", "Company", "Store", "Warehouse", "UoM", "ItemGroup", "TaxCategory", "Item");
     }
 
@@ -372,9 +427,11 @@ class ErpCoreTest {
         reads("erp-bot", "Item", "ItemGroup", "UoM", "TaxCategory");
         cannotRead("erp-bot", "Company", "Store", "Warehouse", "Account");
         cannotCreate("erp-bot", "Company", "Store", "Warehouse", "UoM", "ItemGroup", "TaxCategory", "Item");
+        company("erp-bot");
+        cannotChange("erp-bot", "Company", "Store", "Warehouse", "UoM", "ItemGroup", "TaxCategory", "Item");
         mcp("erp-bot", "list_doctypes", "{}").body("result.isError", equalTo(false))
                 .body("result.structuredContent.items.name", hasItems("Item", "ItemGroup", "UoM", "TaxCategory"))
-                .body("result.structuredContent.items.findAll { it.name in ['Company', 'Store', 'Warehouse', 'Account', 'ItemPurchaseUnit'] }", hasSize(0));
+                .body("result.structuredContent.items.findAll { it.name in ['Company', 'Store', 'Warehouse', 'Account', 'ItemUnit'] }", hasSize(0));
         mcp("erp-bot", "search_documents", "{\"doctype\":\"Item\"}").body("result.structuredContent.items[0].data.sale_price", equalTo(45000));
         mcp("erp-bot", "create_document", "{\"doctype\":\"Item\",\"data\":" + milk("") + "}").body("result.isError", equalTo(true));
     }

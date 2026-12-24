@@ -30,5 +30,8 @@ final class Masters {
         }
     }
 
+    /** Whether a store or a warehouse is in use: anything but an explicit no. */
+    static boolean active(Document doc) { return !"false".equals(doc.getString("active")); }
+
     static boolean blank(Object v) { return v == null || v.toString().isBlank(); }
 }

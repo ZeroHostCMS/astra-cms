@@ -11,11 +11,11 @@ fields:
   - { name: stock_unit,     type: Link,     options: UoM, required: true, in-list: true, label: Stock unit }
   - { name: stocked,        type: Check,    default: false, in-list: true, projected: true, label: Kept in stock }   # milk is, a latte is not
   - { name: sellable,       type: Check,    default: false, in-list: true, projected: true, label: On sale }         # needs sale_price and tax_category
-  - { name: sale_price,     type: Currency, in-list: true, label: Sale price }     # in the tenant's base currency
+  - { name: sale_price,     type: Currency, in-list: true, label: Sale price (VAT included) }   # what the customer pays, in the tenant's base currency
   - { name: tax_category,   type: Link,     options: TaxCategory, label: Tax category }
   - { name: image,          type: Attach,   label: Image }
   - { name: active,         type: Check,    default: true, in-list: true, projected: true, label: Active }
-  - { name: purchase_units, type: Table,    options: ItemPurchaseUnit, label: Purchase units }
+  - { name: units,          type: Table,    options: ItemUnit, label: Other units }   # to buy in or to write recipes with
 
 permissions:
   - { role: admin,         read: true, create: true, write: true }
@@ -34,8 +34,8 @@ translations:
       stock_unit: Đơn vị tồn kho
       stocked: Có theo dõi tồn kho
       sellable: Có bán
-      sale_price: Giá bán
+      sale_price: Giá bán (đã gồm VAT)
       tax_category: Loại thuế
       image: Hình ảnh
       active: Đang dùng
-      purchase_units: Các đơn vị mua
+      units: Các đơn vị khác

@@ -1,5 +1,6 @@
 package io.astra.server;
 
+import io.agroal.api.AgroalDataSource;
 import io.astra.doctype.registry.DocTypeRegistry;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.kernel.app.AppRegistry;
@@ -59,6 +60,7 @@ class OwnReadPermissionTest {
     private static final String OTHER = "u-other";
 
     @Inject DocumentStore store;
+    @Inject AgroalDataSource dataSource;
 
     private static RequestSpecification in(String tenant) {
         return given().header("X-Astra-Tenant", tenant).contentType("application/json");
@@ -159,6 +161,29 @@ class OwnReadPermissionTest {
         in("own-d").post(URL + "/" + name + "/submit").then().statusCode(200);
         in("own-d").post(URL + "/" + name + "/cancel").then().statusCode(200);
         in("own-d").post(URL + "/" + name + "/amend").then().statusCode(201).body("name", equalTo(name + "-1")).body("owner", equalTo(ME));
+    }
+
+    @Test
+    @TestSecurity(user = ME, roles = "/tenants/own-m/clerk")
+    void anAmendmentBySomebodyElseIsMentionedWithoutItsName() {
+        String mine = errand("own-m", ME, 2);
+        String theirs = TenantContext.call("own-m", () -> store.amend("TestErrand", mine, OTHER)).orElseThrow().name();
+        String body = in("own-m").post(URL + "/" + mine + "/amend").then().statusCode(422)
+                .body("details[0].code", equalTo("doc.amend.already-done")).extract().asString();
+        assertFalse(body.contains(theirs));
+        String again = errand("own-m", ME, 2);
+        String own = in("own-m").post(URL + "/" + again + "/amend").then().statusCode(201).extract().path("name");
+        in("own-m").post(URL + "/" + again + "/amend").then().statusCode(422).body("details[0].code", equalTo("doc.amend.already"))
+                .body("errors[0]", equalTo(again + " was already amended as " + own));
+    }
+
+    @Test
+    void ownReadsHaveAnIndexByOwner() throws Exception {
+        try (var conn = dataSource.getConnection(); var rs = conn.createStatement().executeQuery(
+                "SELECT i.indisvalid, pg_get_indexdef(i.indexrelid) FROM pg_index i WHERE i.indexrelid = to_regclass('astra_doc_owner_idx')")) {
+            assertTrue(rs.next() && rs.getBoolean(1));
+            assertTrue(rs.getString(2).endsWith("(tenant_id, doctype, owner, modified_at DESC, name DESC)"));
+        }
     }
 
     @Test

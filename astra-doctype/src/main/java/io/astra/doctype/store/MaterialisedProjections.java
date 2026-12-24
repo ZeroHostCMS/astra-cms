@@ -62,13 +62,20 @@ public class MaterialisedProjections {
             return MaterialisedProjections.expression(field, type).replace(DATA, dataRef);
         }
 
+        /** A number no longer than a long, checked before rounding writes it out: 1e60000000 is short to send. */
+        private static BigDecimal number(String raw) {
+            BigDecimal n = new BigDecimal(raw.trim());
+            if ((long) n.precision() - n.scale() > 19) throw new ArithmeticException("too large");
+            return n;
+        }
+
         /** A filter value from a query parameter, converted to the column's type (Currency to ten-thousandths; a Datetime without
          *  an offset is local time in {@code zone}). */
         Object parse(String raw, Supplier<ZoneId> zone) {
             try {
                 return switch (type) {
-                    case CURRENCY -> new BigDecimal(raw.trim()).movePointRight(4).setScale(0, RoundingMode.HALF_UP).longValueExact();
-                    case INT -> new BigDecimal(raw.trim()).setScale(0, RoundingMode.DOWN).longValueExact();
+                    case CURRENCY -> number(raw).movePointRight(4).setScale(0, RoundingMode.HALF_UP).longValueExact();
+                    case INT -> number(raw).setScale(0, RoundingMode.DOWN).longValueExact();
                     case FLOAT -> Double.parseDouble(raw.trim());
                     case DATE -> LocalDate.parse(raw.trim());
                     case DATETIME -> Datetimes.parse(raw, zone.get());

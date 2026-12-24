@@ -34,6 +34,7 @@ Follow `LedgerStore`: engine in `astra-doctype`, contract in `astra-spi`, no acc
 - Moving average. Money is rounded only when it reaches the general ledger.
 - Lock balance rows in sorted (item, warehouse) order to avoid deadlocks.
 - Going out below zero is allowed and costed at the last known rate. The next receipt posts a `Revaluation` row for the difference and returns it, so the caller posts the same amount to the general ledger.
+- Once an item has moved, its stock unit cannot change. `StockLedger` tells the item hook in `erp-core` whether it has.
 - Movements are valued in the order they are posted. Backdated revaluation is not in this release, so a posting date earlier than the item's last movement is recorded with its date but does not rewrite later costs. Document this limit.
 
 ## Files
@@ -49,6 +50,7 @@ Follow `LedgerStore`: engine in `astra-doctype`, contract in `astra-spi`, no acc
 - [ ] `UPDATE` and `DELETE` on the ledger fail for the app role.
 - [ ] Raw SQL under tenant A sees no row of tenant B, on the parent and on a partition.
 - [ ] A rolled-back document leaves no movement.
+- [ ] Changing the stock unit of an item that has moved is refused; before any movement it is allowed.
 - [ ] Rebuilding balances from the ledger gives the stored balances.
 
 ## Risks

@@ -12,7 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** A warehouse cannot be given to one store while it is the default of another; see {@link StoreHook} for the other side. */
+/** A warehouse cannot be given to one store while it is the default of another, or closed while a working store sells from it; see {@link StoreHook} for the other side. */
 @ApplicationScoped
 public class WarehouseHook implements DocLifecycleHook {
 
@@ -30,6 +30,10 @@ public class WarehouseHook implements DocLifecycleHook {
             // Two are enough: at most one of them is the new owner.
             docs.find("Store", Map.of("default_warehouse", warehouse.name()), 2).stream().filter(s -> !s.name().equals(store)).findFirst()
                     .ifPresent(s -> errors.add(Message.of("erp.warehouse.default-elsewhere", "field", "store", "warehouse", warehouse.name(), "store", s.name())));
+        }
+        if (warehouse.name() != null && !Masters.active(warehouse)) {
+            docs.find("Store", Map.of("default_warehouse", warehouse.name(), "active", "true"), 1).stream().findFirst()
+                    .ifPresent(s -> errors.add(Message.of("erp.warehouse.in-use", "field", "active", "warehouse", warehouse.name(), "store", s.name())));
         }
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
     }

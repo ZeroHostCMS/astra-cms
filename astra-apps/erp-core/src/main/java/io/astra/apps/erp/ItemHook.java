@@ -12,9 +12,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** An item on sale has a price and a tax category; each purchase unit is listed once, with how many stock units it holds. */
+/** An item on sale has a price and a tax category; each other unit is listed once, with how many stock units it holds. */
 @ApplicationScoped
 public class ItemHook implements DocLifecycleHook {
+
+    // Quantities are kept with six decimals, so a smaller factor would turn a quantity into nothing.
+    private static final BigDecimal MAX_FACTOR = BigDecimal.valueOf(1_000_000);
+    private static final int FACTOR_DECIMALS = 6;
 
     @Override
     public String doctype() { return "Item"; }
@@ -31,7 +35,8 @@ public class ItemHook implements DocLifecycleHook {
                 if (Masters.blank(item.get(field))) errors.add(Message.of("erp.item.sellable-incomplete", "field", field));
             }
         }
-        checkPurchaseUnits(item, errors);
+        if (Masters.blank(item.get("stock_unit"))) errors.add(Message.of("erp.item.stock-unit-missing", "field", "stock_unit"));   // an overlay may have made it optional
+        checkUnits(item, errors);
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
     }
 
@@ -40,11 +45,11 @@ public class ItemHook implements DocLifecycleHook {
         return !Masters.blank(item.get("sellable")) && !"false".equals(item.getString("sellable"));
     }
 
-    private static void checkPurchaseUnits(Document item, List<Message> errors) {
+    private static void checkUnits(Document item, List<Message> errors) {
         Set<String> seen = new HashSet<>();
         int i = 0;
-        for (Document.Row row : item.rows("purchase_units")) {
-            String at = "purchase_units[" + i++ + "].";
+        for (Document.Row row : item.rows("units")) {
+            String at = "units[" + i++ + "].";
             String unit = row.getString("unit");
             if (unit != null && unit.equals(item.getString("stock_unit"))) {
                 errors.add(Message.of("erp.item.unit-is-stock-unit", "field", at + "unit", "unit", unit));
@@ -52,8 +57,8 @@ public class ItemHook implements DocLifecycleHook {
                 errors.add(Message.of("erp.item.unit-repeated", "field", at + "unit", "unit", unit));
             }
             BigDecimal factor = Masters.number(row.get("factor"));
-            if (factor == null || factor.signum() <= 0) {
-                errors.add(Message.of("erp.item.factor-invalid", "field", at + "factor", "value", row.get("factor")));
+            if (factor == null || factor.signum() <= 0 || factor.compareTo(MAX_FACTOR) > 0 || factor.stripTrailingZeros().scale() > FACTOR_DECIMALS) {
+                errors.add(Message.of("erp.item.factor-invalid", "field", at + "factor", "value", row.get("factor"), "max", MAX_FACTOR.toPlainString(), "digits", FACTOR_DECIMALS));
             }
         }
     }

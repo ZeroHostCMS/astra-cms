@@ -117,7 +117,7 @@ astra:
         - META-INF/astra/doctypes/customer.doctype.yaml
         - META-INF/astra/doctypes/exchange-rate.doctype.yaml
         - META-INF/astra/doctypes/item-group.doctype.yaml
-        - META-INF/astra/doctypes/item-purchase-unit.doctype.yaml
+        - META-INF/astra/doctypes/item-unit.doctype.yaml
         - META-INF/astra/doctypes/item.doctype.yaml
         - META-INF/astra/doctypes/pricing-rule.doctype.yaml
         - META-INF/astra/doctypes/store.doctype.yaml

@@ -366,11 +366,15 @@ public class DocumentStore implements DocumentService {
             Document cancelled = existing.get();
             if (cancelled.docstatus() != 2) throw DocValidationException.of("doc.amend.not-cancelled");
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT name FROM " + DocTables.of(def) + " WHERE doctype = ? AND amended_from = ?")) {
+                    "SELECT name, owner FROM " + DocTables.of(def) + " WHERE doctype = ? AND amended_from = ?")) {
                 ps.setString(1, doctype);
                 ps.setString(2, name);
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) throw DocValidationException.of("doc.amend.already", "name", name, "amendment", rs.getString(1));
+                    if (rs.next()) {
+                        // Somebody else may have amended it: the caller learns that it is done, not a name they may not read.
+                        if (hiddenFromCaller(new Document(doctype, Map.of()).owner(rs.getString(2)))) throw DocValidationException.of("doc.amend.already-done", "name", name);
+                        throw DocValidationException.of("doc.amend.already", "name", name, "amendment", rs.getString(1));
+                    }
                 }
             }
             // Read-only fields belong to the kernel and hooks; the new revision recomputes them.
@@ -482,12 +486,27 @@ public class DocumentStore implements DocumentService {
      * so for a direct request this repeats an identical decision.
      */
     private void requireCaller(Document doc, Action action) {
-        TenantRequest request = Arc.container().requestContext().isActive()
-                ? Arc.container().instance(TenantRequest.class).get() : null;
-        if (request == null || request.userId() == null) return;
-        Set<String> roles = TenantContext.require().equals(request.tenantId()) ? request.roles() : Set.of();
+        TenantRequest request = caller();
+        if (request == null) return;
+        Set<String> roles = rolesHere(request);
         if (action == Action.SUBMIT) permissions.requireSubmit(doc.doctype(), roles, request.userId(), doc);
         else permissions.require(doc.doctype(), roles, action);
+    }
+
+    private boolean hiddenFromCaller(Document doc) {
+        TenantRequest request = caller();
+        return request != null && permissions.hides(doc.doctype(), rolesHere(request), request.userId(), doc);
+    }
+
+    /** The request of a signed-in user, or null. */
+    private static TenantRequest caller() {
+        TenantRequest request = Arc.container().requestContext().isActive()
+                ? Arc.container().instance(TenantRequest.class).get() : null;
+        return request == null || request.userId() == null ? null : request;
+    }
+
+    private static Set<String> rolesHere(TenantRequest request) {
+        return TenantContext.require().equals(request.tenantId()) ? request.roles() : Set.of();
     }
 
     /** One use of a Link: where it is, for the error, and what it must find. */

@@ -7,7 +7,8 @@ naming: { field: code }
 fields:
   - { name: code,          type: Data,  required: true, in-list: true, label: Tax category code }
   - { name: receipt_label, type: Data,  required: true, in-list: true, translatable: true, label: Label on receipts }
-  - { name: rate_percent,  type: Float, required: true, in-list: true, label: Rate (%) }
+  - { name: treatment,     type: Select, options: [Taxable, Exempt], default: Taxable, required: true, in-list: true, label: Treatment }
+  - { name: rate_percent,  type: Float, in-list: true, label: Rate (%) }   # Taxable needs one, 0 included; Exempt has none
 
 permissions:
   - { role: admin,         read: true, create: true, write: true }
@@ -22,4 +23,5 @@ translations:
     fields:
       code: Mã loại thuế
       receipt_label: Nhãn trên hóa đơn
+      treatment: { label: Cách tính thuế, options: { Taxable: Chịu thuế, Exempt: Không chịu thuế } }
       rate_percent: Thuế suất (%)

@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-/** A store sells from its own warehouse or from one that belongs to no store, never from another store's. */
+/** A store sells from its own warehouse or from one that belongs to no store, never from another store's; a working store needs a working one. */
 @ApplicationScoped
 public class StoreHook implements DocLifecycleHook {
 
@@ -38,9 +38,13 @@ public class StoreHook implements DocLifecycleHook {
             errors.add(Message.of("erp.store.warehouse-of-another", "field", "default_warehouse", "warehouse", code, "store", warehouse.getString("store")));
             return;
         }
-        String before = store.name() == null ? null : docs.get("Store", store.name()).map(s -> s.getString("default_warehouse")).orElse(null);
-        if (Objects.equals(before, code)) return;
-        // Someone may be giving this warehouse to another store right now, and neither of us sees the other's change yet.
+        if (Masters.active(store) && !Masters.active(warehouse)) {
+            errors.add(Message.of("erp.store.warehouse-inactive", "field", "default_warehouse", "warehouse", code));
+            return;
+        }
+        Document before = store.name() == null ? null : docs.get("Store", store.name()).orElse(null);
+        if (before != null && Objects.equals(before.getString("default_warehouse"), code) && (Masters.active(before) || !Masters.active(store))) return;
+        // Someone may be giving this warehouse to another store, or closing it, right now, and neither of us sees the other's change yet.
         // Writing nothing to the version we read makes one of the two saves fail, whichever comes second.
         if (docs.updateSystemFields("Warehouse", code, warehouse.version(), Map.of()).isEmpty()) {
             errors.add(Message.of("doc.concurrent-modification", "doctype", "Warehouse", "name", code));

@@ -82,7 +82,7 @@ permissions:
   - { role: manager, read: true }                             # every document
 ```
 
-Rules add up, so a user with both roles reads everything. With `own` alone, lists and MCP searches hold only the user's documents, and reading, updating, submitting, cancelling or amending another person's answers 404, exactly like a name that does not exist. What cannot be filtered by owner needs `read: true`: replicas, the ledger, and the DocTypes an app's MCP tool names in `reads()`. In `GET /api/iam/me`, `read` is true for `own` as well, and `readScope` says `all`, `own` or `none`. Hooks and background jobs are not limited. Two checks still answer about documents the user cannot read: creating one under a name that is taken, and a `Link` to a name that does not exist.
+Rules add up, so a user with both roles reads everything. With `own` alone, lists and MCP searches hold only the user's documents, and reading, updating, submitting, cancelling or amending another person's answers 404, exactly like a name that does not exist. What cannot be filtered by owner needs `read: true`: replicas, the ledger, and the DocTypes an app's MCP tool names in `reads()`. In `GET /api/iam/me`, `read` is true for `own` as well, and `readScope` says `all`, `own` or `none`. Hooks and background jobs are not limited. Three checks still tell that a document the user cannot read exists: creating one under a name that is taken, a `Link` to a name (accepted when it exists), and amending a document that somebody else has already amended.
 
 ## 2. Storage strategy: zero-DDL by default, ledgers where it matters
 

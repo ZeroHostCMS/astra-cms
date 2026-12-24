@@ -82,7 +82,7 @@ permissions:
   - { role: manager, read: true }                             # mọi tài liệu
 ```
 
-Các quy tắc cộng dồn, nên người có cả hai vai trò đọc được tất cả. Nếu chỉ có `own`, danh sách và tìm kiếm qua MCP chỉ gồm tài liệu của người đó; đọc, sửa, duyệt, hủy hoặc sửa đổi tài liệu của người khác đều trả về 404, giống hệt một tên không tồn tại. Những gì không lọc được theo chủ sở hữu cần `read: true`: bản sao, sổ cái, và các DocType mà tool MCP của app khai trong `reads()`. Trong `GET /api/iam/me`, `read` cũng là true với `own`, còn `readScope` cho biết `all`, `own` hoặc `none`. Hook và tác vụ nền không bị giới hạn. Hai phép kiểm tra vẫn cho biết về tài liệu mà người dùng không đọc được: tạo tài liệu với tên đã có, và `Link` tới một tên không tồn tại.
+Các quy tắc cộng dồn, nên người có cả hai vai trò đọc được tất cả. Nếu chỉ có `own`, danh sách và tìm kiếm qua MCP chỉ gồm tài liệu của người đó; đọc, sửa, duyệt, hủy hoặc sửa đổi tài liệu của người khác đều trả về 404, giống hệt một tên không tồn tại. Những gì không lọc được theo chủ sở hữu cần `read: true`: bản sao, sổ cái, và các DocType mà tool MCP của app khai trong `reads()`. Trong `GET /api/iam/me`, `read` cũng là true với `own`, còn `readScope` cho biết `all`, `own` hoặc `none`. Hook và tác vụ nền không bị giới hạn. Ba phép kiểm tra vẫn cho biết một tài liệu mà người dùng không đọc được có tồn tại: tạo tài liệu với tên đã có, `Link` tới một tên (được nhận khi tên đó tồn tại), và sửa đổi một tài liệu mà người khác đã sửa đổi.
 
 ## 2. Chiến lược lưu trữ: zero-DDL mặc định, ledger ở nơi cần thiết
 
