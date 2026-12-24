@@ -34,6 +34,8 @@ Made while planning, open to change:
 | Sale costs live in their own DocType | There are no field-level permissions, so a cost on the sale would be visible to cashiers |
 | No segregation of duties on promotions | A one-person café must be able to approve what an agent drafted with the owner's token |
 | One tenant is one company, with many stores | Enough for the target shops; multi-company consolidation comes later |
+| Stock values are rounded to the base currency when posted | Otherwise the stock ledger and the inventory account drift apart by rounding; the remainder stays with the goods left |
+| After a reversal, an average cost more than 2 times or less than half the last purchase rate is corrected to that rate | Cancelling out of order can otherwise leave goods worth nothing or several times their price |
 
 ## Non-goals
 
@@ -56,9 +58,9 @@ SaaS sign-up, plans and billing (the next plan); managers limited to one store; 
 |---|-------|--------|
 | 1 | [Child tables](./phase-01-child-tables.md) | Completed |
 | 2 | [Shared ERP master data](./phase-02-erp-core-master-data.md) | Completed |
-| 3 | [Stock ledger](./phase-03-stock-ledger.md) | Pending |
+| 3 | [Stock ledger](./phase-03-stock-ledger.md) | Completed |
 | 4 | [Recipes and stock documents](./phase-04-recipes-and-stock-documents.md) | Pending |
-| 5 | [Atomic, retry-safe submit](./phase-05-atomic-idempotent-submit.md) | Pending |
+| 5 | [Atomic, retry-safe submit](./phase-05-atomic-idempotent-submit.md) | Completed |
 | 6 | [Shift, sale and return](./phase-06-pos-shift-sale-return.md) | Pending |
 | 7 | [Shift close and posting](./phase-07-shift-close-and-posting.md) | Pending |
 | 8 | [POS screen and offline mode](./phase-08-pos-screen-offline.md) | Pending |

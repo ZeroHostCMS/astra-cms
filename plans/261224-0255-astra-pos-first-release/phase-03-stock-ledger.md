@@ -1,7 +1,7 @@
 ---
 phase: 3
 title: "Stock ledger"
-status: pending
+status: completed
 priority: P1
 effort: ""
 dependencies: [2]
@@ -49,13 +49,13 @@ Follow `LedgerStore`: engine in `astra-doctype`, contract in `astra-spi`, no acc
 
 ## Verification
 
-- [ ] A hand-calculated sequence of receipts, sales, a negative balance and a revaluation matches to the last digit.
-- [ ] 50 concurrent sales of the same two items in opposite order end with the right balance and no deadlock.
-- [ ] `UPDATE` and `DELETE` on the ledger fail for the app role.
-- [ ] Raw SQL under tenant A sees no row of tenant B, on the parent and on a partition.
-- [ ] A rolled-back document leaves no movement.
-- [ ] Changing the stock unit of an item that has moved is refused; before any movement it is allowed.
-- [ ] Rebuilding balances from the ledger gives the stored balances.
+- [x] A hand-calculated sequence of receipts, sales, a negative balance and a revaluation matches to the last digit.
+- [x] 50 concurrent sales of the same two items in opposite order end with the right balance and no deadlock.
+- [x] `UPDATE` and `DELETE` on the ledger fail for the app role.
+- [x] Raw SQL under tenant A sees no row of tenant B, on the parent and on a partition.
+- [x] A rolled-back document leaves no movement.
+- [x] Changing the stock unit of an item that has moved is refused; before any movement it is allowed.
+- [x] Rebuilding balances from the ledger gives the stored balances.
 
 ## Risks
 

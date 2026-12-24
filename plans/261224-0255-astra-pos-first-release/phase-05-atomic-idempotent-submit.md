@@ -1,7 +1,7 @@
 ---
 phase: 5
 title: "Atomic, retry-safe submit"
-status: pending
+status: completed
 priority: P1
 effort: ""
 dependencies: [1]
@@ -36,8 +36,8 @@ Create and submit are two requests in two transactions. A dropped connection bet
 
 ## Verification
 
-- [ ] A failing `onSubmit` hook leaves neither the document nor the key.
-- [ ] 20 parallel requests with one key create one document and run hooks once.
-- [ ] The same key in two tenants gives two independent documents.
-- [ ] A caller without read permission gets 403, not the document.
-- [ ] Segregation of duties still applies: a DocType that forbids submitting your own draft refuses `submit=true`.
+- [x] A failing `onSubmit` hook leaves neither the document nor the key.
+- [x] 20 parallel requests with one key create one document and run hooks once.
+- [x] The same key in two tenants gives two independent documents.
+- [x] A caller without read permission gets 403, not the document.
+- [x] Segregation of duties still applies: a DocType that forbids submitting your own draft refuses `submit=true`.
