@@ -1,0 +1,59 @@
+name: PosSale
+module: pos
+kind: transaction
+submittable: true
+naming: { field: receipt_id }
+
+# A receipt: what was sold and paid, or, with kind Return, given back. Amounts are above zero in both. The device
+# calculates a sale and the server checks it; a return is calculated by the server. Cashiers read this document, so
+# nothing in it may tell what goods cost or what a drink is made of: that is in PosSaleCost.
+fields:
+  - { name: receipt_id,     type: Data,     required: true, label: Receipt ID }   # a UUIDv7 made on the device, also the Idempotency-Key
+  - { name: receipt_number, type: Data,     required: true, in-list: true, projected: true, label: Receipt number }   # register, business date and the device's counter: K1-261231-0042
+  - { name: kind,           type: Select,   options: [Sale, Return], default: Sale, in-list: true, projected: true, label: Kind }
+  - { name: shift,          type: Link,     options: PosShift, required: true, in-list: true, projected: true, label: Shift }
+  - { name: original,       type: Link,     options: PosSale, projected: true, label: Receipt returned }
+  - { name: device_time,    type: Datetime, required: true, in-list: true, label: Time on the device }
+  - { name: price_book,     type: Data,     label: Price book version }
+  - { name: lines,          type: Table,    options: PosSaleLine, required: true, label: Lines }
+  - { name: total,          type: Currency, in-list: true, label: Total (VAT included) }
+  - { name: payments,       type: Table,    options: PosSalePayment, label: Payments }
+  - { name: discount,       type: Currency, read-only: true, label: Discount }
+  - { name: tax,            type: Currency, read-only: true, label: VAT in the total }
+  - { name: register,       type: Link,     options: PosRegister, read-only: true, in-list: true, projected: true, label: Register }
+  - { name: store,          type: Link,     options: Store, read-only: true, projected: true, label: Store }
+  - { name: business_date,  type: Date,     read-only: true, in-list: true, projected: true, label: Business date }   # the shift's
+  - { name: received_at,    type: Datetime, read-only: true, label: Received by the server at }
+  - { name: time_differs,   type: Check,    read-only: true, projected: true, label: More than 10 minutes between the two times }   # sold offline, or a wrong clock
+  - { name: price_check,    type: Select,   options: [OK, Mismatch, UnknownBook, NotPriceable], read-only: true, projected: true, label: Price check }
+  - { name: book_total,     type: Currency, read-only: true, label: Total by the price book }   # empty when there was nothing to calculate it with
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true, if-owner: true, submit: true }
+  - { role: store-manager, read: true, create: true, write: true, if-owner: true, submit: true }
+  - { role: accountant,    read: true }
+  - { role: cashier,       read: own,  create: true, submit: true }
+
+translations:
+  vi:
+    label: Phiếu bán hàng
+    fields:
+      receipt_id: Mã phiếu
+      receipt_number: Số phiếu
+      kind: { label: Loại, options: { Sale: Bán, Return: Trả hàng } }
+      shift: Ca
+      original: Phiếu bị trả
+      device_time: Giờ trên thiết bị
+      price_book: Phiên bản bảng giá
+      lines: Dòng hàng
+      total: Tổng tiền (đã gồm VAT)
+      payments: Thanh toán
+      discount: Giảm giá
+      tax: VAT trong tổng tiền
+      register: Quầy
+      store: Cửa hàng
+      business_date: Ngày kinh doanh
+      received_at: Máy chủ nhận lúc
+      time_differs: Hai mốc giờ lệch quá 10 phút
+      price_check: { label: Kiểm tra giá, options: { OK: Khớp, Mismatch: Lệch, UnknownBook: Không có bảng giá này, NotPriceable: Bảng giá không tính được } }
+      book_total: Tổng tiền theo bảng giá

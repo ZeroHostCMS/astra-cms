@@ -1,0 +1,45 @@
+package io.astra.apps.pos;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
+/** Names and values that the documents of the point of sale share. */
+final class Pos {
+
+    static final String REGISTER = "PosRegister";
+    static final String SHIFT = "PosShift";
+    static final String SALE = "PosSale";
+    static final String COST = "PosSaleCost";
+
+    /** The tenant's only document of its kind; it says which account holds the value of a warehouse's stock. */
+    static final String ACCOUNTS = "InventoryAccounts";
+    static final String ACCOUNTS_NAME = "inventory-accounts";
+
+    /** The rows that one Table field can hold. */
+    static final int MAX_ROWS = 500;
+
+    private Pos() { }
+
+    static boolean blank(Object v) { return v == null || v.toString().isBlank(); }
+
+    static boolean yes(Object v) { return v != null && "true".equals(v.toString()); }
+
+    /** Whether a master is in use: anything but an explicit no. */
+    static boolean active(Object v) { return v == null || !"false".equals(v.toString()); }
+
+    /** A Float or Currency value, which the kernel keeps as a number or as text that is one; null when it is empty. */
+    static BigDecimal number(Object v) { return blank(v) ? null : new BigDecimal(v.toString().trim()); }
+
+    /**
+     * What the pieces after the first {@code before}, up to {@code upTo}, are worth of a whole that {@code of} pieces
+     * share. Each part is the difference of two running totals, so however the pieces are divided into parts, all of them
+     * together are exactly the whole, and never more on the way there.
+     */
+    static BigDecimal part(BigDecimal whole, int before, int upTo, int of, int decimals) {
+        return share(whole, upTo, of, decimals).subtract(share(whole, before, of, decimals));
+    }
+
+    private static BigDecimal share(BigDecimal whole, int pieces, int of, int decimals) {
+        return whole.multiply(BigDecimal.valueOf(pieces)).divide(BigDecimal.valueOf(of), decimals, RoundingMode.DOWN);
+    }
+}

@@ -1,0 +1,23 @@
+name: PosSalePayment
+module: pos
+kind: child
+
+fields:
+  - { name: method,       type: Select,   options: [Cash, VietQR], required: true, label: Method }
+  - { name: amount,       type: Currency, required: true, label: Amount }     # its share of the total
+  - { name: tendered,     type: Currency, label: Cash received }              # empty: exactly the amount
+  - { name: change,       type: Currency, read-only: true, label: Change }
+  # A person looked at a phone or an account. No bank has confirmed anything.
+  - { name: confirmed,    type: Check,    label: Transfer seen by staff (not confirmed by the bank) }
+  - { name: confirmed_by, type: Data,     read-only: true, label: Seen by }
+
+translations:
+  vi:
+    label: Dòng thanh toán
+    fields:
+      method: { label: Hình thức, options: { Cash: Tiền mặt, VietQR: VietQR } }
+      amount: Số tiền
+      tendered: Tiền khách đưa
+      change: Tiền thối lại
+      confirmed: Nhân viên đã thấy chuyển khoản (ngân hàng chưa xác nhận)
+      confirmed_by: Người xác nhận

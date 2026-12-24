@@ -119,6 +119,14 @@ astra:
         - META-INF/astra/doctypes/item-group.doctype.yaml
         - META-INF/astra/doctypes/item-unit.doctype.yaml
         - META-INF/astra/doctypes/item.doctype.yaml
+        - META-INF/astra/doctypes/pos-register.doctype.yaml
+        - META-INF/astra/doctypes/pos-sale-cost-row.doctype.yaml
+        - META-INF/astra/doctypes/pos-sale-cost.doctype.yaml
+        - META-INF/astra/doctypes/pos-sale-gap.doctype.yaml
+        - META-INF/astra/doctypes/pos-sale-line.doctype.yaml
+        - META-INF/astra/doctypes/pos-sale-payment.doctype.yaml
+        - META-INF/astra/doctypes/pos-sale.doctype.yaml
+        - META-INF/astra/doctypes/pos-shift.doctype.yaml
         - META-INF/astra/doctypes/pricing-rule.doctype.yaml
         - META-INF/astra/doctypes/recipe-ingredient.doctype.yaml
         - META-INF/astra/doctypes/recipe.doctype.yaml
