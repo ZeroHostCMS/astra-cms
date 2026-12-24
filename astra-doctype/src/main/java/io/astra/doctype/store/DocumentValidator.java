@@ -59,7 +59,8 @@ final class DocumentValidator {
     static void applyDefaultsAndValidate(DocTypeDefinition def, Document doc, Function<String, DocTypeDefinition> children, Supplier<Currency> base,
                                          Map<String, Object> before) {
         List<Message> errors = new ArrayList<>();
-        Set<String> unknownCurrencies = check(def, doc.data(), Map.of(), Set.of(), "", base, errors);
+        Supplier<Currency> baseCurrency = once(base);
+        Set<String> unknownCurrencies = check(def, doc.data(), Map.of(), Set.of(), "", baseCurrency, errors);
         for (FieldDefinition table : def.tables()) {
             Object value = doc.get(table.name());
             List<Map<String, Object>> rows = ChildRows.of(table, value, errors);
@@ -68,11 +69,17 @@ final class DocumentValidator {
             }
             DocTypeDefinition child = children.apply(table.options().getFirst());
             for (int i = 0; i < rows.size(); i++) {
-                check(child, rows.get(i), doc.data(), unknownCurrencies, ChildRows.at(table, i), base, errors);
+                check(child, rows.get(i), doc.data(), unknownCurrencies, ChildRows.at(table, i), baseCurrency, errors);
             }
         }
         TypedValues.check(def, doc.data(), children, () -> before, errors);
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
+    }
+
+    /** Asks only when needed and only once: inside a transaction the tenant's settings may be read again for every amount of every row. */
+    private static Supplier<Currency> once(Supplier<Currency> base) {
+        Currency[] known = new Currency[1];
+        return () -> known[0] == null ? known[0] = base.get() : known[0];
     }
 
     /**

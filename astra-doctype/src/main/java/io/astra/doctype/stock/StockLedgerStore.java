@@ -124,7 +124,19 @@ public class StockLedgerStore implements StockLedger {
             for (Movement m : movements) {
                 StockValue balance = balances.get(new Place(m.item(), m.warehouse()));
                 BigDecimal qty = m.qty().setScale(StockValue.QTY_SCALE);
-                if (!m.receipt()) {
+                if (m.reason() == Reason.COUNT) {
+                    BigDecimal counted = qty;
+                    qty = counted.subtract(balance.qty());
+                    if (qty.signum() == 0) continue;
+                    if (qty.signum() > 0) {
+                        BigDecimal found = balance.worthOf(counted).subtract(balance.value());
+                        BigDecimal rate = StockValue.rateOf(found, qty);
+                        if (balance.lastRate() == null && rate.signum() > 0) balance.lastRate(rate);
+                        rows.add(move(balance, m, Kind.MOVEMENT, qty, rate, found));
+                        continue;
+                    }
+                }
+                if (qty.signum() < 0) {
                     BigDecimal cost = balance.costOf(qty.negate());
                     costs.put(m.row(), cost);
                     rows.add(move(balance, m, Kind.MOVEMENT, qty, StockValue.rateOf(cost, qty.negate()), cost.negate()));
@@ -136,16 +148,18 @@ public class StockLedgerStore implements StockLedger {
                 BigDecimal revaluation = balance.revaluationOnReceipt(qty, cost);
                 // Free goods say nothing about what the item costs: a rate of zero would make shortages free and switch the check
                 // of reversals off.
-                boolean purchase = m.rate() != null && m.rate().signum() > 0;
+                boolean purchase = m.reason() == Reason.PURCHASE && rate.signum() > 0;
                 // What comes back or from another warehouse has a price of its own past; it only helps when nothing else is known.
                 if (purchase || balance.lastRate() == null && rate.signum() > 0) balance.lastRate(rate);
                 rows.add(move(balance, new Posted(m.row(), m.item(), m.warehouse(), Kind.MOVEMENT, qty, rate, cost), purchase));
                 if (revaluation.signum() != 0) rows.add(move(balance, m, Kind.REVALUATION, zeroQty(), null, revaluation));
             }
             ensurePartition(conn, postingDate);
-            claim(conn, voucherType, voucherNo, "Movement", movements.stream().map(Movement::row).toList());
+            claim(conn, voucherType, voucherNo, movements.stream().map(Movement::row).toList());
             insert(conn, voucherType, voucherNo, postingDate, rows);
             save(conn, balances);
+            for (Row r : rows) balances.remove(new Place(r.posted().item(), r.posted().warehouse()));
+            forgetUnmoved(conn, balances.keySet());
             return rows.stream().map(Row::posted).toList();
         });
     }
@@ -175,14 +189,14 @@ public class StockLedgerStore implements StockLedger {
                 last.put(place, p);
                 if (p.kind() == Kind.MOVEMENT && p.qty().signum() > 0) receipts.add(place);
             }
-            for (Place place : receipts) balances.get(place).lastRate(lastRateWithout(conn, place, voucherType, voucherNo));
+            lastRatesWithout(conn, receipts, voucherType, voucherNo).forEach((place, rate) -> balances.get(place).lastRate(rate));
             last.forEach((place, p) -> {
                 StockValue balance = balances.get(place);
                 BigDecimal misfit = balance.misfit(before.get(place)[0], before.get(place)[1]);
                 if (misfit.signum() != 0) rows.add(move(balance, p, Kind.REVALUATION, zeroQty(), null, misfit));
             });
             ensurePartition(conn, today);
-            claim(conn, voucherType, voucherNo, "Reversal", original.stream().map(Posted::row).distinct().toList());
+            claimReversal(conn, voucherType, voucherNo);
             insert(conn, voucherType, voucherNo, today, rows);
             save(conn, balances);
             return rows.stream().map(Row::posted).toList();
@@ -208,6 +222,12 @@ public class StockLedgerStore implements StockLedger {
         Objects.requireNonNull(warehouse, "warehouse");
         return balanceRows(warehouse, null, null, null, null).stream().map(r -> new Balance((String) r.get("item"), (String) r.get("warehouse"),
                 (BigDecimal) r.get("qty"), (BigDecimal) r.get("value"), (BigDecimal) r.get("last_rate"))).toList();
+    }
+
+    @Override
+    public List<String> warehousesInStock() {
+        return tx.inTenantTx(conn -> LedgerStore.query(conn, "SELECT DISTINCT warehouse FROM astra_stock_balance WHERE qty <> 0 ORDER BY warehouse", List.of()))
+                .stream().map(r -> (String) r.get("warehouse")).toList();
     }
 
     /** One page of balances and the cursor of the page after it ({@code null} when this page is the last). */
@@ -328,6 +348,12 @@ public class StockLedgerStore implements StockLedger {
             if (m.item() == null) errors.add(Message.of("stock.item.unknown", "item", ""));
             if (m.warehouse() == null) errors.add(Message.of("stock.warehouse.unknown", "warehouse", ""));
             if (!rows.add(m.row())) errors.add(Message.of("stock.voucher.row-repeated", "voucher", voucherNo, "row", m.row()));
+            if (m.reason() == Reason.COUNT) {
+                if (m.qty().signum() < 0 || !fits(m.qty(), StockValue.QTY_SCALE, MAX_QTY)) {
+                    errors.add(Message.of("stock.qty.count-invalid", "item", m.item(), "value", m.qty().toString(), "digits", StockValue.QTY_SCALE));
+                }
+                continue;
+            }
             if (!fits(m.qty(), StockValue.QTY_SCALE, MAX_QTY) || m.qty().signum() != (m.receipt() ? 1 : -1)) {
                 errors.add(Message.of("stock.qty.invalid", "item", m.item(), "value", (m.receipt() ? m.qty() : m.qty().negate()).toString(), "digits", StockValue.QTY_SCALE));
                 continue;
@@ -436,12 +462,10 @@ public class StockLedgerStore implements StockLedger {
             }
             create.executeBatch();
         }
-        Place[] all = out.keySet().toArray(Place[]::new);
         try (PreparedStatement lock = conn.prepareStatement("SELECT b.item, b.warehouse, b.qty, b.value, b.last_rate FROM astra_stock_balance b "
                 + "JOIN unnest(?::text[], ?::text[]) AS p (item, warehouse) ON p.item = b.item AND p.warehouse = b.warehouse "
                 + "ORDER BY b.item, b.warehouse FOR UPDATE OF b")) {
-            lock.setArray(1, conn.createArrayOf("text", Arrays.stream(all).map(Place::item).toArray()));
-            lock.setArray(2, conn.createArrayOf("text", Arrays.stream(all).map(Place::warehouse).toArray()));
+            setPlaces(conn, lock, 1, out.keySet());
             try (ResultSet rs = lock.executeQuery()) {
                 while (rs.next()) out.put(new Place(rs.getString(1), rs.getString(2)), new StockValue(currency.getDefaultFractionDigits(), rs.getBigDecimal(3), rs.getBigDecimal(4), rs.getBigDecimal(5)));
             }
@@ -496,32 +520,49 @@ public class StockLedgerStore implements StockLedger {
         }
     }
 
-    /** The last known rate once the voucher, whose reversal is not written yet, no longer counts. */
-    private static BigDecimal lastRateWithout(Connection conn, Place place, String voucherType, String voucherNo) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement("SELECT "
-                + lastRate("r.item = ? AND r.warehouse = ? AND NOT (r.voucher_type = ? AND r.voucher_no = ?)"))) {
-            for (int i = 0; i < 8; i += 4) {
-                ps.setString(i + 1, place.item());
-                ps.setString(i + 2, place.warehouse());
-                ps.setString(i + 3, voucherType);
-                ps.setString(i + 4, voucherNo);
+    /** The last known rate of each place once the voucher, whose reversal is not written yet, no longer counts; null when there is none. */
+    private static Map<Place, BigDecimal> lastRatesWithout(Connection conn, Collection<Place> places, String voucherType, String voucherNo) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT p.item, p.warehouse, "
+                + lastRate("r.item = p.item AND r.warehouse = p.warehouse AND NOT (r.voucher_type = ? AND r.voucher_no = ?)")
+                + " FROM unnest(?::text[], ?::text[]) AS p (item, warehouse)")) {
+            for (int i = 0; i < 4; i += 2) {
+                ps.setString(i + 1, voucherType);
+                ps.setString(i + 2, voucherNo);
             }
+            setPlaces(conn, ps, 5, places);
             try (ResultSet rs = ps.executeQuery()) {
-                rs.next();
-                return rs.getBigDecimal(1);
+                Map<Place, BigDecimal> out = new HashMap<>();
+                while (rs.next()) out.put(new Place(rs.getString(1), rs.getString(2)), rs.getBigDecimal(3));
+                return out;
             }
         }
     }
 
+    /** Sets two parameters for {@code unnest}: the items and the warehouses. */
+    private static void setPlaces(Connection conn, PreparedStatement ps, int first, Collection<Place> places) throws SQLException {
+        ps.setArray(first, conn.createArrayOf("text", places.stream().map(Place::item).toArray()));
+        ps.setArray(first + 1, conn.createArrayOf("text", places.stream().map(Place::warehouse).toArray()));
+    }
+
     /** The unique key behind this refuses a second posting even if the checks above it were ever bypassed. */
-    private static void claim(Connection conn, String voucherType, String voucherNo, String kind, List<String> rows) throws SQLException {
+    private static void claim(Connection conn, String voucherType, String voucherNo, List<String> rows) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("INSERT INTO astra_stock_voucher_row (tenant_id, voucher_type, voucher_no, voucher_row, kind) "
-                + "SELECT ?, ?, ?, r, ? FROM unnest(?::text[]) AS r")) {
+                + "SELECT ?, ?, ?, r, 'Movement' FROM unnest(?::text[]) AS r")) {
             ps.setString(1, TenantContext.require());
             ps.setString(2, voucherType);
             ps.setString(3, voucherNo);
-            ps.setString(4, kind);
-            ps.setArray(5, conn.createArrayOf("text", rows.toArray()));
+            ps.setArray(4, conn.createArrayOf("text", rows.toArray()));
+            ps.executeUpdate();
+        }
+    }
+
+    /** Every row the voucher claimed, those of counts that moved nothing included, so that it is reversed once. */
+    private static void claimReversal(Connection conn, String voucherType, String voucherNo) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("INSERT INTO astra_stock_voucher_row (tenant_id, voucher_type, voucher_no, voucher_row, kind) "
+                + "SELECT tenant_id, voucher_type, voucher_no, voucher_row, 'Reversal' FROM astra_stock_voucher_row "
+                + "WHERE voucher_type = ? AND voucher_no = ? AND kind = 'Movement'")) {
+            ps.setString(1, voucherType);
+            ps.setString(2, voucherNo);
             ps.executeUpdate();
         }
     }
@@ -563,6 +604,19 @@ public class StockLedgerStore implements StockLedger {
                 ps.addBatch();
             }
             ps.executeBatch();
+        }
+    }
+
+    /**
+     * Removes the balance rows of places without a ledger row, which were only made to lock them for a count that then
+     * found nothing. Whoever waits to create the same row does so after this transaction.
+     */
+    private static void forgetUnmoved(Connection conn, Collection<Place> places) throws SQLException {
+        if (places.isEmpty()) return;
+        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM astra_stock_balance b USING unnest(?::text[], ?::text[]) AS p (item, warehouse) "
+                + "WHERE b.item = p.item AND b.warehouse = p.warehouse AND NOT EXISTS (SELECT 1 FROM astra_stock_ledger l WHERE l.item = b.item AND l.warehouse = b.warehouse)")) {
+            setPlaces(conn, ps, 1, places);
+            ps.executeUpdate();
         }
     }
 

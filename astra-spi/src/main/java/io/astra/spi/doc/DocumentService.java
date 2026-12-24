@@ -1,5 +1,6 @@
 package io.astra.spi.doc;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -12,6 +13,9 @@ import java.util.Optional;
 public interface DocumentService {
 
     Optional<Document> get(String doctype, String name);
+
+    /** The documents with these names, by name, read at once; names without a document are left out. */
+    Map<String, Document> getAll(String doctype, Collection<String> names);
 
     /** Documents whose fields equal the given values (or {@code docstatus}), newest first. */
     List<Document> find(String doctype, Map<String, String> filters, int limit);
