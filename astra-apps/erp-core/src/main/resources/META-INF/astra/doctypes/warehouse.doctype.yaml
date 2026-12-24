@@ -1,0 +1,24 @@
+name: Warehouse
+module: erp
+kind: master
+naming: { field: code }
+
+fields:
+  - { name: code,   type: Data,  required: true, in-list: true, label: Warehouse code }
+  - { name: title,  type: Data,  required: true, in-list: true, label: Warehouse name }
+  - { name: store,  type: Link,  options: Store, in-list: true, projected: true, label: Store }   # empty: shared, such as a central kitchen
+  - { name: active, type: Check, default: true, in-list: true, projected: true, label: Active }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: store-manager, read: true, create: true, write: true }
+  - { role: accountant,    read: true }
+
+translations:
+  vi:
+    label: Kho
+    fields:
+      code: Mã kho
+      title: Tên kho
+      store: Cửa hàng
+      active: Đang hoạt động

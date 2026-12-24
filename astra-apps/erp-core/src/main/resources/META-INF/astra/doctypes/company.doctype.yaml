@@ -1,0 +1,29 @@
+name: Company
+module: erp
+kind: setup
+naming: { field: company_id }     # always "company": one document per tenant
+
+# The legal entity behind every store of the tenant: who issues its receipts and invoices, and how it pays VAT.
+fields:
+  - { name: company_id, type: Data,   read-only: true, default: company, label: Company ID }
+  - { name: legal_name, type: Data,   required: true, in-list: true, label: Legal name }
+  - { name: tax_code,   type: Data,   required: true, in-list: true, label: Tax code }
+  - { name: address,    type: Text,   required: true, label: Registered address }
+  # Deduction: VAT on every line. Direct: tax on revenue, so a receipt has no VAT line.
+  - { name: tax_method, type: Select, options: [Deduction, Direct], required: true, in-list: true, label: Tax method }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: accountant,    read: true, write: true }
+  - { role: store-manager, read: true }
+  - { role: cashier,       read: true }   # printed on receipts
+
+translations:
+  vi:
+    label: Công ty
+    fields:
+      company_id: Mã công ty
+      legal_name: Tên pháp lý
+      tax_code: Mã số thuế
+      address: Địa chỉ đăng ký
+      tax_method: { label: Phương pháp tính thuế, options: { Deduction: Khấu trừ, Direct: Trực tiếp } }

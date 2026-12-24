@@ -1,0 +1,15 @@
+name: ItemPurchaseUnit
+module: erp
+kind: child
+
+# A unit an item is bought in. With litres as the stock unit, a carton of 12 one-litre packs has factor 12.
+fields:
+  - { name: unit,   type: Link,  options: UoM, required: true, label: Unit }
+  - { name: factor, type: Float, required: true, label: Stock units in one }
+
+translations:
+  vi:
+    label: Đơn vị mua
+    fields:
+      unit: Đơn vị
+      factor: Số đơn vị tồn kho trong một đơn vị

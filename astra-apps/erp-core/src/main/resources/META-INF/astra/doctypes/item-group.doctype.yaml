@@ -1,0 +1,27 @@
+name: ItemGroup
+module: erp
+kind: master
+naming: { field: code }
+
+# A section of the menu.
+fields:
+  - { name: code,       type: Data,  required: true, in-list: true, label: Group code }
+  - { name: title,      type: Data,  required: true, in-list: true, translatable: true, label: Group name }
+  - { name: sort_order, type: Int,   default: 0, in-list: true, label: Position on the menu }   # lowest first
+  - { name: active,     type: Check, default: true, in-list: true, projected: true, label: Active }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: store-manager, read: true, create: true, write: true }
+  - { role: accountant,    read: true }
+  - { role: cashier,       read: true }
+  - { role: release-bot,   read: true }   # the AI's token: reads the menu, writes nothing
+
+translations:
+  vi:
+    label: Nhóm mặt hàng
+    fields:
+      code: Mã nhóm
+      title: Tên nhóm
+      sort_order: Vị trí trên thực đơn
+      active: Đang dùng
