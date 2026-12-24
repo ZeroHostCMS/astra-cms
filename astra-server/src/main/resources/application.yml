@@ -120,6 +120,8 @@ astra:
         - META-INF/astra/doctypes/item-unit.doctype.yaml
         - META-INF/astra/doctypes/item.doctype.yaml
         - META-INF/astra/doctypes/pricing-rule.doctype.yaml
+        - META-INF/astra/doctypes/recipe-ingredient.doctype.yaml
+        - META-INF/astra/doctypes/recipe.doctype.yaml
         - META-INF/astra/doctypes/store.doctype.yaml
         - META-INF/astra/doctypes/support-ticket.doctype.yaml
         - META-INF/astra/doctypes/tax-category.doctype.yaml
