@@ -192,10 +192,12 @@ Role changes made by a tenant admin reach the user's token at the next refresh, 
 | `PUT /api/iam/tenants/{t}` | platform admin | `{name, publicSignup}` |
 | `/api/doc/{DocType}` | tenant member | Generated document API, checked against the DocType's `permissions` |
 
-Tenant roles are `admin`, `editor`, `author` and `reader`. For `Article`, admins and editors can read,
-create and write everything. Authors can read and create, and can write only their own documents. Readers
-can only read. A platform admin manages tenants and members but gets no document access unless also made a
-member.
+Tenant roles are listed in `astra.iam.tenant-roles` (`application.yml` of `astra-server`): `admin`, `editor`,
+`author`, `reader`, `sales`, `ops`, `care`, `accountant`, `hr`, `dispatcher`, `release-bot`, `cashier` and
+`store-manager`. What a role may do is decided by each DocType's `permissions`; no matching rule means no
+access. For `Article`, admins and editors can read, create and write everything. Authors can read and
+create, and can write only their own documents. Readers can only read. A platform admin manages tenants and
+members but gets no document access unless also made a member.
 
 Errors are JSON `{"error": "..."}`:
 

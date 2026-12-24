@@ -28,7 +28,7 @@ make demo-seed                          # demo companies and data, through the R
 open http://localhost:8080/desk/        # sign in as mai / Astra@123 (administrator)
 ```
 
-The other demo users are `tuan` (sales), `quang` (operations), `ha` (customer care), `khoa` and `thu` (accountants), `hanh` (HR) and `linh` (dispatcher), all with the same password. The commands in the sections below run scenes in the terminal; add `PAUSE=0` to run them without stopping. The code behind each mechanism is listed in [What runs today](what-runs-today.md).
+The other demo users are `tuan` (sales), `quang` (operations), `ha` (customer care), `khoa` and `thu` (accountants), `hanh` (HR), `linh` (dispatcher), `yen` (cashier) and `phuc` (store manager), all with the same password. The commands in the sections below run scenes in the terminal; add `PAUSE=0` to run them without stopping. The code behind each mechanism is listed in [What runs today](what-runs-today.md).
 
 ## Build
 
