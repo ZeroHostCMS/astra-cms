@@ -125,14 +125,21 @@ final class DocTypeLoader {
         for (JsonNode f : root.path("fields")) fields.add(field(f, "DocType " + resource));
         List<PermissionRule> permissions = new ArrayList<>();
         for (JsonNode p : root.path("permissions")) {
+            JsonNode read = p.path("read");
+            boolean readOwn = read.isTextual() && "own".equals(read.asText());
+            if (!read.isMissingNode() && !read.isBoolean() && !readOwn) {
+                throw new InvalidArgumentException(Message.of("doctype.permission.read-invalid",
+                        "where", "DocType " + resource, "role", p.path("role").asText(""), "value", read.toString()));
+            }
             permissions.add(new PermissionRule(
                     p.path("role").asText(null),
-                    p.path("read").asBoolean(false),
+                    read.asBoolean(false),
                     p.path("create").asBoolean(false),
                     p.path("write").asBoolean(false),
                     p.path("if-owner").asBoolean(false),
                     p.path("submit").asBoolean(false),
-                    p.path("cancel").asBoolean(false)));
+                    p.path("cancel").asBoolean(false),
+                    readOwn));
         }
         JsonNode naming = root.path("naming");
         String partition = root.path("partition").asText("none");

@@ -31,11 +31,14 @@ import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Generated document API: one resource serves every DocType.
  * Each handler checks the DocType's permission rules against the caller's roles in the tenant,
  * then runs on a virtual thread with the request's tenant bound in the ScopedValue scope.
+ * To a caller who may read only their own documents, another person's answers like a name that does not exist,
+ * whatever the action.
  */
 @Path("/api/doc/{doctype}")
 @Produces(MediaType.APPLICATION_JSON)
@@ -65,14 +68,14 @@ public class DocResource {
                          @QueryParam("offset") @DefaultValue("0") int offset,
                          @QueryParam("after") String after,
                          @Context UriInfo uri) {
-        permissions.require(doctype, tenant.roles(), Action.READ);
+        Optional<String> onlyOwner = permissions.requireReadOwner(doctype, tenant.roles(), tenant.userId());
         Map<String, String> filters = new LinkedHashMap<>();
         uri.getQueryParameters().forEach((k, v) -> {
             if (!k.equals("limit") && !k.equals("offset") && !k.equals("after") && !v.isEmpty()) filters.put(k, v.getFirst());
         });
         boolean all = filters.remove("locale", ALL);
         return scoped(() -> {
-            DocumentStore.Page page = store.page(doctype, filters, Math.clamp(limit, 1, 200), Math.max(offset, 0), after);
+            DocumentStore.Page page = store.page(doctype, filters, Math.clamp(limit, 1, 200), Math.max(offset, 0), after, onlyOwner);
             Response.ResponseBuilder ok = Response.ok(page.docs().stream().map(d -> toJson(d, all)).toList());
             if (page.next() != null) ok.header("X-Next-Cursor", page.next());
             return ok.build();
@@ -84,8 +87,8 @@ public class DocResource {
     @Path("/{name}")
     public Map<String, Object> get(@PathParam("doctype") String doctype, @PathParam("name") String name,
                                    @QueryParam("locale") String locale) {
-        permissions.require(doctype, tenant.roles(), Action.READ);
-        return scoped(() -> store.get(doctype, name).map(d -> toJson(d, ALL.equals(locale)))
+        permissions.requireReadOwner(doctype, tenant.roles(), tenant.userId());
+        return scoped(() -> visible(doctype, name).map(d -> toJson(d, ALL.equals(locale)))
                 .orElseThrow(() -> notFound(doctype, name)));
     }
 
@@ -114,6 +117,7 @@ public class DocResource {
         // The permission check (if-owner rules need the stored document) runs inside the update's transaction.
         return scoped(() -> store.update(doctype, name, patch, language,
                         existing -> {
+                            if (hidden(existing)) throw notFound(doctype, name);
                             permissions.requireWrite(doctype, tenant.roles(), tenant.userId(), existing);
                             requireVersion(existing, read);
                         })
@@ -133,7 +137,7 @@ public class DocResource {
     public Map<String, Object> submit(@PathParam("doctype") String doctype, @PathParam("name") String name) {
         return scoped(() -> {
             store.requireSubmittable(doctype);
-            Document existing = store.get(doctype, name).orElseThrow(() -> notFound(doctype, name));
+            Document existing = visible(doctype, name).orElseThrow(() -> notFound(doctype, name));
             permissions.requireSubmit(doctype, tenant.roles(), tenant.userId(), existing);
             return store.submit(doctype, name).map(this::toJson)
                     .orElseThrow(() -> notFound(doctype, name));
@@ -144,15 +148,32 @@ public class DocResource {
     @Path("/{name}/cancel")
     public Map<String, Object> cancel(@PathParam("doctype") String doctype, @PathParam("name") String name) {
         permissions.require(doctype, tenant.roles(), Action.CANCEL);
-        return scoped(() -> store.cancel(doctype, name).map(this::toJson)
-                .orElseThrow(() -> notFound(doctype, name)));
+        return scoped(() -> {
+            store.requireSubmittable(doctype);
+            visible(doctype, name).orElseThrow(() -> notFound(doctype, name));
+            return store.cancel(doctype, name).map(this::toJson)
+                    .orElseThrow(() -> notFound(doctype, name));
+        });
     }
 
     @POST
     @Path("/{name}/amend")
     public Response amend(@PathParam("doctype") String doctype, @PathParam("name") String name) {
         permissions.require(doctype, tenant.roles(), Action.CREATE);
-        return scoped(() -> created(store.amend(doctype, name, tenant.userId()).orElseThrow(() -> notFound(doctype, name))));
+        return scoped(() -> {
+            store.requireSubmittable(doctype);
+            visible(doctype, name).orElseThrow(() -> notFound(doctype, name));
+            return created(store.amend(doctype, name, tenant.userId()).orElseThrow(() -> notFound(doctype, name)));
+        });
+    }
+
+    /** The document, unless the caller must not learn that it exists. A document never changes owner. */
+    private Optional<Document> visible(String doctype, String name) {
+        return store.get(doctype, name).filter(d -> !hidden(d));
+    }
+
+    private boolean hidden(Document d) {
+        return permissions.hides(d.doctype(), tenant.roles(), tenant.userId(), d);
     }
 
     private Response created(Document d) {

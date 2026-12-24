@@ -18,9 +18,10 @@ import java.util.Map;
 
 /**
  * Runs an app's {@link McpTool} for the authenticated caller of the current request, whichever endpoint received it
- * (the MCP server, or a REST facade such as the dispatch copilot): binds the caller's tenant, requires read permission
- * on every DocType in {@link McpTool#reads()}, logs user, tenant and tool, and masks PII in the result. Whether the
- * call may have written is reported so the endpoint can answer with {@code X-Tx-LSN}.
+ * (the MCP server, or a REST facade such as the dispatch copilot): binds the caller's tenant, requires full read
+ * permission (own reads are not enough: a tool does not filter by owner) on every DocType in {@link McpTool#reads()},
+ * logs user, tenant and tool, and masks PII in the result. Whether the call may have written is reported so the
+ * endpoint can answer with {@code X-Tx-LSN}.
  */
 @ApplicationScoped
 public class AppToolInvoker {

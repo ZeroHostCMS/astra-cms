@@ -11,6 +11,7 @@ import jakarta.inject.Inject;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -22,11 +23,15 @@ public class DocPermissions {
 
     public enum Action { READ, CREATE, WRITE, SUBMIT, CANCEL }
 
-    /** What a role set may do with one DocType; {@code write} is {@code all}, {@code own} or {@code none}. */
-    public record Effective(boolean read, boolean create, String write, boolean submit, boolean cancel) { }
+    /**
+     * What a role set may do with one DocType; {@code readScope} and {@code write} are {@code all}, {@code own} or
+     * {@code none}. {@code read} is true when the user may read at least their own documents.
+     */
+    public record Effective(boolean read, String readScope, boolean create, String write, boolean submit, boolean cancel) { }
 
     @Inject DocTypeRegistry registry;
 
+    /** Requires the action on any document. {@link Action#READ} here means every document: own reads do not satisfy it. */
     public void require(String doctype, Set<String> roles, Action action) {
         if (!allows(registry.require(doctype), roles, action, false)) {
             throw new AccessDeniedException(switch (action) {
@@ -37,6 +42,25 @@ public class DocPermissions {
                 case CANCEL -> Message.of("permission.cancel", "doctype", doctype);
             });
         }
+    }
+
+    /**
+     * Read check for callers that filter by owner: empty when the user may read every document, otherwise the only
+     * owner whose documents they may read. Everything else must ask {@link #require} for full read permission.
+     */
+    public Optional<String> requireReadOwner(String doctype, Set<String> roles, String userId) {
+        DocTypeDefinition def = registry.require(doctype);
+        if (userId != null && readsOnlyOwn(def, roles)) return Optional.of(userId);
+        require(doctype, roles, Action.READ);
+        return Optional.empty();
+    }
+
+    /**
+     * Whether a user who may read only their own documents must not learn that this one exists. False for a user
+     * without any read rule: what they may do is refused openly, action by action.
+     */
+    public boolean hides(String doctype, Set<String> roles, String userId, Document existing) {
+        return readsOnlyOwn(registry.require(doctype), roles) && (userId == null || !userId.equals(existing.owner()));
     }
 
     /** Write check for an existing document: rules with {@code if-owner} apply only to the owner. */
@@ -62,16 +86,24 @@ public class DocPermissions {
     public Map<String, Effective> effective(Set<String> roles) {
         Map<String, Effective> out = new LinkedHashMap<>();
         for (DocTypeDefinition def : registry.all()) {
+            boolean readAll = allows(def, roles, Action.READ, false);
+            boolean readOwn = readsOnlyOwn(def, roles);
             boolean writeAny = allows(def, roles, Action.WRITE, false);
             boolean writeOwn = allows(def, roles, Action.WRITE, true);
             out.put(def.name(), new Effective(
-                    allows(def, roles, Action.READ, false),
+                    readAll || readOwn,
+                    readAll ? "all" : readOwn ? "own" : "none",
                     allows(def, roles, Action.CREATE, false),
                     writeAny ? "all" : writeOwn ? "own" : "none",
                     allows(def, roles, Action.SUBMIT, false),
                     allows(def, roles, Action.CANCEL, false)));
         }
         return out;
+    }
+
+    private static boolean readsOnlyOwn(DocTypeDefinition def, Set<String> roles) {
+        return !allows(def, roles, Action.READ, false)
+                && def.permissions().stream().anyMatch(rule -> rule.readOwn() && roles.contains(rule.role()));
     }
 
     private static boolean allows(DocTypeDefinition def, Set<String> roles, Action action, boolean owner) {

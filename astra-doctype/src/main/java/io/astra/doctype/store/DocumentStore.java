@@ -68,7 +68,7 @@ public class DocumentStore implements DocumentService {
      * expression is the one projected fields are indexed on) or the core {@code docstatus} column.
      */
     public List<Document> list(String doctype, Map<String, String> filters, int limit, int offset) {
-        return page(doctype, filters, limit, offset, null).docs();
+        return page(doctype, filters, limit, offset, null, Optional.empty()).docs();
     }
 
     /** One page of a list and the cursor of the page after it ({@code null} when this page is the last). */
@@ -79,12 +79,19 @@ public class DocumentStore implements DocumentService {
      * A cursor costs the same on page 1 and page 10,000: the query seeks to {@code (modified_at, name)} in the
      * index instead of reading and discarding {@code offset} rows (200 ms at offset 200,000 on 5 million rows,
      * 0.2 ms with a cursor). Ties on {@code modified_at} are broken by {@code name}, unique within a DocType.
+     *
+     * @param onlyOwner the user whose documents alone are listed, empty for everybody's
+     *                  (see {@link DocPermissions#requireReadOwner}); filters narrow it further and cannot lift it
      */
-    public Page page(String doctype, Map<String, String> filters, int limit, int offset, String after) {
+    public Page page(String doctype, Map<String, String> filters, int limit, int offset, String after, Optional<String> onlyOwner) {
         DocTypeDefinition def = overlays.effective(doctype);
         String table = DocTables.of(def);
         StringBuilder sql = new StringBuilder("SELECT * FROM " + table + " WHERE doctype = ?");
         List<Object> params = new ArrayList<>(List.of(doctype));
+        onlyOwner.ifPresent(owner -> {
+            sql.append(" AND owner = ?");
+            params.add(owner);
+        });
         boolean range = false;
         for (Map.Entry<String, String> f : filters.entrySet()) {
             range |= appendFilter(def, table, f.getKey(), f.getValue(), sql, params);

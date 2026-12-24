@@ -165,8 +165,9 @@ class AstraApi {
 
 1. Call `GET /api/iam/me`. It returns the user's profile, `platformAdmin`, and a `tenants` list. Each entry
    holds the user's `roles` in that tenant and the effective `permissions` per DocType, for example
-   `{"Article": {"read": true, "create": true, "write": "own"}}`. Use these to show or hide actions. The
-   server enforces the same rules either way.
+   `{"Article": {"read": true, "readScope": "all", "create": true, "write": "own"}}`. Use these to show or
+   hide actions. `read` is also true for a user who may read only their own documents; `readScope` is then
+   `own`. The server enforces the same rules either way.
 2. If `tenants` is empty, the user just self-registered. Join the app's tenant with
    `POST /api/iam/tenants/{tenant}/join`, or let the user pick one from `GET /api/iam/tenants/public`.
    The user joins as `reader`. The response contains `"refreshToken": true`. Call `refresh()` before using

@@ -40,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -228,18 +229,19 @@ public class McpServer {
 
     private Object search(Map<String, Object> args) {
         String doctype = required(args, "doctype");
-        permissions.require(doctype, tenant.roles(), Action.READ);
+        Optional<String> onlyOwner = permissions.requireReadOwner(doctype, tenant.roles(), tenant.userId());
         Map<String, String> filters = new LinkedHashMap<>();
         if (args.get("filters") instanceof Map<?, ?> f) f.forEach((k, v) -> filters.put(String.valueOf(k), String.valueOf(v)));
         int limit = args.get("limit") instanceof Number n ? Math.max(1, Math.min(50, n.intValue())) : 10;
-        return store.list(doctype, filters, limit, 0).stream().map(this::doc).toList();
+        return store.page(doctype, filters, limit, 0, null, onlyOwner).docs().stream().map(this::doc).toList();
     }
 
     private Object get(Map<String, Object> args) {
         String doctype = required(args, "doctype");
-        permissions.require(doctype, tenant.roles(), Action.READ);
+        permissions.requireReadOwner(doctype, tenant.roles(), tenant.userId());
         String name = required(args, "name");
-        return store.get(doctype, name).map(this::doc)
+        // To a caller with own reads, another person's document is not found, like a name that does not exist.
+        return store.get(doctype, name).filter(d -> !permissions.hides(doctype, tenant.roles(), tenant.userId(), d)).map(this::doc)
                 .orElseThrow(() -> new InvalidArgumentException(Message.of("ai.doc.not-found", "doctype", doctype, "name", name)));
     }
 
