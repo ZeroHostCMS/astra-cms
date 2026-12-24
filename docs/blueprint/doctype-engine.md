@@ -82,7 +82,7 @@ permissions:
   - { role: manager, read: true }                             # every document
 ```
 
-Rules add up, so a user with both roles reads everything. With `own` alone, lists and MCP searches hold only the user's documents, and reading, updating, submitting, cancelling or amending another person's answers 404, exactly like a name that does not exist. What cannot be filtered by owner needs `read: true`: replicas, the ledger, and the DocTypes an app's MCP tool names in `reads()`. In `GET /api/iam/me`, `read` is true for `own` as well, and `readScope` says `all`, `own` or `none`. Hooks and background jobs are not limited. Three checks still tell that a document the user cannot read exists: creating one under a name that is taken, a `Link` to a name (accepted when it exists), and amending a document that somebody else has already amended.
+Rules add up, so a user with both roles reads everything. With `own` alone, lists and MCP searches hold only the user's documents, and reading, updating, submitting, cancelling or amending another person's answers 404, exactly like a name that does not exist. What cannot be filtered by owner needs `read: true`: replicas, the ledger, and the DocTypes an app's MCP tool names in `reads()`. In `GET /api/iam/me`, `read` is true for `own` as well, and `readScope` says `all`, `own` or `none`. Hooks and background jobs are not limited. Four checks still tell that a document the user cannot read exists: creating one under a name that is taken, creating one with an `Idempotency-Key` that is taken, a `Link` to a name (accepted when it exists), and amending a document that somebody else has already amended.
 
 ## 2. Storage strategy: zero-DDL by default, ledgers where it matters
 
@@ -107,6 +107,29 @@ Frappe creates one table per DocType and runs DDL when you add a Custom Field. A
 * **Links** are validated on write and protect referential integrity across JSONB and ledger storage; `fetch-from` copies denormalised values at write time, the way ERP documents expect.
 * **Child tables** are ordered sub-documents stored inline (JSONB) or projected (ledger) by the parent's strategy.
 * **Naming series** are cluster-safe: gap-free by default (the counter row is locked until the document commits, as fiscal documents need), or `gapless: false` for high-volume documents, where each instance takes numbers from a block it reserved, about 20 times faster under concurrency.
+
+**Create and submit in one request, and retry safely.** This runs today:
+
+```bash
+curl -X POST "$BASE/api/doc/Attendance?submit=true" -H "Idempotency-Key: 0194f1c2-7a30-7c11-9d55-3f0e8a6b2c44" ...
+```
+
+`?submit=true` creates and submits in one transaction, with the hooks and permission checks of the two separate requests. If any of it fails, nothing is saved. A DocType with `transaction: global` refuses it with `doc.submit.global-transaction`; submit those in a second request.
+
+`Idempotency-Key` works with or without `submit=true`, on creating only, for every DocType. The client chooses a new key for each document and sends the same request with the same key until it gets an answer:
+
+| Answer | Meaning |
+| --- | --- |
+| 201 | This request created the document. |
+| 200 with `Idempotent-Replay: true` | An earlier request created it. The body is the document as it is now, even if it was cancelled since. No hook ran. |
+| 409 `doc.idempotency.conflict` | The key was used for a different request: another body, another `submit` or another `Content-Language`. The order of fields and the spelling of numbers (`5`, `5.0`) do not count. |
+| 404 `doc.not-found`, naming the key | The key was used for a document that this user may not read. |
+| 403 `permission.read` | A user who may not read the DocType cannot send a key, used or not. |
+| 422 `doc.idempotency.key-invalid`, `doc.idempotency.key-repeated` | A key is 1 to 200 visible ASCII characters without spaces or commas, and a request has one. |
+
+A repeat that arrives while the first request is still running waits for it. A request that failed leaves its key free. A key belongs to one tenant and one DocType, and is deleted after 90 days; after that the same request creates a new document, unless the DocType is named by a field whose value is taken.
+
+A hook that must not run beside another one on the same document takes `DocumentService.lock(doctype, name, SHARED | EXCLUSIVE)`, which lasts until the transaction ends.
 
 ## 4. Customisation as overlays that survive upgrades
 

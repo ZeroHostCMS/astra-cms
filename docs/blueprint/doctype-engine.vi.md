@@ -82,7 +82,7 @@ permissions:
   - { role: manager, read: true }                             # mọi tài liệu
 ```
 
-Các quy tắc cộng dồn, nên người có cả hai vai trò đọc được tất cả. Nếu chỉ có `own`, danh sách và tìm kiếm qua MCP chỉ gồm tài liệu của người đó; đọc, sửa, duyệt, hủy hoặc sửa đổi tài liệu của người khác đều trả về 404, giống hệt một tên không tồn tại. Những gì không lọc được theo chủ sở hữu cần `read: true`: bản sao, sổ cái, và các DocType mà tool MCP của app khai trong `reads()`. Trong `GET /api/iam/me`, `read` cũng là true với `own`, còn `readScope` cho biết `all`, `own` hoặc `none`. Hook và tác vụ nền không bị giới hạn. Ba phép kiểm tra vẫn cho biết một tài liệu mà người dùng không đọc được có tồn tại: tạo tài liệu với tên đã có, `Link` tới một tên (được nhận khi tên đó tồn tại), và sửa đổi một tài liệu mà người khác đã sửa đổi.
+Các quy tắc cộng dồn, nên người có cả hai vai trò đọc được tất cả. Nếu chỉ có `own`, danh sách và tìm kiếm qua MCP chỉ gồm tài liệu của người đó; đọc, sửa, duyệt, hủy hoặc sửa đổi tài liệu của người khác đều trả về 404, giống hệt một tên không tồn tại. Những gì không lọc được theo chủ sở hữu cần `read: true`: bản sao, sổ cái, và các DocType mà tool MCP của app khai trong `reads()`. Trong `GET /api/iam/me`, `read` cũng là true với `own`, còn `readScope` cho biết `all`, `own` hoặc `none`. Hook và tác vụ nền không bị giới hạn. Bốn phép kiểm tra vẫn cho biết một tài liệu mà người dùng không đọc được có tồn tại: tạo tài liệu với tên đã có, tạo tài liệu với `Idempotency-Key` đã dùng, `Link` tới một tên (được nhận khi tên đó tồn tại), và sửa đổi một tài liệu mà người khác đã sửa đổi.
 
 ## 2. Chiến lược lưu trữ: zero-DDL mặc định, ledger ở nơi cần thiết
 
@@ -107,6 +107,29 @@ Frappe tạo một bảng cho mỗi DocType và chạy DDL khi bạn thêm Custo
 * **Link** được kiểm tra khi ghi và bảo vệ toàn vẹn tham chiếu trên cả JSONB lẫn ledger storage; `fetch-from` sao chép giá trị denormalised tại thời điểm ghi, đúng như chứng từ ERP cần.
 * **Child table** là các sub-document có thứ tự, lưu inline (JSONB) hoặc dạng projection (ledger) theo chiến lược của bản ghi cha.
 * **Naming series** an toàn trên cụm: mặc định không hở số (dòng đếm bị khoá tới khi chứng từ commit, như chứng từ tài chính cần), hoặc `gapless: false` cho chứng từ khối lượng lớn, mỗi instance lấy số từ một khối đã dự trữ, nhanh hơn khoảng 20 lần khi nhiều người ghi đồng thời.
+
+**Tạo và duyệt trong một yêu cầu, gửi lại an toàn.** Phần này đã chạy hôm nay:
+
+```bash
+curl -X POST "$BASE/api/doc/Attendance?submit=true" -H "Idempotency-Key: 0194f1c2-7a30-7c11-9d55-3f0e8a6b2c44" ...
+```
+
+`?submit=true` tạo và duyệt trong một transaction, với đúng các hook và phép kiểm tra quyền của hai yêu cầu riêng. Nếu một bước lỗi, không có gì được lưu. DocType có `transaction: global` từ chối tham số này với mã `doc.submit.global-transaction`; hãy duyệt chúng bằng yêu cầu thứ hai.
+
+`Idempotency-Key` dùng được có hoặc không có `submit=true`, chỉ khi tạo, với mọi DocType. Client chọn một khóa mới cho mỗi tài liệu và gửi lại đúng yêu cầu đó với đúng khóa đó cho tới khi nhận được câu trả lời:
+
+| Trả lời | Ý nghĩa |
+| --- | --- |
+| 201 | Yêu cầu này đã tạo tài liệu. |
+| 200 kèm `Idempotent-Replay: true` | Một yêu cầu trước đã tạo tài liệu. Body là tài liệu ở trạng thái hiện tại, kể cả khi nó đã bị hủy sau đó. Không hook nào chạy. |
+| 409 `doc.idempotency.conflict` | Khóa đã dùng cho một yêu cầu khác: khác body, khác `submit` hoặc khác `Content-Language`. Thứ tự trường và cách viết số (`5`, `5.0`) không tính. |
+| 404 `doc.not-found`, nêu tên khóa | Khóa đã dùng cho một tài liệu mà người dùng này không được đọc. |
+| 403 `permission.read` | Người không được đọc DocType thì không gửi khóa được, dù khóa đã dùng hay chưa. |
+| 422 `doc.idempotency.key-invalid`, `doc.idempotency.key-repeated` | Khóa gồm 1 đến 200 ký tự ASCII nhìn thấy được, không có khoảng trắng hay dấu phẩy, và mỗi yêu cầu chỉ có một khóa. |
+
+Yêu cầu gửi lại trong lúc yêu cầu đầu còn chạy sẽ chờ yêu cầu đó. Yêu cầu bị lỗi không giữ khóa. Khóa thuộc về một tenant và một DocType, và bị xóa sau 90 ngày; sau đó cùng yêu cầu ấy tạo tài liệu mới, trừ khi DocType đặt tên theo một trường mà giá trị đã có.
+
+Hook không được chạy cùng lúc với một hook khác trên cùng tài liệu thì gọi `DocumentService.lock(doctype, name, SHARED | EXCLUSIVE)`; khóa này giữ tới khi transaction kết thúc.
 
 ## 4. Tùy biến dạng overlay, sống qua nâng cấp
 

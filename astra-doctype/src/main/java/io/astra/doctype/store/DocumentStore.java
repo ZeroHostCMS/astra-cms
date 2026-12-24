@@ -13,6 +13,7 @@ import io.astra.spi.doc.DocumentService;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.FieldDefinition;
 import io.astra.spi.doctype.FieldType;
+import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
 import io.astra.spi.tenant.TenantContext;
 import io.astra.spi.tenant.TenantProfile;
@@ -22,6 +23,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 
+import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -34,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -62,6 +65,7 @@ public class DocumentStore implements DocumentService {
     @Inject MaterialisedProjections materialised;
     @Inject TenantProfile profile;
     @Inject BusinessClock clock;
+    @Inject IdempotencyStore idempotency;
 
     /**
      * Lists documents, newest first. {@code filters} match declared fields by equality (the generated
@@ -239,6 +243,70 @@ public class DocumentStore implements DocumentService {
         Document doc = new Document(doctype, input.data()).owner(owner);
         ContentTranslations.merge(doc, input.texts());
         return inTenantTx(conn -> persistNew(conn, def, doc));
+    }
+
+    /** What {@link #create} answers: the document, and whether an earlier request with the same key made it. */
+    public record Created(Document document, boolean replay) { }
+
+    /**
+     * {@link #insert(String, Map, String, String)} and, when {@code submit} is set, {@link #submit}, in one transaction:
+     * both happen or neither.
+     *
+     * <p>With a {@code key}, a repeated request returns the document that the first one made, as it is now, and runs
+     * nothing. A repeat that arrives while the first is still running waits for it, and does the work itself if the
+     * first fails. A caller who may not read that document gets the same 404, naming the key, whether or not the two
+     * requests agree: that a key was used cannot be hidden, whose document it stands for and what is in it can.
+     *
+     * @param key      the client's name for this request, or null
+     * @param readable whether the caller may read a document
+     */
+    public Created create(String doctype, Map<String, Object> data, String owner, String contentLanguage, boolean submit,
+                          String key, Predicate<Document> readable) {
+        if (submit) requireSubmittableOnCreate(doctype);
+        if (key == null) return inTenantTx(conn -> new Created(insertAndSubmit(doctype, data, owner, contentLanguage, submit), false));
+        IdempotencyStore.requireValid(key);
+        byte[] hash = IdempotencyStore.hash(data, contentLanguage, submit);
+        return inTenantTx(conn -> {
+            // Before any hook runs: a repeat has to wait here, not after it has done the work a second time.
+            Optional<IdempotencyStore.Held> held = idempotency.claim(conn, doctype, key, hash);
+            if (held.isPresent()) {
+                Document existing = get(doctype, held.get().documentName()).filter(readable)
+                        .orElseThrow(() -> new LocalizedException(404, Message.of("doc.not-found", "doctype", doctype, "name", key)));
+                if (!MessageDigest.isEqual(hash, held.get().requestHash())) {
+                    throw new LocalizedException(409, Message.of("doc.idempotency.conflict", "doctype", doctype));
+                }
+                return new Created(existing, true);
+            }
+            Document created = insertAndSubmit(doctype, data, owner, contentLanguage, submit);
+            idempotency.complete(conn, doctype, key, created.name());
+            return new Created(created, false);
+        });
+    }
+
+    /** Runs inside the caller's transaction, which both steps join. */
+    private Document insertAndSubmit(String doctype, Map<String, Object> data, String owner, String contentLanguage, boolean submit) {
+        Document draft = insert(doctype, data, owner, contentLanguage);
+        return submit ? submit(doctype, draft.name()).orElseThrow() : draft;
+    }
+
+    @Override
+    public void lock(String doctype, String name, LockMode mode) {
+        if (!TenantTransactions.open()) throw new IllegalStateException("lock needs an open transaction: it would be released at once");
+        DocTypeDefinition def = overlays.effective(doctype);
+        Optional<java.time.OffsetDateTime> notBefore = createdNotBefore(def, name);
+        inTenantTx(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT 1 FROM " + DocTables.of(def) + " WHERE doctype = ? AND name = ?" + (notBefore.isPresent() ? " AND created_at >= ?" : "")
+                            + (mode == LockMode.EXCLUSIVE ? " FOR UPDATE" : " FOR SHARE"))) {
+                ps.setString(1, doctype);
+                ps.setString(2, name);
+                if (notBefore.isPresent()) ps.setObject(3, notBefore.get());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) throw DocValidationException.of("doc.not-found", "doctype", doctype, "name", name);
+                }
+            }
+            return null;
+        });
     }
 
     @Override
@@ -585,6 +653,17 @@ public class DocumentStore implements DocumentService {
         DocTypeDefinition def = overlays.effective(doctype);
         if (!def.submittable()) throw DocValidationException.of("doctype.not-submittable", "doctype", doctype);
         return def;
+    }
+
+    /**
+     * Fails when documents of this DocType cannot be created and submitted in one transaction. A global transaction must
+     * end after the kernel's own; begun by a submit inside it, it would commit its branches before the document.
+     */
+    public void requireSubmittableOnCreate(String doctype) {
+        if (overlays.effective(doctype).child()) throw DocValidationException.of("doctype.child.no-documents", "doctype", doctype);
+        if (requireSubmittable(doctype).globalTransaction()) {
+            throw DocValidationException.of("doc.submit.global-transaction", "doctype", doctype);
+        }
     }
 
     private static void requireDraft(Document doc) {
