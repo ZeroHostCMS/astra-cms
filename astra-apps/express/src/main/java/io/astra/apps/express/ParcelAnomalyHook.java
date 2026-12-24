@@ -28,8 +28,9 @@ public class ParcelAnomalyHook implements DocLifecycleHook {
     @Override
     public void beforeSave(Document waybill) {
         if (waybill.name() == null) {
-            docs.get("CustomerOrder", waybill.getString("order"))
-                    .ifPresent(o -> waybill.set("declared_weight_kg", Numbers.toDouble(o.get("weight_kg"))));
+            docs.get("CustomerOrder", waybill.getString("order")).map(o -> Numbers.toDouble(o.get("weight_kg")))
+                    .filter(Double::isFinite)   // an order from before weights were checked may hold text: then none was declared
+                    .ifPresent(kg -> waybill.set("declared_weight_kg", kg));
             return;
         }
         Document before = docs.get("Waybill", waybill.name()).orElse(null);

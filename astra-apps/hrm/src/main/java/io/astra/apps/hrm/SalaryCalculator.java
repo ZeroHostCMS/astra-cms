@@ -111,7 +111,8 @@ public class SalaryCalculator {
         long pieces = 0;
         for (Document att : in.attendance()) {
             LocalDate day = Values.requireDate(att, "attendance_date");
-            pieces += Math.round(Values.number(att.get("delivered_pieces")));
+            double delivered = Values.number(att.get("delivered_pieces"));
+            if (Double.isFinite(delivered)) pieces += Math.round(delivered);   // an infinite count would overflow the sum
             if (!Values.workingDay(day) || day.isBefore(from) || day.isAfter(to)) continue;
             lost += switch (att.getString("status")) {
                 case "Absent" -> 1;
@@ -170,7 +171,6 @@ public class SalaryCalculator {
     }
 
     private Map<String, Object> line(Document c, Object override, Context ctx, Money gross) {
-        BigDecimal rate = BigDecimal.valueOf(Values.number(c.get("rate")));
         BigDecimal amount;
         String basis;
         Rate worth = ctx.rates().get(c.name());
@@ -178,6 +178,7 @@ public class SalaryCalculator {
             case "Percent of Base" -> {
                 Money base = ctx.base();
                 Money cap = worth.of(c.get("base_cap"));
+                BigDecimal rate = rate(c);
                 boolean capped = cap.signum() > 0 && base.minus(cap).signum() > 0;
                 if (capped) base = cap;
                 amount = base.amount().multiply(rate).divide(BigDecimal.valueOf(100));
@@ -185,6 +186,7 @@ public class SalaryCalculator {
             }
             case "Percent of Gross" -> {
                 if (gross == null) throw DocValidationException.of("hrm.component.percent-of-gross-earning", "component", c.name());
+                BigDecimal rate = rate(c);
                 amount = gross.amount().multiply(rate).divide(BigDecimal.valueOf(100));
                 basis = Values.plain(rate) + "% of gross " + Values.plain(gross);
             }
@@ -211,6 +213,9 @@ public class SalaryCalculator {
         }
         return row(c, Money.rounded(amount, ctx.currency()), basis);
     }
+
+    /** The rate of a percentage component, which its hook keeps between 0 and 100; others may hold anything there. */
+    private static BigDecimal rate(Document c) { return BigDecimal.valueOf(Values.number(c.get("rate"))); }
 
     private void additional(Priced priced, String type, List<Map<String, Object>> rows) {
         SalaryInput in = priced.in();

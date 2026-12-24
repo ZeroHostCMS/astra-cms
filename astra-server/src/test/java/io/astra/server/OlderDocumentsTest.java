@@ -22,6 +22,7 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -102,6 +103,37 @@ class OlderDocumentsTest {
             }
             assertEquals(0, new BigDecimal(150001).compareTo(ledger.balance("1388", null)));
         });
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/old-kg/admin")
+    void anOrderWhoseWeightIsNoNumberCanStillBeSubmitted() throws Exception {
+        ExpressFixtures.tenant(store, "old-kg");
+        for (String weight : List.of("2,5", "NaN", "Infinity")) {
+            String order = in("old-kg").body(order("")).post("/api/doc/CustomerOrder").then().statusCode(201).extract().path("name");
+            stored("old-kg", "data || '{\"weight_kg\": \"" + weight + "\"}'", "name = '" + order + "'");
+            String waybill = in("old-kg").post("/api/doc/CustomerOrder/" + order + "/submit").then().statusCode(200)
+                    .body("data.weight_kg", equalTo(weight)).extract().path("data.waybill");
+            in("old-kg").get("/api/doc/Waybill/" + waybill).then().statusCode(200).body("data.declared_weight_kg", nullValue());
+        }
+    }
+
+    @Test
+    @TestSecurity(user = "u-lan", roles = "/tenants/old-rate/hr")
+    void payrollRunsOverNumbersThatWereNeverChecked() throws Exception {
+        HrmFixtures.tenant(store, "old-rate");
+        TenantContext.run("old-rate", () -> {
+            for (String day : List.of("2026-09-01", "2026-09-02")) {
+                String name = store.insert("Attendance", Map.of("employee", "NV001", "attendance_date", day, "status", "Present", "delivered_pieces", 10), "fixture").name();
+                store.submit("Attendance", name);
+            }
+        });
+        stored("old-rate", "data || '{\"delivered_pieces\": \"Infinity\"}'", "doctype = 'Attendance' AND data->>'attendance_date' = '2026-09-02'");
+        stored("old-rate", "data || '{\"rate\": \"none\"}'", "doctype = 'SalaryComponent' AND name = 'LUNCH'");   // a fixed amount has no use for a rate
+        String run = in("old-rate").body("{\"start_date\":\"" + HrmFixtures.START + "\",\"end_date\":\"" + HrmFixtures.END + "\"}")
+                .post("/api/doc/PayrollEntry").then().statusCode(201).extract().path("name");
+        in("old-rate").get("/api/doc/SalarySlip?payroll_entry=" + run).then().body("$", hasSize(3))
+                .body("find { it.data.employee == 'NV001' }.data.delivered_pieces", equalTo(10));
     }
 
     @Test

@@ -14,13 +14,16 @@ public final class Values {
     private Values() { }
 
     public static double number(Object v, String field) {
-        if (v instanceof Number n) return n.doubleValue();
         if (v == null || v.toString().isBlank()) throw DocValidationException.of("stms.field.required", "field", field);
+        double number;
         try {
-            return Double.parseDouble(v.toString().trim().replace(',', '.'));
+            number = v instanceof Number n ? n.doubleValue() : Double.parseDouble(v.toString().trim().replace(',', '.'));
         } catch (NumberFormatException e) {
             throw DocValidationException.of("stms.field.not-a-number", "field", field);
         }
+        // NaN passes every range check, and a plan computed from it could not be saved.
+        if (!Double.isFinite(number)) throw DocValidationException.of("stms.field.not-a-number", "field", field);
+        return number;
     }
 
     public static double number(Object v, String field, double fallback) {
