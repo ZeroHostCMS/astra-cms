@@ -1,6 +1,7 @@
 package io.astra.doctype.store;
 
 import io.astra.spi.doc.DocValidationException;
+import io.astra.spi.doc.Document;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.FieldDefinition;
 import io.astra.spi.doctype.FieldType;
@@ -9,6 +10,7 @@ import io.astra.spi.i18n.Message;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -21,7 +23,7 @@ import java.util.regex.Pattern;
 /**
  * What Check, Int and Float fields hold, so that hooks and SQL read one value the same way: a JSON boolean, a JSON whole
  * number in the range of a long, and a finite decimal, which may also be text because a JSON number loses digits beyond a
- * double. An empty field holds null or blank text.
+ * double. An empty field holds null or blank text. No text in any field may contain U+0000, which jsonb cannot store.
  */
 public final class TypedValues {
 
@@ -135,6 +137,26 @@ public final class TypedValues {
                 data.put(f.name(), decimal(value.toString()).longValueExact());
             }
         }
+        data.forEach((name, value) -> {
+            if (def.field(name).filter(f -> f.type() == FieldType.TABLE).isPresent() && value instanceof List<?>) return;   // its rows are visited
+            if (Document.TRANSLATIONS.equals(name) && value instanceof Map<?, ?> languages) {
+                languages.values().forEach(texts -> {
+                    if (texts instanceof Map<?, ?> byField) byField.forEach((field, text) -> nulCharacter(at + field, place + name + "/" + field, text, finding));
+                });
+            } else {
+                nulCharacter(at + name, place + name, value, finding);
+            }
+        });
+    }
+
+    private static void nulCharacter(String field, String place, Object value, Finding finding) {
+        if (hasNul(value)) finding.of(place, value, Message.of("doctype.field.null-character", "field", field));
+    }
+
+    private static boolean hasNul(Object value) {
+        if (value instanceof String s) return s.indexOf('\0') >= 0;
+        if (value instanceof Map<?, ?> map) return map.entrySet().stream().anyMatch(e -> hasNul(e.getKey()) || hasNul(e.getValue()));
+        return value instanceof Collection<?> list && list.stream().anyMatch(TypedValues::hasNul);
     }
 
     /** What is wrong with a value, or null. */

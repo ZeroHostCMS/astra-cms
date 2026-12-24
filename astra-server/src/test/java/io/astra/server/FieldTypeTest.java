@@ -22,6 +22,7 @@ import java.util.Map;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -239,6 +240,30 @@ class FieldTypeTest {
         in("ft-oldover").post(url + "/submit").then().statusCode(200);
         in("ft-oldover").post(url + "/cancel").then().statusCode(200);
         in("ft-oldover").post(url + "/amend").then().statusCode(201).body("data.guests", equalTo(3)).body("data.wrapped", equalTo(true));
+    }
+
+    // --- Text that PostgreSQL cannot store ---
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-nul/admin")
+    void textWithANulCharacterIsRefusedWhereverItIs() {
+        overlay("ft-nul", "TestSheet", "fields: { add: [ { name: extra, type: JSON } ] }").statusCode(200);
+        overlay("ft-nul", "TestSheetLine", "fields: { add: [ { name: remark, type: Data } ] }").statusCode(200);
+        String nul = "\\u0000";
+        for (String extra : List.of("\"a" + nul + "\"", "[1,[\"" + nul + "\"]]", "{\"a\":{\"b\":\"" + nul + "c\"}}", "{\"a\":[{\"k" + nul + "\":1}]}")) {
+            sheet("ft-nul", "\"extra\":" + extra).statusCode(422).body("details.code", contains("doctype.field.null-character")).body("details.field", contains("extra"));
+        }
+        in("ft-nul").body("{\"note\":\"a" + nul + "b\",\"lines\":[{\"qty\":1},{\"qty\":1,\"remark\":\"" + nul + "\"}]}").post("/api/doc/TestSheet").then().statusCode(422)
+                .body("details.code", contains("doctype.field.null-character", "doctype.field.null-character")).body("details.field", contains("note", "lines[1].remark"));
+        // One problem for a field, not two; and a name that is no field is unknown
+        in("ft-nul").body("{\"boxes\":\"" + nul + "\",\"od" + nul + "d\":1,\"lines\":[{\"qty\":\"1" + nul + "\",\"size\":\"M" + nul + "\"}]}").post("/api/doc/TestSheet").then().statusCode(422)
+                .body("details.code", containsInAnyOrder("doctype.field.unknown", "doctype.field.not-an-option", "doctype.field.not-an-integer", "doctype.field.not-a-number"));
+        String name = sheet("ft-nul", "\"note\":\"x\"").statusCode(201).extract().path("name");
+        in("ft-nul").header("Accept-Language", "vi").body("{\"note\":\"" + nul + "\"}").put("/api/doc/TestSheet/" + name).then().statusCode(422)
+                .body("errors", contains("trường 'note' chứa ký tự U+0000, không lưu được"));
+        for (String body : List.of("{\"headline\":\"a\",\"translations\":{\"vi\":{\"headline\":\"" + nul + "\"}}}", "{\"headline\":\"" + nul + "\"}")) {
+            in("ft-nul").body(body).post("/api/doc/TestNotice").then().statusCode(422).body("details.code", contains("doctype.field.null-character")).body("details.field", contains("headline"));
+        }
     }
 
     // --- Documents from before the rule ---
