@@ -1,6 +1,7 @@
 package io.astra.doctype.registry;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import io.astra.doctype.store.TypedValues;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.DocTypeDefinition.FieldTranslation;
 import io.astra.spi.doctype.DocTypeDefinition.Translation;
@@ -81,6 +82,11 @@ public final class Overlays {
                     f.translatable(),
                     f.currency(),
                     f.currencyField()));
+            try {
+                TypedValues.requireDefault(fields.get(i));
+            } catch (InvalidArgumentException e) {
+                throw new InvalidArgumentException(Message.of("doctype.field.definition-invalid", "where", "overlay of " + base.name(), "cause", Message.of(e)), e);
+            }
         }
         for (JsonNode a : root.path("fields").path("add")) {
             FieldDefinition f = DocTypeLoader.field(a, "overlay of " + base.name());

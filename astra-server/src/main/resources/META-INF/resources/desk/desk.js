@@ -660,7 +660,7 @@ function rowFields(f) {
 function writableRow(fields, row) {
   const out = row.row_id ? { row_id: row.row_id } : {};
   for (const f of fields) {
-    const v = f.type === 'CHECK' ? !!row[f.name] : row[f.name];
+    const v = f.type === 'CHECK' ? row[f.name] ?? false : row[f.name];
     if (!f.readOnly && v !== null && v !== undefined && v !== '') out[f.name] = v;
   }
   return out;
@@ -715,7 +715,7 @@ function tableControl(f, value, locked, linkOptions, data, stored) {
   if (f.readOnly) return { node };
   const read = () => rows.map(({ row, reads }) => {
     const now = { ...row };
-    for (const [name, get] of Object.entries(reads)) now[name] = get();
+    for (const c of fields) if (reads[c.name]) now[c.name] = keepStored(c, reads[c.name](), byId[row.row_id]?.[c.name]);
     return writableRow(fields, now);
   });
   read.changed = (now) => JSON.stringify(now) !== before;
@@ -808,12 +808,25 @@ function holdActions() {
   main().querySelectorAll('.actions button').forEach((b) => { b.disabled = true; });
 }
 
+/**
+ * The stored value when its control still shows it, else what the control reads. A checkbox and a number input cannot show
+ * everything a document may hold (long decimal text, or a wrong value from before values were checked), and a save must
+ * not replace what nobody touched.
+ */
+function keepStored(f, now, stored) {
+  if (stored === null || stored === undefined) return now;
+  if (f.type === 'CHECK') return now === !!stored ? stored : now;
+  if (!['INT', 'FLOAT', 'CURRENCY'].includes(f.type)) return now;
+  const number = String(stored).trim() === '' ? NaN : Number(stored);
+  return now === (Number.isFinite(number) ? number : null) ? stored : now;
+}
+
 async function save(def, doc, inputs, linkOptions) {
   holdActions();
   const body = {};
   for (const [name, read] of Object.entries(inputs)) {
-    const value = read();
     const before = doc.data[name] === undefined ? null : doc.data[name];
+    const value = doc.name && !read.changed ? keepStored(def.fields.find((f) => f.name === name), read(), before) : read();
     if (read.changed ? read.changed(value) : doc.name ? JSON.stringify(value) !== JSON.stringify(before) : value !== null) body[name] = value;
   }
   const res = doc.name

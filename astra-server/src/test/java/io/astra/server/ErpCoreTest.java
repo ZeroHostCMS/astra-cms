@@ -231,9 +231,13 @@ class ErpCoreTest {
     @Test
     @TestSecurity(user = "u-admin", roles = "/tenants/erp-tax/admin")
     void aRateIsAPercentage() {
-        for (String rate : List.of("-0.1", "100.01", "\"eight\"", "\"8\"", "true")) {
+        for (String rate : List.of("-0.1", "100.01", "\"8\"")) {
             create("erp-tax", "TaxCategory", "{\"code\":\"T\",\"receipt_label\":\"T\",\"rate_percent\":" + rate + "}").statusCode(422)
                     .body("details.code", contains("erp.tax.rate-out-of-range")).body("details[0].field", equalTo("rate_percent"));
+        }
+        for (String rate : List.of("\"eight\"", "true")) {   // the kernel refuses these before the app looks at them
+            create("erp-tax", "TaxCategory", "{\"code\":\"T\",\"receipt_label\":\"T\",\"rate_percent\":" + rate + "}").statusCode(422)
+                    .body("details.code", contains("doctype.field.not-a-number")).body("details[0].field", equalTo("rate_percent"));
         }
         create("erp-tax", "TaxCategory", "{\"code\":\"T\",\"receipt_label\":\"T\"}").statusCode(422).body("details[0].code", equalTo("erp.tax.rate-out-of-range"));
         create("erp-tax", "TaxCategory", "{\"code\":\"FREE\",\"receipt_label\":\"T\",\"treatment\":\"Exempt\"}").statusCode(201);
@@ -252,10 +256,12 @@ class ErpCoreTest {
     void anItemOnSaleHasAPriceAndATaxCategory() {
         cafe("erp-item");
         create("erp-item", "Item", milk("")).statusCode(201).body("data.sellable", equalTo(false)).body("data.active", equalTo(true));
-        for (String yes : List.of("true", "\"true\"", "\"yes\"", "1")) {
+        change("erp-item", "Item", "MILK", "{\"sellable\":true}").statusCode(422)
+                .body("details.code", contains("erp.item.sellable-incomplete", "erp.item.sellable-incomplete"))
+                .body("details.field", contains("sale_price", "tax_category"));
+        for (String yes : List.of("\"true\"", "\"yes\"", "1")) {   // what only looks true cannot skip the price
             change("erp-item", "Item", "MILK", "{\"sellable\":" + yes + "}").statusCode(422)
-                    .body("details.code", contains("erp.item.sellable-incomplete", "erp.item.sellable-incomplete"))
-                    .body("details.field", contains("sale_price", "tax_category"));
+                    .body("details.code", contains("doctype.field.not-a-boolean")).body("details.field", contains("sellable"));
         }
         change("erp-item", "Item", "MILK", "{\"sellable\":true,\"sale_price\":30000}").statusCode(422).body("details.field", contains("tax_category"));
         change("erp-item", "Item", "MILK", "{\"sellable\":true,\"sale_price\":0,\"tax_category\":\"VAT8\"}").statusCode(200);
@@ -297,10 +303,12 @@ class ErpCoreTest {
         change("erp-units", "Item", "MILK", "{\"units\":[{\"unit\":\"CARTON\",\"factor\":12},{\"unit\":\"CARTON\",\"factor\":24},{\"unit\":\"L\",\"factor\":1}]}").statusCode(422)
                 .body("details.code", contains("erp.item.unit-repeated", "erp.item.unit-is-stock-unit"))
                 .body("details.field", contains("units[1].unit", "units[2].unit"));
-        for (String factor : List.of("0", "-12", "\"12\"", "1000001", "0.0000001", "1e300")) {
+        for (String factor : List.of("0", "-12", "\"12\"", "1000001", "0.0000001")) {
             change("erp-units", "Item", "MILK", "{\"units\":[{\"unit\":\"BOTTLE\",\"factor\":1},{\"unit\":\"CARTON\",\"factor\":" + factor + "}]}").statusCode(422)
                     .body("details.code", contains("erp.item.factor-invalid")).body("details.field", contains("units[1].factor"));
         }
+        change("erp-units", "Item", "MILK", "{\"units\":[{\"unit\":\"BOTTLE\",\"factor\":1},{\"unit\":\"CARTON\",\"factor\":1e300}]}").statusCode(422)
+                .body("details.code", contains("doctype.field.number-out-of-range")).body("details.field", contains("units[1].factor"));
         change("erp-units", "Item", "MILK", "{\"units\":[{\"unit\":\"CARTON\"}]}").statusCode(422)
                 .body("details.code", contains("doctype.field.required")).body("details.field", contains("units[0].factor"));
         change("erp-units", "Item", "MILK", "{\"units\":[{\"unit\":\"NONE\",\"factor\":1}]}").statusCode(422)

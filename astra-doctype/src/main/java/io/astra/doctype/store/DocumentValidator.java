@@ -19,7 +19,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-/** Validates a document against its DocType: unknown fields, required fields, Select options, defaults, money, rows. */
+/** Validates a document against its DocType: unknown fields, required fields, Select options, defaults, types, money, rows. */
 final class DocumentValidator {
 
     private DocumentValidator() { }
@@ -54,8 +54,10 @@ final class DocumentValidator {
      *
      * @param children the DocType of a Table field's rows, by name
      * @param base     the tenant's base currency: what an empty CurrencyCode field stands for
+     * @param before   the wrong values the document held before this write ({@link TypedValues#wrong}), which may stay
      */
-    static void applyDefaultsAndValidate(DocTypeDefinition def, Document doc, Function<String, DocTypeDefinition> children, Supplier<Currency> base) {
+    static void applyDefaultsAndValidate(DocTypeDefinition def, Document doc, Function<String, DocTypeDefinition> children, Supplier<Currency> base,
+                                         Map<String, Object> before) {
         List<Message> errors = new ArrayList<>();
         Set<String> unknownCurrencies = check(def, doc.data(), Map.of(), Set.of(), "", base, errors);
         for (FieldDefinition table : def.tables()) {
@@ -69,6 +71,7 @@ final class DocumentValidator {
                 check(child, rows.get(i), doc.data(), unknownCurrencies, ChildRows.at(table, i), base, errors);
             }
         }
+        TypedValues.check(def, doc.data(), children, () -> before, errors);
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
     }
 

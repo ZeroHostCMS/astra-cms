@@ -62,10 +62,10 @@ public class MaterialisedProjections {
             return MaterialisedProjections.expression(field, type).replace(DATA, dataRef);
         }
 
-        /** A number no longer than a long, checked before rounding writes it out: 1e60000000 is short to send. */
+        /** A number no longer than a long, checked before rounding writes it out: 1e60000000 and 1e-60000000 are short to send. */
         private static BigDecimal number(String raw) {
             BigDecimal n = new BigDecimal(raw.trim());
-            if ((long) n.precision() - n.scale() > 19) throw new ArithmeticException("too large");
+            if ((long) n.precision() - n.scale() > 19 || n.scale() > TypedValues.MAX_DECIMALS) throw new ArithmeticException("out of range");
             return n;
         }
 
@@ -75,15 +75,11 @@ public class MaterialisedProjections {
             try {
                 return switch (type) {
                     case CURRENCY -> number(raw).movePointRight(4).setScale(0, RoundingMode.HALF_UP).longValueExact();
-                    case INT -> number(raw).setScale(0, RoundingMode.DOWN).longValueExact();
+                    case INT -> number(raw).longValueExact();
                     case FLOAT -> Double.parseDouble(raw.trim());
                     case DATE -> LocalDate.parse(raw.trim());
                     case DATETIME -> Datetimes.parse(raw, zone.get());
-                    case CHECK -> switch (raw.trim().toLowerCase()) {
-                        case "1", "true", "yes" -> true;
-                        case "0", "false", "no" -> false;
-                        default -> throw new IllegalArgumentException(raw);
-                    };
+                    case CHECK -> TypedValues.bool(raw.trim());
                     default -> throw new IllegalArgumentException(type.name());
                 };
             } catch (RuntimeException e) {

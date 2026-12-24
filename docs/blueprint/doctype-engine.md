@@ -74,6 +74,16 @@ fields:
 
 A write replaces the whole list; send the `version` you read in `If-Match`, and the write is refused if someone saved in between. The kernel gives each row a `row_id`; a row sent back with it keeps its read-only cells. A child DocType has no documents, permissions or naming of its own, and cannot hold `Table` or `Attach` fields, nor `projected` or `translatable` ones. Hooks read rows with `Document.rows("lines")`.
 
+Values of `Check`, `Int` and `Float` fields are checked on every write today, also in rows, in fields an overlay adds, and in what hooks and jobs set:
+
+| Type | Accepted | Refused, for example |
+| --- | --- | --- |
+| `Check` | `true` or `false` | `"yes"`, `"true"`, `1` |
+| `Int` | A JSON whole number that fits 64 bits. `3.0` and `1e3` are accepted and stored as `3` and `1000`. | `3.5`, `"3"` |
+| `Float` | A JSON number, or a decimal as text such as `"0.12345678901234567890"`, with at most 14 digits before the decimal point and 100 after it | `"abc"`, `"1,5"`, `"NaN"`, `1e14` |
+
+An empty field (`null` or blank text) is accepted unless the field is `required`. A `Float` is stored as it was given; send it as text when it has more digits than a JSON number keeps (about 15). A default that its own field would refuse stops the server at startup when it is in an app's DocType, and is answered with 422 when it is in an overlay. An overlay that was stored with such a default is ignored as a whole, with a warning in the log, until it is corrected. A wrong value that was stored before these checks can still be read, and the document can be edited, submitted, cancelled and amended; only a new or changed value has to be right. A list filter with a value of the wrong type answers 422, but may also say `yes`, `no`, `1` or `0` for a `Check`.
+
 A permission rule can also limit reading to the user's own documents today. `read` is `true`, `false` or `own`; the server refuses to start on any other value:
 
 ```yaml
