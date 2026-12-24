@@ -32,6 +32,7 @@ public class SheetTestApp implements AstraApp {
         @Override public String doctype() { return "TestSheet"; }
 
         @Override public void beforeSave(Document sheet) {
+            miscount(sheet, "beforeSave");
             BigDecimal total = BigDecimal.ZERO;
             if ("split".equals(sheet.get("note"))) {
                 List<Object> lines = new ArrayList<>((List<?>) sheet.get("lines"));
@@ -50,10 +51,18 @@ public class SheetTestApp implements AstraApp {
         }
 
         @Override public void onSubmit(Document sheet) {
+            miscount(sheet, "onSubmit");
             if (!Boolean.TRUE.equals(sheet.get("gift"))) return;
             List<Object> lines = new ArrayList<>((List<?>) sheet.get("lines"));
             lines.add(Map.of("qty", 1));
             sheet.set("lines", lines);
+        }
+
+        @Override public void onCancel(Document sheet) { miscount(sheet, "onCancel"); }
+
+        /** A hook with a mistake in it: the method the sheet's note names writes text into a whole number. */
+        private static void miscount(Document sheet, String method) {
+            if (method.equals(sheet.get("note"))) sheet.set("line_count", "many");
         }
     }
 }

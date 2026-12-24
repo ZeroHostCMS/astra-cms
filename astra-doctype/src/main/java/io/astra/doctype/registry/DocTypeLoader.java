@@ -3,6 +3,7 @@ package io.astra.doctype.registry;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import io.astra.doctype.store.TypedValues;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.DocTypeDefinition.FieldTranslation;
 import io.astra.spi.doctype.DocTypeDefinition.Translation;
@@ -53,7 +54,7 @@ final class DocTypeLoader {
                 .orElseThrow(() -> new InvalidArgumentException(Message.of("doctype.field.type-invalid",
                         "where", where, "field", fieldName, "type", typeName)));
         try {
-            return new FieldDefinition(
+            FieldDefinition field = new FieldDefinition(
                     fieldName,
                     type,
                     f.path("label").asText(null),
@@ -68,6 +69,8 @@ final class DocTypeLoader {
                     f.path("translatable").asBoolean(false),
                     f.path("currency").asText(null),
                     f.path("currency-field").asText(null));
+            TypedValues.requireDefault(field);
+            return field;
         } catch (IllegalArgumentException e) {
             throw new InvalidArgumentException(Message.of("doctype.field.definition-invalid", "where", where, "cause", Message.of(e)), e);
         }

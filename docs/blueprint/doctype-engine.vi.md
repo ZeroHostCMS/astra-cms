@@ -74,6 +74,16 @@ fields:
 
 Mỗi lần ghi thay toàn bộ danh sách; gửi `version` đã đọc trong `If-Match` thì lần ghi bị từ chối nếu có người vừa lưu trước đó. Kernel cấp cho mỗi dòng một `row_id`; dòng gửi lại kèm mã này giữ nguyên các ô chỉ đọc. DocType con không có tài liệu, quyền hay cách đặt tên riêng, và không chứa trường `Table`, `Attach`, `projected` hay `translatable`. Hook đọc các dòng bằng `Document.rows("lines")`.
 
+Giá trị của trường `Check`, `Int` và `Float` hôm nay được kiểm tra ở mọi lần ghi, kể cả trong các dòng, trong trường do overlay thêm, và giá trị do hook hay tác vụ nền đặt:
+
+| Kiểu | Chấp nhận | Từ chối, ví dụ |
+| --- | --- | --- |
+| `Check` | `true` hoặc `false` | `"yes"`, `"true"`, `1` |
+| `Int` | Số nguyên JSON vừa 64 bit. `3.0` và `1e3` được chấp nhận và lưu thành `3` và `1000`. | `3.5`, `"3"` |
+| `Float` | Số JSON, hoặc số thập phân viết dạng văn bản như `"0.12345678901234567890"`, tối đa 14 chữ số trước dấu thập phân và 100 chữ số sau | `"abc"`, `"1,5"`, `"NaN"`, `1e14` |
+
+Trường để trống (`null` hoặc văn bản trắng) được chấp nhận, trừ khi trường là `required`. `Float` được lưu đúng như đã gửi; hãy gửi dạng văn bản khi số có nhiều chữ số hơn mức số JSON giữ được (khoảng 15). Giá trị mặc định mà chính trường đó từ chối sẽ làm server không khởi động nếu nằm trong DocType của app, và bị trả về 422 nếu nằm trong overlay. Overlay đã lưu từ trước với giá trị mặc định như vậy bị bỏ qua toàn bộ, kèm cảnh báo trong log, cho đến khi được sửa. Giá trị sai đã lưu từ trước khi có kiểm tra vẫn đọc được, và tài liệu vẫn sửa, duyệt, hủy và sửa đổi được; chỉ giá trị mới hoặc bị thay đổi mới phải đúng. Bộ lọc danh sách có giá trị sai kiểu trả về 422, nhưng với `Check` cũng nhận `yes`, `no`, `1` hoặc `0`.
+
 Quy tắc quyền hôm nay cũng giới hạn được việc đọc trong các tài liệu của chính người dùng. `read` là `true`, `false` hoặc `own`; server không khởi động nếu gặp giá trị khác:
 
 ```yaml

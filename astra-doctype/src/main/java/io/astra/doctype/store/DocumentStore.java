@@ -191,7 +191,7 @@ public class DocumentStore implements DocumentService {
                     params.add(value);
                 } else if (op.equals("=")) {
                     sql.append(" AND ").append(ProjectionIndexer.expression(field)).append(" = ?");
-                    params.add(value);
+                    params.add(TypedValues.filter(field, value));
                 } else {
                     throw DocValidationException.of("doctype.filter.range-unsupported", "field", fieldName);
                 }
@@ -238,7 +238,7 @@ public class DocumentStore implements DocumentService {
         ChildRows.accept(def, input.data(), null, overlays::effective, clock::zone, profile::baseCurrency);
         Document doc = new Document(doctype, input.data()).owner(owner);
         ContentTranslations.merge(doc, input.texts());
-        return inTenantTx(conn -> persistNew(conn, def, doc));
+        return inTenantTx(conn -> persistNew(conn, def, doc, Map.of()));
     }
 
     @Override
@@ -260,6 +260,7 @@ public class DocumentStore implements DocumentService {
             if (existing.isEmpty()) return Optional.empty();
             Document doc = existing.get();
             check.accept(doc);
+            Map<String, Object> wrong = TypedValues.wrong(def, doc.data(), overlays::effective);
             ContentTranslations.Input input = ContentTranslations.split(def, patch, contentLanguage, profile);
             DocumentValidator.rejectReadOnly(def, input.data());
             Datetimes.normalise(def, input.data(), clock::zone);
@@ -267,9 +268,10 @@ public class DocumentStore implements DocumentService {
             ChildRows.accept(def, input.data(), doc, overlays::effective, clock::zone, profile::baseCurrency);
             input.data().forEach(doc::set);
             ContentTranslations.merge(doc, input.texts());
-            DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency);
+            DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency, wrong);
             hooks.beforeSave(doc);
             ChildRows.identify(def, doc.data());
+            TypedValues.check(def, doc.data(), overlays::effective, () -> wrong);
             validateLinks(conn, def, doc);
             Document saved = write(conn, doc, doc.docstatus());
             hooks.afterSave(saved);
@@ -291,9 +293,10 @@ public class DocumentStore implements DocumentService {
             Document doc = existing.get();
             requireDraft(doc);
             requireCaller(doc, Action.SUBMIT);
+            Map<String, Object> wrong = TypedValues.wrong(def, doc.data(), overlays::effective);
             hooks.onSubmit(doc);
             ChildRows.identify(def, doc.data());
-            DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency);
+            DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency, wrong);
             validateLinks(conn, def, doc);
             return Optional.of(write(conn, doc, 1));
         }));
@@ -312,8 +315,10 @@ public class DocumentStore implements DocumentService {
             Document doc = existing.get();
             if (doc.docstatus() != 1) throw DocValidationException.of("doc.cancel.not-submitted");
             requireCaller(doc, Action.CANCEL);
+            Map<String, Object> wrong = TypedValues.wrong(def, doc.data(), overlays::effective);
             hooks.onCancel(doc);
             ChildRows.identify(def, doc.data());
+            TypedValues.check(def, doc.data(), overlays::effective, () -> wrong);
             return Optional.of(write(conn, doc, 2));
         }));
     }
@@ -328,6 +333,8 @@ public class DocumentStore implements DocumentService {
         }
         Map<String, Object> written = new LinkedHashMap<>(fields);
         ChildRows.identify(def, written);
+        TypedValues.check(def, written, overlays::effective,
+                () -> get(doctype, name).map(d -> TypedValues.wrong(def, d.data(), overlays::effective)).orElse(Map.of()));
         String table = DocTables.of(def);
         Optional<java.time.OffsetDateTime> notBefore = createdNotBefore(def, name);
         return inTenantTx(conn -> {
@@ -384,16 +391,18 @@ public class DocumentStore implements DocumentService {
             Document draft = new Document(doctype, copy).owner(owner)
                     .name(amendedName(cancelled)).amendedFrom(name);
             def.fields().stream().filter(FieldDefinition::readOnly).forEach(f -> ContentTranslations.forget(draft, f.name()));
-            return Optional.of(persistNew(conn, def, draft));
+            return Optional.of(persistNew(conn, def, draft, TypedValues.wrong(def, cancelled.data(), overlays::effective)));
         });
     }
 
-    private Document persistNew(Connection conn, DocTypeDefinition def, Document doc) throws SQLException {
+    /** @param wrong the wrong values of the document this one is a revision of, which it may keep */
+    private Document persistNew(Connection conn, DocTypeDefinition def, Document doc, Map<String, Object> wrong) throws SQLException {
         if (def.child()) throw DocValidationException.of("doctype.child.no-documents", "doctype", def.name());
         withCurrencies(doc);
-        DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency);
+        DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency, wrong);
         hooks.beforeSave(doc);
         ChildRows.identify(def, doc.data());
+        TypedValues.check(def, doc.data(), overlays::effective, () -> wrong);
         validateLinks(conn, def, doc);
         String table = DocTables.of(def);
         boolean chosenName = doc.name() != null || def.naming().byField();   // not from a series or random
