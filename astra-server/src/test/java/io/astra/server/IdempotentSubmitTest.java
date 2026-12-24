@@ -3,6 +3,7 @@ package io.astra.server;
 import io.astra.doctype.jobs.TenantJobRunner;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.store.IdempotencyStore;
+import io.astra.doctype.store.KeyTurns;
 import io.astra.doctype.store.TenantTransactions;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
@@ -13,17 +14,23 @@ import io.quarkus.test.security.TestSecurity;
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.junit.jupiter.api.Test;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static io.astra.server.SaleTestApp.SaleHook.ON_SUBMIT;
 import static io.astra.server.SaleTestApp.SaleHook.runs;
@@ -51,6 +58,10 @@ class IdempotentSubmitTest {
     @Inject IdempotencyStore keys;
     @Inject TenantTransactions tx;
     @Inject TenantJobRunner jobs;
+    @Inject KeyTurns turns;
+
+    @ConfigProperty(name = "quarkus.datasource.jdbc.max-size")
+    int poolSize;
 
     private static RequestSpecification in(String tenant) {
         return given().header("X-Astra-Tenant", tenant).contentType("application/json");
@@ -82,19 +93,44 @@ class IdempotentSubmitTest {
         TenantContext.run(tenant, () -> store.create("TestSale", Map.of("receipt", receipt), OTHER, null, false, key, d -> true));
     }
 
-    /** Waits until a statement of the test database waits for a lock that another transaction holds. */
-    private void awaitBlocked(String tenant) throws InterruptedException {
+    private static int backend(Connection conn) throws SQLException {
+        try (var rs = conn.createStatement().executeQuery("SELECT pg_backend_pid()")) {
+            rs.next();
+            return rs.getInt(1);
+        }
+    }
+
+    /** Waits until some transaction waits for a lock that one of the given database connections holds. */
+    private void awaitBlockedBy(Integer... holders) throws InterruptedException {
         for (int i = 0; i < 200; i++) {
-            boolean waiting = TenantContext.call(tenant, () -> tx.inTenantTx(conn -> {
-                try (var rs = conn.createStatement().executeQuery("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted)")) {
-                    rs.next();
-                    return rs.getBoolean(1);
+            boolean waiting = TenantContext.call("is-watch", () -> tx.inTenantTx(conn -> {
+                try (var ps = conn.prepareStatement("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pg_blocking_pids(pid) && ?)")) {
+                    ps.setArray(1, conn.createArrayOf("int4", holders));
+                    try (var rs = ps.executeQuery()) {
+                        rs.next();
+                        return rs.getBoolean(1);
+                    }
                 }
             }));
             if (waiting) return;
             Thread.sleep(50);
         }
-        throw new AssertionError("nothing waits for a lock");
+        throw new AssertionError("nothing waits for connections " + List.of(holders));
+    }
+
+    /** Holds a key in an open transaction, as a request on another pod does, until {@code release}; then commits or rolls back. */
+    private Future<?> otherPod(ExecutorService pool, String tenant, String key, AtomicReference<Integer> backend, CountDownLatch holds,
+                               CountDownLatch release, boolean commit) {
+        return pool.submit(() -> TenantContext.run(tenant, () -> tx.inTenantTx(conn -> {
+            store.insert("TestSale", Map.of("receipt", key), ME);
+            conn.createStatement().executeUpdate("INSERT INTO astra_idempotency (tenant_id, doctype, key, request_hash, document_name) VALUES ('"
+                    + tenant + "', 'TestSale', '" + key + "', '\\x00', '" + key + "')");
+            backend.set(backend(conn));
+            holds.countDown();
+            await(release);
+            if (!commit) throw new DocValidationException("rolled back");
+            return null;
+        })));
     }
 
     private static void await(CountDownLatch latch) {
@@ -201,7 +237,7 @@ class IdempotentSubmitTest {
             Future<Response> first = pool.submit(() -> sell("is-f", "F1", sale("F1")));
             await(inHook);
             Future<Response> second = pool.submit(() -> sell("is-f", "F1", sale("F1")));
-            awaitBlocked("is-f");
+            assertThrows(TimeoutException.class, () -> second.get(1, TimeUnit.SECONDS));
             assertEquals(1, runs("beforeSave", "F1"));   // the second waits for the key before any hook
             fail.countDown();
             first.get().then().statusCode(422);
@@ -210,6 +246,131 @@ class IdempotentSubmitTest {
             fail.countDown();
         }
         sell("is-f", "F1", sale("F1")).then().statusCode(200).header(REPLAY, equalTo("true"));
+        assertEquals(0, turns.inUse());
+    }
+
+    @Test
+    @TestSecurity(user = ME, roles = {"/tenants/is-za/admin", "/tenants/is-zb/admin"})
+    void repeatsOfASlowRequestLeaveConnectionsForEverybodyElse() throws Exception {
+        TenantContext.run("is-zb", () -> store.insert("TestSale", Map.of("receipt", "ZB"), ME));
+        CountDownLatch inHook = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ON_SUBMIT.put("ZA", () -> {
+            inHook.countDown();
+            awaitLong(release);
+        });
+        int repeats = poolSize + 10;
+        try (ExecutorService pool = Executors.newFixedThreadPool(repeats + 1)) {
+            try {
+                Future<Response> first = pool.submit(() -> sell("is-za", "ZA", sale("ZA")));
+                await(inHook);
+                List<Future<Response>> answers = new ArrayList<>();
+                for (int i = 0; i < repeats; i++) answers.add(pool.submit(() -> sell("is-za", "ZA", sale("ZA"))));
+                for (int i = 0; i < 20; i++) {   // while the repeats arrive and wait
+                    long start = System.nanoTime();
+                    in("is-zb").get(URL + "/ZB").then().statusCode(200);
+                    long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                    assertTrue(ms < 4000, "another tenant's read took " + ms + " ms");
+                    assertEquals(0, connectionsWaitingForAKey());
+                    Thread.sleep(100);
+                }
+                for (Future<Response> f : answers) {
+                    f.get().then().statusCode(503).header("Retry-After", equalTo("2")).body("code", equalTo("doc.idempotency.busy")).header(REPLAY, nullValue());
+                }
+                release.countDown();
+                first.get().then().statusCode(201);
+            } finally {
+                release.countDown();
+            }
+        }
+        sell("is-za", "ZA", sale("ZA")).then().statusCode(200).header(REPLAY, equalTo("true")).body("docstatus", equalTo(1));
+        assertEquals(1, runs("onSubmit", "ZA"));
+        assertEquals(0, turns.inUse());
+    }
+
+    private int connectionsWaitingForAKey() {
+        return TenantContext.call("is-watch", () -> tx.inTenantTx(conn -> {
+            try (var rs = conn.createStatement().executeQuery("SELECT count(*) FROM pg_stat_activity "
+                    + "WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO astra_idempotency%'")) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }));
+    }
+
+    private static void awaitLong(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(2, TimeUnit.MINUTES));
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    @TestSecurity(user = ME, roles = "/tenants/is-zc/admin")
+    void aKeyInUseOnAnotherPodIsWaitedForBriefly() throws Exception {
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            for (boolean commit : new boolean[] {true, false}) {
+                String key = commit ? "ZC1" : "ZC2";
+                AtomicReference<Integer> backend = new AtomicReference<>();
+                CountDownLatch holds = new CountDownLatch(1);
+                CountDownLatch release = new CountDownLatch(1);
+                try {
+                    Future<?> other = otherPod(pool, "is-zc", key, backend, holds, release, commit);
+                    await(holds);
+                    sell("is-zc", key, sale(key)).then().statusCode(503).header("Retry-After", equalTo("2")).body("code", equalTo("doc.idempotency.busy"));
+                    assertEquals(0, runs("onSubmit", key));
+                    Future<Response> waiting = pool.submit(() -> {   // asks again when told to, as a client does
+                        Response r;
+                        do r = sell("is-zc", key, sale(key)); while (r.statusCode() == 503);
+                        return r;
+                    });
+                    awaitBlockedBy(backend.get());
+                    release.countDown();
+                    if (commit) {
+                        other.get();
+                        waiting.get().then().statusCode(409);   // it reads the row it waited for, which holds another request's hash
+                    } else {
+                        assertThrows(ExecutionException.class, other::get);
+                        waiting.get().then().statusCode(201).body("docstatus", equalTo(1));
+                    }
+                } finally {
+                    release.countDown();
+                }
+            }
+        }
+    }
+
+    @Test
+    @TestSecurity(user = ME, roles = "/tenants/is-zd/admin")
+    void theShortWaitIsForTheKeyAloneNotForHooks() {
+        AtomicReference<String> inHook = new AtomicReference<>();
+        ON_SUBMIT.put("ZD", () -> inHook.set(lockTimeout()));
+        String usual = TenantContext.call("is-zd", this::lockTimeout);
+        sell("is-zd", "ZD", sale("ZD")).then().statusCode(201);
+        assertEquals(usual, inHook.get());
+    }
+
+    private String lockTimeout() {
+        return tx.inTenantTx(conn -> {
+            try (var rs = conn.createStatement().executeQuery("SHOW lock_timeout")) {
+                rs.next();
+                return rs.getString(1);
+            }
+        });
+    }
+
+    @Test
+    @TestSecurity(user = ME, roles = "/tenants/is-ze/admin")
+    void aRequestWithoutABodySaysSo() {
+        in("is-ze").body(sale("ZE")).post(URL).then().statusCode(201);
+        for (String body : new String[] {"", "null"}) {
+            in("is-ze").body(body).post(URL).then().statusCode(422).body("details[0].code", equalTo("doc.body.missing"));
+            in("is-ze").header(KEY, "k").body(body).post(URL + "?submit=true").then().statusCode(422).body("details[0].code", equalTo("doc.body.missing"));
+            in("is-ze").body(body).put(URL + "/ZE").then().statusCode(422).body("details[0].code", equalTo("doc.body.missing"));
+            in("is-ze").body(body).put(URL + "/NOPE").then().statusCode(404);
+        }
+        assertEquals(0, keyCount("is-ze"));
     }
 
     @Test
@@ -272,6 +433,10 @@ class IdempotentSubmitTest {
         }
         in("is-l").header(KEY, "k").body(body).post(URL).then().statusCode(409);
         in("is-l").header(KEY, "k").header("Content-Language", "en").body(body).post(URL + "?submit=true").then().statusCode(409);
+        sell("is-l", "text", "{\"receipt\":\"L4\",\"title\":\"?\"}").then().statusCode(201);
+        for (String surrogate : List.of("\\ud800", "\\udc00", "\\ufffd")) {   // half a character is not a question mark
+            sell("is-l", "text", "{\"receipt\":\"L4\",\"title\":\"" + surrogate + "\"}").then().statusCode(409);
+        }
         in("is-l").header(KEY, "draft").body(sale("L3")).post(URL).then().statusCode(201).body("docstatus", equalTo(0));
         in("is-l").header(KEY, "draft").body(sale("L3")).post(URL + "?submit=false").then().statusCode(200);
         sell("is-l", "draft", sale("L3")).then().statusCode(409);
@@ -382,6 +547,16 @@ class IdempotentSubmitTest {
         assertEquals(0, keyCount("is-t"));
     }
 
+    /** A full batch means more may be left, so the tenant is not paused; only a clean one is. */
+    @Test
+    void theCleanupGoesOnAfterAFullBatch() {
+        agedKeys("is-zf", 1500, 91);
+        jobs.runFor("is-zf");
+        assertEquals(500, keyCount("is-zf"));
+        jobs.runFor("is-zf");
+        assertEquals(0, keyCount("is-zf"));
+    }
+
     @Test
     void keysAreIsolatedByTenantAndTheCleanupHasAnIndex() {
         agedKeys("is-u", 1, 0);
@@ -405,7 +580,12 @@ class IdempotentSubmitTest {
     // ---- locks
 
     private <T> T locked(String tenant, String name, LockMode mode, Callable<T> then) {
+        return locked(tenant, name, mode, new AtomicReference<>(), then);
+    }
+
+    private <T> T locked(String tenant, String name, LockMode mode, AtomicReference<Integer> backend, Callable<T> then) {
         return TenantContext.call(tenant, () -> tx.inTenantTx(conn -> {
+            backend.set(backend(conn));
             store.lock("TestSale", name, mode);
             return then.call();
         }));
@@ -416,18 +596,20 @@ class IdempotentSubmitTest {
         TenantContext.run("is-v", () -> store.insert("TestSale", Map.of("receipt", "V1", "title", "before"), ME));
         CountDownLatch bothHold = new CountDownLatch(2);
         CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Integer> a = new AtomicReference<>();
+        AtomicReference<Integer> b = new AtomicReference<>();
         try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
             try {
-                Callable<Boolean> shared = () -> locked("is-v", "V1", LockMode.SHARED, () -> {
+                Callable<Boolean> hold = () -> {
                     bothHold.countDown();
                     await(release);
                     return true;
-                });
-                Future<Boolean> one = pool.submit(shared);
-                Future<Boolean> two = pool.submit(shared);
+                };
+                Future<Boolean> one = pool.submit(() -> locked("is-v", "V1", LockMode.SHARED, a, hold));
+                Future<Boolean> two = pool.submit(() -> locked("is-v", "V1", LockMode.SHARED, b, hold));
                 await(bothHold);   // each reached this with the other still holding
                 Future<Long> exclusive = pool.submit(() -> locked("is-v", "V1", LockMode.EXCLUSIVE, release::getCount));
-                awaitBlocked("is-v");
+                awaitBlockedBy(a.get(), b.get());
                 assertFalse(exclusive.isDone());
                 assertEquals("before", TenantContext.call("is-v", () -> store.get("TestSale", "V1")).orElseThrow().get("title"));   // reads do not wait
                 release.countDown();
@@ -440,13 +622,41 @@ class IdempotentSubmitTest {
     }
 
     @Test
-    void whoWaitedForAnExclusiveLockReadsWhatItsHolderWrote() throws Exception {
-        TenantContext.run("is-w", () -> store.insert("TestSale", Map.of("receipt", "W1", "title", "before"), ME));
+    void aSharedLockHoldsBackAnOrdinaryUpdate() throws Exception {
+        TenantContext.run("is-zg", () -> store.insert("TestSale", Map.of("receipt", "ZG", "title", "before"), ME));
+        AtomicReference<Integer> backend = new AtomicReference<>();
         CountDownLatch holds = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
             try {
-                Future<?> writer = pool.submit(() -> locked("is-w", "W1", LockMode.EXCLUSIVE, () -> {
+                Future<Object> holder = pool.submit(() -> locked("is-zg", "ZG", LockMode.SHARED, backend, () -> {
+                    holds.countDown();
+                    await(release);
+                    return store.get("TestSale", "ZG").orElseThrow().get("title");
+                }));
+                await(holds);
+                Future<Document> update = pool.submit(() -> TenantContext.call("is-zg",
+                        () -> store.update("TestSale", "ZG", Map.of("title", "after")).orElseThrow()));
+                awaitBlockedBy(backend.get());
+                assertFalse(update.isDone());
+                release.countDown();
+                assertEquals("before", holder.get());
+                assertEquals("after", update.get().get("title"));
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void whoWaitedForAnExclusiveLockReadsWhatItsHolderWrote() throws Exception {
+        TenantContext.run("is-w", () -> store.insert("TestSale", Map.of("receipt", "W1", "title", "before"), ME));
+        AtomicReference<Integer> backend = new AtomicReference<>();
+        CountDownLatch holds = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            try {
+                Future<?> writer = pool.submit(() -> locked("is-w", "W1", LockMode.EXCLUSIVE, backend, () -> {
                     store.update("TestSale", "W1", Map.of("title", "after"));
                     holds.countDown();
                     await(release);
@@ -454,7 +664,7 @@ class IdempotentSubmitTest {
                 }));
                 await(holds);
                 Future<Document> reader = pool.submit(() -> locked("is-w", "W1", LockMode.SHARED, () -> store.get("TestSale", "W1").orElseThrow()));
-                awaitBlocked("is-w");
+                awaitBlockedBy(backend.get());
                 release.countDown();
                 writer.get();
                 assertEquals("after", reader.get().get("title"));

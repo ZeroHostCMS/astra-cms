@@ -66,6 +66,7 @@ public class DocumentStore implements DocumentService {
     @Inject TenantProfile profile;
     @Inject BusinessClock clock;
     @Inject IdempotencyStore idempotency;
+    @Inject KeyTurns turns;
 
     /**
      * Lists documents, newest first. {@code filters} match declared fields by equality (the generated
@@ -254,7 +255,7 @@ public class DocumentStore implements DocumentService {
      *
      * <p>With a {@code key}, a repeated request returns the document that the first one made, as it is now, and runs
      * nothing. A repeat that arrives while the first is still running waits for it, and does the work itself if the
-     * first fails. A caller who may not read that document gets the same 404, naming the key, whether or not the two
+     * first fails; when the first takes too long, the repeat fails with {@link KeyBusyException}. A caller who may not read that document gets the same 404, naming the key, whether or not the two
      * requests agree: that a key was used cannot be hidden, whose document it stands for and what is in it can.
      *
      * @param key      the client's name for this request, or null
@@ -266,7 +267,7 @@ public class DocumentStore implements DocumentService {
         if (key == null) return inTenantTx(conn -> new Created(insertAndSubmit(doctype, data, owner, contentLanguage, submit), false));
         IdempotencyStore.requireValid(key);
         byte[] hash = IdempotencyStore.hash(data, contentLanguage, submit);
-        return inTenantTx(conn -> {
+        return turns.take(doctype, key, () -> inTenantTx(conn -> {
             // Before any hook runs: a repeat has to wait here, not after it has done the work a second time.
             Optional<IdempotencyStore.Held> held = idempotency.claim(conn, doctype, key, hash);
             if (held.isPresent()) {
@@ -280,7 +281,7 @@ public class DocumentStore implements DocumentService {
             Document created = insertAndSubmit(doctype, data, owner, contentLanguage, submit);
             idempotency.complete(conn, doctype, key, created.name());
             return new Created(created, false);
-        });
+        }));
     }
 
     /** Runs inside the caller's transaction, which both steps join. */

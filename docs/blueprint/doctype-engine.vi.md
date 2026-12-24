@@ -125,9 +125,10 @@ curl -X POST "$BASE/api/doc/Attendance?submit=true" -H "Idempotency-Key: 0194f1c
 | 409 `doc.idempotency.conflict` | Khóa đã dùng cho một yêu cầu khác: khác body, khác `submit` hoặc khác `Content-Language`. Thứ tự trường và cách viết số (`5`, `5.0`) không tính. |
 | 404 `doc.not-found`, nêu tên khóa | Khóa đã dùng cho một tài liệu mà người dùng này không được đọc. |
 | 403 `permission.read` | Người không được đọc DocType thì không gửi khóa được, dù khóa đã dùng hay chưa. |
+| 503 `doc.idempotency.busy` kèm `Retry-After` | Một yêu cầu trước với khóa này vẫn đang chạy. Hãy gửi lại đúng yêu cầu đó. |
 | 422 `doc.idempotency.key-invalid`, `doc.idempotency.key-repeated` | Khóa gồm 1 đến 200 ký tự ASCII nhìn thấy được, không có khoảng trắng hay dấu phẩy, và mỗi yêu cầu chỉ có một khóa. |
 
-Yêu cầu gửi lại trong lúc yêu cầu đầu còn chạy sẽ chờ yêu cầu đó. Yêu cầu bị lỗi không giữ khóa. Khóa thuộc về một tenant và một DocType, và bị xóa sau 90 ngày; sau đó cùng yêu cầu ấy tạo tài liệu mới, trừ khi DocType đặt tên theo một trường mà giá trị đã có.
+Yêu cầu gửi lại trong lúc yêu cầu đầu còn chạy sẽ chờ yêu cầu đó, tối đa khoảng mười giây. Yêu cầu bị lỗi không giữ khóa. Khóa thuộc về một tenant và một DocType, và bị xóa sau 90 ngày; sau đó cùng yêu cầu ấy tạo tài liệu mới, trừ khi DocType đặt tên theo một trường mà giá trị đã có.
 
 Hook không được chạy cùng lúc với một hook khác trên cùng tài liệu thì gọi `DocumentService.lock(doctype, name, SHARED | EXCLUSIVE)`; khóa này giữ tới khi transaction kết thúc.
 
