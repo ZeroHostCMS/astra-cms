@@ -24,7 +24,7 @@ We aim to acknowledge a report within 5 working days and to agree on a disclosur
 - The Tier 2 WebAssembly sandbox: memory caps, deadlines, host function access, and the bytes ABI (`ScriptRuntime.callBytes`):
   the host bounds-checks the pointer and length a module returns and caps both input and answer at 64 KiB.
 - The Tier 1 isolated-JVM host (`astra-plugin-host`, package `jvm`): a plugin's class loader sees only the JDK and
-  `io.astra.spi.*` (not the kernel, documents or the ledger); the network it is given is `PartnerHttp`, limited to
+  `io.astra.spi.*` (not the kernel, documents or the ledgers); the network it is given is `PartnerHttp`, limited to
   the origins in its manifest (`capabilities.network`); every call runs in a bulkhead (permits, circuit breaker,
   deadline). This is isolation, not a sandbox: Java 25 has no SecurityManager, so nothing stops plugin code from using
   JDK classes such as `java.net.Socket` directly. Tier 1 is for code you trust to run in the JVM; untrusted code,

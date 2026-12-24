@@ -21,7 +21,7 @@ curl -X POST "$BASE/api/doc/TenantSettings" -H "Authorization: Bearer $TOKEN" -H
   -d '{"default_locale":"vi","time_zone":"Asia/Ho_Chi_Minh","base_currency":"VND"}'
 ```
 
-Two settings lock once data depends on them. `base_currency` cannot change after the first ledger entry (`tenant.currency.in-use`), and `default_locale` cannot change after a document has a translation (`tenant.locale.in-use`).
+Two settings lock once data depends on them. `base_currency` cannot change after the first entry in the general or the stock ledger (`tenant.currency.in-use`), and `default_locale` cannot change after a document has a translation (`tenant.locale.in-use`).
 
 ## Language
 
@@ -98,7 +98,7 @@ A field marked `translatable: true` holds one text per language.
 - A `Datetime` sent without an offset is read in the tenant's zone. A `Datetime` filter without an offset is too.
 - `X-Astra-Timezone: Europe/Paris` changes only how date-times are shown in that answer. It never changes a business date. An unknown zone is refused with 400 `request.timezone.invalid`.
 - App code asks `BusinessClock` in the SPI for `today()` and `now()`, not `LocalDate.now()`.
-- Monthly partitions of the ledger are created by UTC month.
+- Monthly partitions of the general and the stock ledger are created by UTC month.
 
 ## Money
 
@@ -122,6 +122,8 @@ An `ExchangeRate` document says what one unit of `from_currency` is worth in `to
 ### The ledger
 
 The books are kept in the base currency: `debit`, `credit`, the trial balance and `GeneralLedger.balance(account, party)` are always in it. An entry made in another currency also keeps `currency`, `txn_debit`, `txn_credit` and `exchange_rate`; those four are empty on a base-currency entry.
+
+The stock ledger is kept in the base currency too, with four decimals whatever the currency has. Its values are rounded to payable amounts only when a document posts them to the general ledger.
 
 - A voucher is in one currency and balances in both. What is left over from rounding each entry is added to the largest entry of the smaller side.
 - Reversing a voucher uses the voucher's own rate, so both amounts return to zero.

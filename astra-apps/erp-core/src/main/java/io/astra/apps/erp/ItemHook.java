@@ -2,23 +2,33 @@ package io.astra.apps.erp;
 
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
+import io.astra.spi.doc.DocumentService;
 import io.astra.spi.hook.DocLifecycleHook;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.stock.StockLedger;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
-/** An item on sale has a price and a tax category; each other unit is listed once, with how many stock units it holds. */
+/**
+ * An item on sale has a price and a tax category; each other unit is listed once, with how many stock units it holds.
+ * What the stock ledger says about an item keeps its meaning: the unit of its quantities stays, and stock stays countable.
+ */
 @ApplicationScoped
 public class ItemHook implements DocLifecycleHook {
 
     // Quantities are kept with six decimals, so a smaller factor would turn a quantity into nothing.
     private static final BigDecimal MAX_FACTOR = BigDecimal.valueOf(1_000_000);
     private static final int FACTOR_DECIMALS = 6;
+
+    @Inject DocumentService docs;
+    @Inject StockLedger stock;
 
     @Override
     public String doctype() { return "Item"; }
@@ -37,6 +47,7 @@ public class ItemHook implements DocLifecycleHook {
         }
         if (Masters.blank(item.get("stock_unit"))) errors.add(Message.of("erp.item.stock-unit-missing", "field", "stock_unit"));   // an overlay may have made it optional
         checkUnits(item, errors);
+        if (item.name() != null) docs.get("Item", item.name()).ifPresent(before -> checkStock(before, item, errors));
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
     }
 
@@ -44,6 +55,20 @@ public class ItemHook implements DocLifecycleHook {
     private static boolean sellable(Document item) {
         return !Masters.blank(item.get("sellable")) && !"false".equals(item.getString("sellable"));
     }
+
+    /** The ledger is asked only about a real change, because asking keeps sales of the item waiting until this save is done. */
+    private void checkStock(Document before, Document item, List<Message> errors) {
+        String unit = before.getString("stock_unit");
+        if (!Objects.equals(unit, item.getString("stock_unit")) && stock.hasMoved(item.name())) {
+            errors.add(Message.of("erp.item.stock-unit-in-use", "field", "stock_unit", "current", unit, "item", item.name()));
+        }
+        // Movements of an item that is not stocked are refused, so its last stock could never be sold or written off.
+        if (stocked(before) && !stocked(item) && stock.inStock(item.name())) {
+            errors.add(Message.of("erp.item.stock-left", "field", "stocked", "item", item.name()));
+        }
+    }
+
+    private static boolean stocked(Document item) { return "true".equals(item.getString("stocked")); }
 
     private static void checkUnits(Document item, List<Message> errors) {
         Set<String> seen = new HashSet<>();

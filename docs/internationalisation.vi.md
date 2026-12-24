@@ -21,7 +21,7 @@ curl -X POST "$BASE/api/doc/TenantSettings" -H "Authorization: Bearer $TOKEN" -H
   -d '{"default_locale":"vi","time_zone":"Asia/Ho_Chi_Minh","base_currency":"VND"}'
 ```
 
-Hai thiết lập bị khóa khi đã có dữ liệu phụ thuộc vào chúng. `base_currency` không đổi được sau bút toán đầu tiên (`tenant.currency.in-use`), và `default_locale` không đổi được sau khi có chứng từ được dịch (`tenant.locale.in-use`).
+Hai thiết lập bị khóa khi đã có dữ liệu phụ thuộc vào chúng. `base_currency` không đổi được sau bút toán đầu tiên trong sổ cái hoặc sổ kho (`tenant.currency.in-use`), và `default_locale` không đổi được sau khi có chứng từ được dịch (`tenant.locale.in-use`).
 
 ## Ngôn ngữ
 
@@ -98,7 +98,7 @@ Trường đánh dấu `translatable: true` giữ một văn bản cho mỗi ng�
 - `Datetime` gửi lên không có offset được hiểu theo múi giờ của tenant. Bộ lọc `Datetime` không có offset cũng vậy.
 - `X-Astra-Timezone: Europe/Paris` chỉ đổi cách hiển thị ngày giờ trong câu trả lời đó. Header này không bao giờ đổi ngày nghiệp vụ. Múi giờ không tồn tại bị từ chối với 400 `request.timezone.invalid`.
 - Code của app hỏi `BusinessClock` trong SPI để lấy `today()` và `now()`, không gọi `LocalDate.now()`.
-- Phân vùng tháng của sổ cái được tạo theo tháng UTC.
+- Phân vùng tháng của sổ cái và sổ kho được tạo theo tháng UTC.
 
 ## Tiền
 
@@ -122,6 +122,8 @@ Chứng từ `ExchangeRate` cho biết một đơn vị `from_currency` đổi �
 ### Sổ cái
 
 Sổ được ghi bằng tiền tệ gốc: `debit`, `credit`, bảng cân đối thử và `GeneralLedger.balance(account, party)` luôn theo tiền tệ này. Bút toán bằng tiền tệ khác còn giữ `currency`, `txn_debit`, `txn_credit` và `exchange_rate`; bốn trường này để trống ở bút toán bằng tiền tệ gốc.
+
+Sổ kho cũng ghi bằng tiền tệ gốc, luôn có bốn chữ số thập phân dù tiền tệ đó có bao nhiêu. Giá trị chỉ được làm tròn thành số tiền thanh toán được khi chứng từ ghi chúng vào sổ cái.
 
 - Một chứng từ dùng một loại tiền và cân ở cả hai loại. Phần lệch do làm tròn từng bút toán được cộng vào bút toán lớn nhất của bên nhỏ hơn.
 - Đảo một chứng từ dùng lại tỷ giá của chính nó, nên cả hai số tiền về không.

@@ -48,10 +48,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @TestProfile(OwnReadPermissionTest.ErrandsBehindReplicaAndLedger.class)
 class OwnReadPermissionTest {
 
-    /** Puts a replica and the ledger behind the DocType with own reads, so the endpoints that cannot filter by owner can be asked. */
+    /** Puts a replica and both ledgers behind the DocType with own reads, so the endpoints that cannot filter by owner can be asked. */
     public static class ErrandsBehindReplicaAndLedger implements QuarkusTestProfile {
         @Override public Map<String, String> getConfigOverrides() {
-            return Map.of("astra.cdc.replicas", "replica_waybill:TestErrand", "astra.ledger.account-doctype", "TestErrand");
+            return Map.of("astra.cdc.replicas", "replica_waybill:TestErrand", "astra.ledger.account-doctype", "TestErrand",
+                    "astra.stock.warehouse-doctype", "TestErrand");
         }
     }
 
@@ -208,7 +209,8 @@ class OwnReadPermissionTest {
         mcp("own-f", "search_documents", "{\"doctype\":\"TestErrand\"}").body("result.structuredContent.items.name", hasItems(mine, theirs));
         mcp("own-f", "test_errands", "{}").body("result.isError", equalTo(false));
         mcp("own-f", "ledger_trial_balance", "{}").body("result.isError", equalTo(false));
-        for (String url : List.of("/api/replica/replica_waybill", "/api/ledger/trial-balance", "/api/ledger/entries", "/api/ledger/partitions")) {
+        for (String url : List.of("/api/replica/replica_waybill", "/api/ledger/trial-balance", "/api/ledger/entries", "/api/ledger/partitions",
+                "/api/stock/balances", "/api/stock/entries")) {
             in("own-f").get(url).then().statusCode(200);
         }
     }
@@ -240,7 +242,8 @@ class OwnReadPermissionTest {
     @Test
     @TestSecurity(user = ME, roles = "/tenants/own-i/clerk")
     void whatCannotBeFilteredByOwnerNeedsFullRead() {
-        for (String url : List.of("/api/replica/replica_waybill", "/api/ledger/trial-balance", "/api/ledger/entries", "/api/ledger/partitions")) {
+        for (String url : List.of("/api/replica/replica_waybill", "/api/ledger/trial-balance", "/api/ledger/entries", "/api/ledger/partitions",
+                "/api/stock/balances", "/api/stock/entries")) {
             in("own-i").get(url).then().statusCode(403).body("code", equalTo("permission.read"));
         }
         for (String tool : List.of("test_errands", "ledger_trial_balance")) {

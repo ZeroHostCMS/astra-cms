@@ -306,7 +306,8 @@ public class LedgerStore implements GeneralLedger {
         }
     }
 
-    private static String currentUser() {
+    /** Who a row says it was posted by. */
+    public static String currentUser() {
         var request = Arc.container().requestContext().isActive() ? Arc.container().instance(TenantRequest.class).get() : null;
         return request != null && request.userId() != null ? request.userId() : "system";
     }
@@ -315,7 +316,8 @@ public class LedgerStore implements GeneralLedger {
         return v == null || v.isBlank() ? null : v;
     }
 
-    private static List<Map<String, Object>> query(Connection conn, String sql, List<Object> params) throws SQLException {
+    /** Rows as column name to value, dates as text. */
+    public static List<Map<String, Object>> query(Connection conn, String sql, List<Object> params) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             for (int i = 0; i < params.size(); i++) ps.setObject(i + 1, params.get(i));
             try (ResultSet rs = ps.executeQuery()) {
