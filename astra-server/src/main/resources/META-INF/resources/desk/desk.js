@@ -774,10 +774,14 @@ function control(f, value, locked, linkOptions, data) {
   if (f.readOnly || f.type === 'DATETIME') return { node: input };   // shown in local words, which are not to be written back
   const el = input.tagName === 'DIV' ? input.querySelector('input') : input;
   // An input cannot show every value a document may hold: a number input blanks text such as "+2" or "abc", a checkbox
-  // shows "no" as ticked. So what nobody touched is read back as it was given, not as it is shown.
+  // shows "no" as ticked. So what nobody touched is read back as it was given, not as it is shown. Whoever did touch it
+  // and left it blank or ticked means just that.
   const shown = () => (f.type === 'CHECK' ? el.checked : el.value);
   const filled = shown();
-  return { node: input, read: () => (v !== '' && shown() === filled ? value : readValue(f, el)) };
+  let touched = false;
+  el.addEventListener('input', () => { touched = true; });
+  const meant = () => touched && (f.type === 'CHECK' || filled === '');
+  return { node: input, read: () => (v !== '' && shown() === filled && !meant() ? value : readValue(f, el)) };
 }
 
 /** A file picker whose value is the file's base64 content, as the kernel stores Attach fields. */
