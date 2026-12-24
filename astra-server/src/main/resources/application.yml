@@ -141,6 +141,8 @@ astra:
       every: "off"                         # tests run the rollout job by hand
     jobs:
       every: "off"                         # and the tenant jobs
+    ledger:
+      check-every: "off"                   # and the check of the ledger's partitions
   quarkus:
     redis:
       devservices:
