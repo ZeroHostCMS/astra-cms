@@ -21,6 +21,7 @@
     <module>astra-tx-seata</module>
     <module>astra-iam</module>
     <module>astra-apps/cms</module>
+    <module>astra-apps/erp-core</module>
     <module>astra-apps/express</module>
     <module>astra-apps/express-integrations</module>
     <module>astra-apps/hrm</module>
@@ -163,6 +164,11 @@
       <dependency>
         <groupId>io.astra</groupId>
         <artifactId>astra-iam</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.astra</groupId>
+        <artifactId>astra-app-erp-core</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>
