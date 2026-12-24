@@ -13,6 +13,16 @@ dependencies: [3]
 
 A shop can receive goods, count stock and say what each drink is made of.
 
+## Before this phase
+
+The general ledger (`astra_ledger`) needs its own change first, because stock documents will post to it all day:
+
+- Creating a month still takes an `ACCESS EXCLUSIVE` lock on the whole table and blocks every tenant until the transaction commits.
+- `LedgerStore.ensurePartition` remembers a partition even when the transaction that created it rolled back. Later rows of that month then land in the default partition, and creating the month fails from then on.
+- The application role can `TRUNCATE` the table, for all tenants at once.
+
+The remedy is the one used for the stock ledger in `V10__stock_ledger.sql`: build the month as a finished table and attach it, have no default partition, remember nothing, and refuse `TRUNCATE`. In addition, rows already in the default partition must be moved to their months. Back up the database before that migration.
+
 ## Design
 
 New app `astra-apps/erp-stock`.
@@ -28,8 +38,8 @@ New app `astra-apps/erp-stock`.
 
 - **`StockCount`** (submittable): counted quantities. Submit posts the difference from the balance at that moment. The expected quantity is filled by a hook and read-only.
 - Accounts come from an `InventoryAccounts` settings DocType, not constants. Ship a Vietnamese starter set that an accountant must confirm.
-- A revaluation returned by `StockLedger.post` is posted to cost of goods sold in the same voucher.
-- Cancel reverses both ledgers.
+- A revaluation returned by `StockLedger.post` is posted to cost of goods sold in the same voucher. Stock is posted before the general ledger, and every returned row once. A receipt posts the value the stock ledger returns, not its own product of quantity and rate.
+- Cancel reverses the stock, then the general ledger, and then posts the `Revaluation` rows the stock reversal returned to cost of goods sold.
 
 ## Files
 

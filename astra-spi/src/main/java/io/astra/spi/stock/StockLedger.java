@@ -11,18 +11,23 @@ import java.util.Objects;
  * changed; {@link #reverse} posts mirror rows instead.
  *
  * <p><b>Amounts.</b> Quantities are in the item's stock unit with six decimals, rates (the value of one stock unit) have
- * six, values are in the tenant's base currency with four. Everything is rounded half up. The value is what counts: a
- * rate shown on a row is its value divided by its quantity, rounded for reading. Values are not rounded to what the
- * currency can pay; that happens when the caller posts them to the {@link io.astra.spi.ledger.GeneralLedger}.
+ * six. Values are in the tenant's base currency, rounded to what it can pay (whole đồng, or cents) when they are posted
+ * here, so the {@link io.astra.spi.ledger.GeneralLedger} carries exactly the same amounts and never rounds them again.
+ * Everything is rounded half up. The value is what counts: the rate of an issue is its value divided by its quantity,
+ * rounded for reading. A quantity worth less than half the smallest amount costs nothing; its value stays with the goods
+ * left.
  *
  * <p><b>Cost.</b> Moving average per item and warehouse:
  * <ul>
  *   <li>A receipt adds its own value.</li>
  *   <li>An issue takes value in proportion to quantity: {@code value × issued ÷ in stock}. What rounding leaves over stays
  *       with the goods in stock, and whoever issues the last of them takes all the value that is left.</li>
- *   <li>An issue of more than there is empties the stock at its value; the rest is costed at the last known rate, the
- *       rate of the latest receipt that was not reversed, or at zero before any receipt. The balance is then below zero
- *       in quantity and value.</li>
+ *   <li>An issue of more than there is empties the stock at its value; the rest is costed at the last known rate, or at
+ *       zero when none is known. The balance is then below zero in quantity and value.</li>
+ *   <li>The last known rate is that of the latest purchase ({@link Movement#received}) at a rate above zero; free
+ *       goods say nothing about what the item costs. Goods returned or transferred
+ *       in bring a cost from the past, so they tell a rate only while no purchase has: the first one that cost
+ *       anything counts. Reversed receipts do not count.</li>
  *   <li>A receipt into such a balance settles the shortage first. What was short was costed at a guess, and the
  *       difference from what it really cost is posted as a {@link Kind#REVALUATION}. The goods left over are worth what
  *       this receipt paid for them; a shortage left over keeps its estimate, in proportion.</li>
@@ -32,11 +37,16 @@ import java.util.Objects;
  * no value; and quantity and value are never on opposite sides of zero. Every change of value is returned to the caller,
  * so stock and the inventory account stay equal when the caller posts what it is given.
  *
+ * <p><b>Order.</b> A document posts its stock first and the general ledger after it, and posts every row it was given
+ * exactly once. Cancelling keeps that order: {@link #reverse} here, then reverse the voucher in the general ledger, then
+ * post there the {@link Kind#REVALUATION} rows that {@code reverse} returned. Posted before, they would be reversed too.
+ *
  * <p>Movements are valued in the order they are posted. One with an earlier date than the last movement is recorded with
  * its date and does not change the cost of anything posted before it.
  *
- * <p>A voucher posts once, with all its movements. A transaction that posts several vouchers takes their locks one after
- * the other and can meet a deadlock with another one that posts in another order; PostgreSQL then ends one of the two.
+ * <p>A voucher posts once, with all its movements. One call per transaction never deadlocks with another. A transaction
+ * that makes several, such as posting two vouchers, or asking {@link #hasMoved} of an item it has already posted, can meet
+ * a deadlock with another such transaction; PostgreSQL then ends one of the two.
  */
 public interface StockLedger {
 
@@ -72,12 +82,12 @@ public interface StockLedger {
             }
         }
 
-        /** Goods in at a cost per stock unit. */
+        /** Goods bought: in at a cost per stock unit, which becomes the last known rate unless it is zero. */
         public static Movement received(String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal rate) {
             return new Movement(row, item, warehouse, qty, unit, Objects.requireNonNull(rate, "rate"), null, null);
         }
 
-        /** Goods in at a total cost, such as goods returned at exactly the value they left with. */
+        /** Goods in at a total cost that is no price of today, such as goods returned at exactly the value they left with. */
         public static Movement receivedFor(String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal value) {
             return new Movement(row, item, warehouse, qty, unit, null, Objects.requireNonNull(value, "value"), null);
         }
@@ -104,13 +114,15 @@ public interface StockLedger {
      */
     record Posted(String row, String item, String warehouse, Kind kind, BigDecimal qty, BigDecimal rate, BigDecimal value) { }
 
-    /** @param lastRate the rate an issue below zero is costed at; null before the first receipt */
+    /** @param lastRate the rate an issue below zero is costed at; null while none is known */
     record Balance(String item, String warehouse, BigDecimal qty, BigDecimal value, BigDecimal lastRate) { }
 
     /**
      * Posts all movements of a voucher, in the order given. Refuses the whole voucher when it was posted before, when an
      * item is unknown, not kept in stock or measured in another unit, or when a warehouse is unknown or not active. It
      * does not refuse to go below zero.
+     *
+     * @param postingDate from ten years before to one year after the business date of today
      *
      * @return the movements in order, each followed by the revaluation it caused, if any
      */
@@ -122,9 +134,12 @@ public interface StockLedger {
      *
      * <p>The {@link Kind#REVERSAL} rows returned add up to the exact opposite of what {@link #post} returned, which is
      * what reversing the voucher in the general ledger takes back too. When the goods were meanwhile used at another
-     * average, the value left can fit the quantity left no more: value without goods, or on the other side of zero. It is
-     * then corrected to the quantity at the last known rate, and returned as {@link Kind#REVALUATION}. The caller posts
-     * those amounts in addition, <em>after</em> it reversed the voucher in the general ledger.
+     * average, the value left can fit the quantity left no more: value without goods, goods without value, one of them
+     * below zero and the other above, or an average of the goods left that is more than twice the last known rate or less
+     * than half of it. The value is then corrected to the quantity at the last known rate, and the difference returned as
+     * {@link Kind#REVALUATION}. An average that was that far from the rate before, and that the reversal has not at least
+     * doubled or halved, is left alone. The caller posts the corrections in addition, <em>after</em> it reversed the
+     * voucher in the general ledger.
      */
     List<Posted> reverse(String voucherType, String voucherNo);
 

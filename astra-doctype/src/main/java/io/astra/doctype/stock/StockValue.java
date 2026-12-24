@@ -6,7 +6,8 @@ import java.math.RoundingMode;
 /**
  * Quantity, value and last known rate of one item in one warehouse, with the arithmetic that
  * {@link io.astra.spi.stock.StockLedger} describes. Nothing here divides a rounded rate back into a value: values are
- * split in proportion to quantities, so what rounding leaves over stays in the balance and is never lost.
+ * split in proportion to quantities, so what rounding leaves over stays in the balance and is never lost. Every value is
+ * rounded to what the currency can pay, because the general ledger could not carry anything finer.
  */
 final class StockValue {
 
@@ -14,12 +15,20 @@ final class StockValue {
     static final int RATE_SCALE = 6;
     static final int VALUE_SCALE = 4;
 
+    /** An average this many times above or below the last known rate is an accident of a reversal, not a price. */
+    private static final BigDecimal FAR = BigDecimal.valueOf(2);
+
+    private final int digits;
     private BigDecimal qty;
     private BigDecimal value;
     private BigDecimal lastRate;
 
-    /** @param lastRate null when no receipt has told a rate yet */
-    StockValue(BigDecimal qty, BigDecimal value, BigDecimal lastRate) {
+    /**
+     * @param digits   decimals of the currency values are in
+     * @param lastRate null when no receipt has told a rate yet
+     */
+    StockValue(int digits, BigDecimal qty, BigDecimal value, BigDecimal lastRate) {
+        this.digits = digits;
         this.qty = qty;
         this.value = value;
         this.lastRate = lastRate;
@@ -56,15 +65,37 @@ final class StockValue {
         return target.subtract(value.add(cost));
     }
 
-    /** What must be added for the value to fit the quantity again after rows were taken back; zero when it does. */
-    BigDecimal misfit() {
+    /**
+     * What must be added for the value to fit the quantity again after rows were taken back; zero when it does. Goods left
+     * at an average far from the last known rate are corrected as well, unless they had such an average before and the
+     * reversal is not what caused it: cancelling one sale must not revalue stock bought long ago at another price.
+     *
+     * @param qtyBefore   the balance before the reversal
+     * @param valueBefore the balance before the reversal
+     */
+    BigDecimal misfit(BigDecimal qtyBefore, BigDecimal valueBefore) {
         if (qty.signum() == 0) return value.negate();
-        return qty.signum() * value.signum() < 0 ? atLastRate(qty).subtract(value) : BigDecimal.ZERO;
+        BigDecimal correction = atLastRate(qty).subtract(value);
+        if (qty.signum() * value.signum() < 0) return correction;
+        if (qty.signum() < 0 || lastRate == null || lastRate.signum() == 0) return BigDecimal.ZERO;
+        if (!far(value, qty, lastRate, BigDecimal.ONE)) return BigDecimal.ZERO;
+        boolean alreadySo = qtyBefore.signum() > 0 && far(valueBefore, qtyBefore, lastRate, BigDecimal.ONE) && !far(value, qty, valueBefore, qtyBefore);
+        return alreadySo ? BigDecimal.ZERO : correction;
     }
 
-    static BigDecimal valueOf(BigDecimal quantity, BigDecimal rate) {
-        return quantity.multiply(rate).setScale(VALUE_SCALE, RoundingMode.HALF_UP);
+    /** Whether one average, amount ÷ quantity, is more than {@link #FAR} times the other or less than that part of it. */
+    private static boolean far(BigDecimal amount, BigDecimal quantity, BigDecimal otherAmount, BigDecimal otherQuantity) {
+        BigDecimal one = amount.multiply(otherQuantity);
+        BigDecimal other = otherAmount.multiply(quantity);
+        return one.compareTo(other.multiply(FAR)) > 0 || other.compareTo(one.multiply(FAR)) > 0;
     }
+
+    /** Rounded to what the currency can pay, and kept with the decimals of the column. */
+    BigDecimal payable(BigDecimal amount) {
+        return amount.setScale(digits, RoundingMode.HALF_UP).setScale(VALUE_SCALE);
+    }
+
+    BigDecimal valueOf(BigDecimal quantity, BigDecimal rate) { return payable(quantity.multiply(rate)); }
 
     static BigDecimal rateOf(BigDecimal amount, BigDecimal quantity) {
         return amount.divide(quantity, RATE_SCALE, RoundingMode.HALF_UP);
@@ -74,7 +105,7 @@ final class StockValue {
         return lastRate == null ? BigDecimal.ZERO.setScale(VALUE_SCALE) : valueOf(quantity, lastRate);
     }
 
-    private static BigDecimal share(BigDecimal amount, BigDecimal part, BigDecimal whole) {
-        return amount.multiply(part).divide(whole, VALUE_SCALE, RoundingMode.HALF_UP);
+    private BigDecimal share(BigDecimal amount, BigDecimal part, BigDecimal whole) {
+        return amount.multiply(part).divide(whole, digits, RoundingMode.HALF_UP).setScale(VALUE_SCALE);
     }
 }

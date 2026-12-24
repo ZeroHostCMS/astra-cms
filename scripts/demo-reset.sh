@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 TARGET="${1:-$(kubectl -n astra get pod postgres-0 >/dev/null 2>&1 && echo k3d || echo compose)}"
 TENANTS="'saigon-express','hanoi-express','angkor-express'"
-# The ledger refuses DELETE for every role; a local reset lifts that guard inside one transaction only.
+# The ledgers refuse DELETE for every role; a local reset lifts that guard inside one transaction only.
 # The naming counters (astra_series) are deliberately kept: each kernel pod reserves blocks of numbers from them
 # (gapless: false) and caches the block in memory, so wiping the table while the pods run resets the counter under
 # their feet and the next documents collide with names already issued. Keeping it lets numbers climb monotonically
@@ -24,6 +24,17 @@ END \$\$;
 ALTER TABLE astra_ledger DISABLE TRIGGER astra_ledger_no_update_delete;
 DELETE FROM astra_ledger WHERE tenant_id IN (${TENANTS});
 ALTER TABLE astra_ledger ENABLE TRIGGER astra_ledger_no_update_delete;
+DO \$\$ BEGIN
+  IF to_regclass('public.astra_stock_ledger') IS NOT NULL THEN   -- a database last migrated before the stock ledger
+    ALTER TABLE astra_stock_ledger DISABLE TRIGGER astra_stock_ledger_no_update_delete;
+    ALTER TABLE astra_stock_voucher_row DISABLE TRIGGER astra_stock_voucher_row_no_update_delete;
+    DELETE FROM astra_stock_ledger WHERE tenant_id IN (${TENANTS});
+    DELETE FROM astra_stock_voucher_row WHERE tenant_id IN (${TENANTS});
+    DELETE FROM astra_stock_balance WHERE tenant_id IN (${TENANTS});
+    ALTER TABLE astra_stock_voucher_row ENABLE TRIGGER astra_stock_voucher_row_no_update_delete;
+    ALTER TABLE astra_stock_ledger ENABLE TRIGGER astra_stock_ledger_no_update_delete;
+  END IF;
+END \$\$;
 DO \$\$ BEGIN
   IF to_regclass('bms.customer_credit') IS NOT NULL THEN
     DELETE FROM bms.customer_credit WHERE tenant_id IN (${TENANTS});

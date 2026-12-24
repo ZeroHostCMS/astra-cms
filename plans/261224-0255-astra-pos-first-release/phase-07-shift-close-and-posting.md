@@ -17,7 +17,7 @@ Closing a shift counts the cash and posts one balanced voucher.
 
 - The cashier enters counted cash before seeing the expected amount. `PosShift` then shows the difference. A difference above the store's limit needs a manager to close.
 - Closing takes an exclusive lock on the shift; each sale takes a shared one. A sale is therefore either in the totals or refused as `pos.shift.closed`, never missed.
-- One `GeneralLedger` voucher per shift: debit cash and bank by payment method, credit revenue, credit VAT when the company uses the deduction method, debit cost of goods sold and credit inventory, and the cash difference to its own accounts.
+- One `GeneralLedger` voucher per shift: debit cash and bank by payment method, credit revenue, credit VAT when the company uses the deduction method, debit cost of goods sold and credit inventory, and the cash difference to its own accounts. Cost and inventory are the sum of every row, revaluations included, that the stock ledger returned for the shift's sales and returns. Those values are already rounded to the base currency, so the voucher adds them up and never rounds or recalculates a cost.
 - Discounts reduce revenue. Returns reduce revenue and payments, and restore cost only for restocked goods.
 - Accounts come from a `PosAccounts` settings DocType. A missing account is reported when a shift opens, not at closing time.
 - The voucher uses the shift's business date, so a café that closes after midnight reports on the right day.

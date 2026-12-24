@@ -15,6 +15,7 @@ import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.Date;
 import java.sql.PreparedStatement;
@@ -23,8 +24,10 @@ import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.Currency;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -41,9 +44,21 @@ import java.util.TreeSet;
  * The append-only stock ledger in {@code astra_stock_ledger}, with the balances it adds up to in
  * {@code astra_stock_balance}. Runs in the current tenant transaction (see {@link TenantTransactions}).
  *
- * <p>Every posting takes its locks in this order, so that two postings wait for each other and never deadlock: the
- * tenant's base currency (shared among postings), the voucher, the items (shared as well), then the balance rows by item
- * and warehouse. Everything that can be refused is checked before the first ledger row is written.
+ * <p><b>Locks.</b> Everybody takes them in this order and keeps them until the transaction ends:
+ * <ol>
+ *   <li>the tenant's base currency: shared by postings, reversals and questions about an item; exclusive for a change of
+ *       the currency and for {@link #rebuildBalances};</li>
+ *   <li>the voucher;</li>
+ *   <li>the items, in order: shared by postings and reversals, exclusive for {@link #hasMoved} and {@link #inStock};</li>
+ *   <li>the balance rows, by item and warehouse;</li>
+ *   <li>the creation of a partition, only when the month has none. It comes last: whoever holds it needs nothing more
+ *       from the stock ledger, and that is why the many who may wait for it always get it.</li>
+ * </ol>
+ * One posting, reversal, question or rebuild per transaction therefore never deadlocks with another. A transaction that
+ * makes several starts over at the top while it holds the end of the list, and two of those can deadlock; PostgreSQL then
+ * ends one of them.
+ *
+ * <p>Everything that can be refused is checked before the first ledger row is written.
  */
 @ApplicationScoped
 public class StockLedgerStore implements StockLedger {
@@ -51,11 +66,23 @@ public class StockLedgerStore implements StockLedger {
     private static final BigDecimal MAX_QTY = BigDecimal.TEN.pow(12);     // what the columns of astra_stock_ledger hold
     private static final BigDecimal MAX_RATE = BigDecimal.TEN.pow(12);
     private static final BigDecimal MAX_VALUE = BigDecimal.TEN.pow(14);
+    private static final int YEARS_BACK = 10;    // each month in use has its own partition, so a mistyped year must not make one
+    private static final int YEARS_AHEAD = 1;
 
-    /** The latest receipt of an item and warehouse that was not reversed. */
-    private static final String LAST_RECEIPT = "FROM astra_stock_ledger r WHERE r.kind = 'Movement' AND r.qty > 0 AND NOT EXISTS ("
+    private static final String RECEIPTS = "FROM astra_stock_ledger r WHERE r.kind = 'Movement' AND r.qty > 0 AND NOT EXISTS ("
             + "SELECT 1 FROM astra_stock_voucher_row v WHERE v.voucher_type = r.voucher_type AND v.voucher_no = r.voucher_no "
             + "AND v.voucher_row = r.voucher_row AND v.kind = 'Reversal')";
+
+    /**
+     * The last known rate of a place, by the rules of {@link StockLedger}: of the latest purchase, or else of the first
+     * other receipt that had one. Reversed receipts do not count.
+     *
+     * @param place the condition on {@code r} that picks the place; it appears twice
+     */
+    private static String lastRate(String place) {
+        return "coalesce((SELECT r.rate " + RECEIPTS + " AND r.purchase AND " + place + " ORDER BY r.id DESC LIMIT 1), "
+                + "(SELECT r.rate " + RECEIPTS + " AND NOT r.purchase AND r.rate > 0 AND " + place + " ORDER BY r.id LIMIT 1))";
+    }
 
     @Inject TenantTransactions tx;
     @Inject DocTypeRegistry registry;
@@ -76,7 +103,7 @@ public class StockLedgerStore implements StockLedger {
         @Override public int compareTo(Place other) { return ORDER.compare(this, other); }
     }
 
-    private record Row(Posted posted, BigDecimal balanceQty, BigDecimal balanceValue) { }
+    private record Row(Posted posted, boolean purchase, BigDecimal balanceQty, BigDecimal balanceValue) { }
 
     @Override
     public List<Posted> post(String voucherType, String voucherNo, LocalDate postingDate, List<Movement> movements) {
@@ -84,14 +111,14 @@ public class StockLedgerStore implements StockLedger {
         if (movements.isEmpty()) return List.of();
         requireUsable(voucherNo, movements);
         return tx.inTenantTx(conn -> {
-            ensurePartition(conn, postingDate);
-            settings.lockBaseCurrency(conn);
+            requireDate(postingDate);
+            Currency currency = settings.lockBaseCurrency(conn);
             lockVoucher(conn, voucherType, voucherNo);
             if (!postedKinds(conn, voucherType, voucherNo).isEmpty()) throw DocValidationException.of("stock.voucher.already-posted", "voucher", voucherNo);
             lockItems(conn, true, new TreeSet<>(movements.stream().map(Movement::item).toList()));
             requireMasters(conn, movements);
 
-            SortedMap<Place, StockValue> balances = lockBalances(conn, movements.stream().map(m -> new Place(m.item(), m.warehouse())).toList());
+            SortedMap<Place, StockValue> balances = lockBalances(conn, currency, movements.stream().map(m -> new Place(m.item(), m.warehouse())).toList());
             List<Row> rows = new ArrayList<>();
             Map<String, BigDecimal> costs = new HashMap<>();
             for (Movement m : movements) {
@@ -103,14 +130,19 @@ public class StockLedgerStore implements StockLedger {
                     rows.add(move(balance, m, Kind.MOVEMENT, qty, StockValue.rateOf(cost, qty.negate()), cost.negate()));
                     continue;
                 }
-                BigDecimal cost = m.rate() != null ? StockValue.valueOf(qty, m.rate())
-                        : m.value() != null ? m.value().setScale(StockValue.VALUE_SCALE) : costs.get(m.costOf());
+                BigDecimal cost = m.rate() != null ? balance.valueOf(qty, m.rate())
+                        : m.value() != null ? balance.payable(m.value()) : costs.get(m.costOf());
                 BigDecimal rate = m.rate() != null ? m.rate().setScale(StockValue.RATE_SCALE) : StockValue.rateOf(cost, qty);
                 BigDecimal revaluation = balance.revaluationOnReceipt(qty, cost);
-                balance.lastRate(rate);
-                rows.add(move(balance, m, Kind.MOVEMENT, qty, rate, cost));
+                // Free goods say nothing about what the item costs: a rate of zero would make shortages free and switch the check
+                // of reversals off.
+                boolean purchase = m.rate() != null && m.rate().signum() > 0;
+                // What comes back or from another warehouse has a price of its own past; it only helps when nothing else is known.
+                if (purchase || balance.lastRate() == null && rate.signum() > 0) balance.lastRate(rate);
+                rows.add(move(balance, new Posted(m.row(), m.item(), m.warehouse(), Kind.MOVEMENT, qty, rate, cost), purchase));
                 if (revaluation.signum() != 0) rows.add(move(balance, m, Kind.REVALUATION, zeroQty(), null, revaluation));
             }
+            ensurePartition(conn, postingDate);
             claim(conn, voucherType, voucherNo, "Movement", movements.stream().map(Movement::row).toList());
             insert(conn, voucherType, voucherNo, postingDate, rows);
             save(conn, balances);
@@ -122,8 +154,7 @@ public class StockLedgerStore implements StockLedger {
     public List<Posted> reverse(String voucherType, String voucherNo) {
         return tx.inTenantTx(conn -> {
             LocalDate today = clock.today();
-            ensurePartition(conn, today);
-            settings.lockBaseCurrency(conn);
+            Currency currency = settings.lockBaseCurrency(conn);
             lockVoucher(conn, voucherType, voucherNo);
             Set<String> kinds = postedKinds(conn, voucherType, voucherNo);
             if (kinds.contains("Reversal")) throw DocValidationException.of("stock.voucher.already-reversed", "voucher", voucherNo);
@@ -132,7 +163,9 @@ public class StockLedgerStore implements StockLedger {
             // Last row first, so that a voucher taken back at once leads through the same balances as when it was posted.
             List<Posted> original = posted(conn, voucherType, voucherNo).reversed();
             lockItems(conn, true, new TreeSet<>(original.stream().map(Posted::item).toList()));
-            SortedMap<Place, StockValue> balances = lockBalances(conn, original.stream().map(p -> new Place(p.item(), p.warehouse())).toList());
+            SortedMap<Place, StockValue> balances = lockBalances(conn, currency, original.stream().map(p -> new Place(p.item(), p.warehouse())).toList());
+            Map<Place, BigDecimal[]> before = new HashMap<>();
+            balances.forEach((place, b) -> before.put(place, new BigDecimal[] {b.qty(), b.value()}));
             List<Row> rows = new ArrayList<>();
             Map<Place, Posted> last = new TreeMap<>();
             Set<Place> receipts = new HashSet<>();
@@ -145,9 +178,10 @@ public class StockLedgerStore implements StockLedger {
             for (Place place : receipts) balances.get(place).lastRate(lastRateWithout(conn, place, voucherType, voucherNo));
             last.forEach((place, p) -> {
                 StockValue balance = balances.get(place);
-                BigDecimal misfit = balance.misfit();
+                BigDecimal misfit = balance.misfit(before.get(place)[0], before.get(place)[1]);
                 if (misfit.signum() != 0) rows.add(move(balance, p, Kind.REVALUATION, zeroQty(), null, misfit));
             });
+            ensurePartition(conn, today);
             claim(conn, voucherType, voucherNo, "Reversal", original.stream().map(Posted::row).distinct().toList());
             insert(conn, voucherType, voucherNo, today, rows);
             save(conn, balances);
@@ -172,15 +206,43 @@ public class StockLedgerStore implements StockLedger {
     @Override
     public List<Balance> balances(String warehouse) {
         Objects.requireNonNull(warehouse, "warehouse");
-        return balanceRows(warehouse, null).stream().map(r -> new Balance((String) r.get("item"), (String) r.get("warehouse"),
+        return balanceRows(warehouse, null, null, null, null).stream().map(r -> new Balance((String) r.get("item"), (String) r.get("warehouse"),
                 (BigDecimal) r.get("qty"), (BigDecimal) r.get("value"), (BigDecimal) r.get("last_rate"))).toList();
     }
 
-    /** Balances by warehouse and item; a null or blank argument matches all. */
-    public List<Map<String, Object>> balanceRows(String warehouse, String item) {
+    /** One page of balances and the cursor of the page after it ({@code null} when this page is the last). */
+    public record BalancePage(List<Map<String, Object>> rows, String next) { }
+
+    /**
+     * Balances by warehouse and item, continuing after {@code after} (a cursor from a previous page) when given; a null or
+     * blank filter matches all.
+     */
+    public BalancePage balancePage(String warehouse, String item, String after, int limit) {
+        String[] place = after == null || after.isBlank() ? new String[2] : place(after);
+        List<Map<String, Object>> rows = balanceRows(warehouse, item, place[0], place[1], limit + 1);   // one more tells whether another page exists
+        if (rows.size() <= limit) return new BalancePage(rows, null);
+        Map<String, Object> last = rows.get(limit - 1);
+        return new BalancePage(rows.subList(0, limit), Base64.getUrlEncoder().withoutPadding()
+                .encodeToString((last.get("warehouse") + "\0" + last.get("item")).getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** The warehouse and item a cursor stands for. No name contains the separator: PostgreSQL cannot store it. */
+    private static String[] place(String cursor) {
+        try {
+            String[] place = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8).split("\0", -1);
+            if (place.length == 2) return place;
+        } catch (IllegalArgumentException e) {
+            // not base64: refused below like any other text that is no cursor
+        }
+        throw DocValidationException.of("doc.cursor.invalid");
+    }
+
+    /** @param limit null for all of them */
+    private List<Map<String, Object>> balanceRows(String warehouse, String item, String afterWarehouse, String afterItem, Integer limit) {
         return tx.inTenantTx(conn -> LedgerStore.query(conn, "SELECT item, warehouse, qty, value, last_rate FROM astra_stock_balance "
-                        + "WHERE (?::text IS NULL OR warehouse = ?) AND (?::text IS NULL OR item = ?) ORDER BY warehouse, item",
-                Arrays.asList(nullable(warehouse), nullable(warehouse), nullable(item), nullable(item))));
+                        + "WHERE (?::text IS NULL OR warehouse = ?) AND (?::text IS NULL OR item = ?) "
+                        + "AND (?::text IS NULL OR (warehouse, item) > (?, ?)) ORDER BY warehouse, item LIMIT ?::int",
+                Arrays.asList(nullable(warehouse), nullable(warehouse), nullable(item), nullable(item), afterWarehouse, afterWarehouse, afterItem, limit)));
     }
 
     /** Ledger rows, newest first; a null or blank argument matches all. */
@@ -205,6 +267,7 @@ public class StockLedgerStore implements StockLedger {
     /** The question is asked in its own statement after the lock is held, so it sees what the last posting committed. */
     private boolean existsUnderLock(String item, String query) {
         return tx.inTenantTx(conn -> {
+            settings.lockBaseCurrency(conn);   // a transaction that posts after this question would otherwise ask for it out of order
             lockItems(conn, false, new TreeSet<>(Set.of(item)));
             try (PreparedStatement ps = conn.prepareStatement("SELECT EXISTS (" + query + ")")) {
                 ps.setString(1, item);
@@ -228,7 +291,7 @@ public class StockLedgerStore implements StockLedger {
             try (PreparedStatement clear = conn.prepareStatement("DELETE FROM astra_stock_balance");
                  PreparedStatement fill = conn.prepareStatement("INSERT INTO astra_stock_balance (tenant_id, item, warehouse, qty, value, last_rate) "
                          + "SELECT l.tenant_id, l.item, l.warehouse, sum(l.qty), sum(l.value), "
-                         + "(SELECT r.rate " + LAST_RECEIPT + " AND r.item = l.item AND r.warehouse = l.warehouse ORDER BY r.id DESC LIMIT 1) "
+                         + lastRate("r.item = l.item AND r.warehouse = l.warehouse") + " "
                          + "FROM astra_stock_ledger l GROUP BY l.tenant_id, l.item, l.warehouse")) {
                 clear.executeUpdate();
                 return fill.executeUpdate();
@@ -237,7 +300,7 @@ public class StockLedgerStore implements StockLedger {
     }
 
     /**
-     * Creates the monthly partition of a date; called at startup and before every posting. Which months exist is not
+     * Creates the monthly partition of a date; called at startup and before every posting writes. Which months exist is not
      * remembered: a partition disappears again when the transaction that created it rolls back.
      */
     public void ensurePartition(Connection conn, LocalDate date) throws SQLException {
@@ -248,6 +311,13 @@ public class StockLedgerStore implements StockLedger {
     }
 
     // --- Checks ---
+
+    private void requireDate(LocalDate date) {
+        LocalDate today = clock.today();
+        LocalDate from = today.minusYears(YEARS_BACK);
+        LocalDate to = today.plusYears(YEARS_AHEAD);
+        if (date.isBefore(from) || date.isAfter(to)) throw DocValidationException.of("stock.date.out-of-range", "date", date, "from", from, "to", to);
+    }
 
     /** What the movements themselves show to be wrong, all at once. */
     private static void requireUsable(String voucherNo, List<Movement> movements) {
@@ -354,7 +424,7 @@ public class StockLedgerStore implements StockLedger {
      * The balances of all places, locked in one order for everybody. Rows that do not exist yet are inserted first, in the
      * same order: without a row there would be nothing for a second first movement to wait for.
      */
-    private static SortedMap<Place, StockValue> lockBalances(Connection conn, Collection<Place> places) throws SQLException {
+    private static SortedMap<Place, StockValue> lockBalances(Connection conn, Currency currency, Collection<Place> places) throws SQLException {
         SortedMap<Place, StockValue> out = new TreeMap<>();
         for (Place p : places) out.put(p, null);
         try (PreparedStatement create = conn.prepareStatement("INSERT INTO astra_stock_balance (tenant_id, item, warehouse) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")) {
@@ -373,7 +443,7 @@ public class StockLedgerStore implements StockLedger {
             lock.setArray(1, conn.createArrayOf("text", Arrays.stream(all).map(Place::item).toArray()));
             lock.setArray(2, conn.createArrayOf("text", Arrays.stream(all).map(Place::warehouse).toArray()));
             try (ResultSet rs = lock.executeQuery()) {
-                while (rs.next()) out.put(new Place(rs.getString(1), rs.getString(2)), new StockValue(rs.getBigDecimal(3), rs.getBigDecimal(4), rs.getBigDecimal(5)));
+                while (rs.next()) out.put(new Place(rs.getString(1), rs.getString(2)), new StockValue(currency.getDefaultFractionDigits(), rs.getBigDecimal(3), rs.getBigDecimal(4), rs.getBigDecimal(5)));
             }
         }
         return out;
@@ -382,20 +452,19 @@ public class StockLedgerStore implements StockLedger {
     // --- Rows ---
 
     private static Row move(StockValue balance, Movement m, Kind kind, BigDecimal qty, BigDecimal rate, BigDecimal value) {
-        return move(balance, new Posted(m.row(), m.item(), m.warehouse(), kind, qty, rate, value));
+        return move(balance, new Posted(m.row(), m.item(), m.warehouse(), kind, qty, rate, value), false);
     }
 
     private static Row move(StockValue balance, Posted p, Kind kind, BigDecimal qty, BigDecimal rate, BigDecimal value) {
-        return move(balance, new Posted(p.row(), p.item(), p.warehouse(), kind, qty, rate, value));
+        return move(balance, new Posted(p.row(), p.item(), p.warehouse(), kind, qty, rate, value), false);
     }
 
-    private static Row move(StockValue balance, Posted p) {
+    private static Row move(StockValue balance, Posted p, boolean purchase) {
         balance.add(p.qty(), p.value());
-        if (balance.qty().abs().compareTo(MAX_QTY) >= 0 || balance.value().abs().compareTo(MAX_VALUE) >= 0
-                || p.value().abs().compareTo(MAX_VALUE) >= 0 || p.rate() != null && p.rate().compareTo(MAX_RATE) >= 0) {
+        if (balance.qty().abs().compareTo(MAX_QTY) >= 0 || balance.value().abs().compareTo(MAX_VALUE) >= 0 || p.value().abs().compareTo(MAX_VALUE) >= 0) {
             throw DocValidationException.of("stock.balance.out-of-range", "item", p.item(), "warehouse", p.warehouse());
         }
-        return new Row(p, balance.qty(), balance.value());
+        return new Row(p, purchase, balance.qty(), balance.value());
     }
 
     private static Set<String> postedKinds(Connection conn, String voucherType, String voucherNo) throws SQLException {
@@ -429,14 +498,17 @@ public class StockLedgerStore implements StockLedger {
 
     /** The last known rate once the voucher, whose reversal is not written yet, no longer counts. */
     private static BigDecimal lastRateWithout(Connection conn, Place place, String voucherType, String voucherNo) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement("SELECT r.rate " + LAST_RECEIPT + " AND r.item = ? AND r.warehouse = ? "
-                + "AND NOT (r.voucher_type = ? AND r.voucher_no = ?) ORDER BY r.id DESC LIMIT 1")) {
-            ps.setString(1, place.item());
-            ps.setString(2, place.warehouse());
-            ps.setString(3, voucherType);
-            ps.setString(4, voucherNo);
+        try (PreparedStatement ps = conn.prepareStatement("SELECT "
+                + lastRate("r.item = ? AND r.warehouse = ? AND NOT (r.voucher_type = ? AND r.voucher_no = ?)"))) {
+            for (int i = 0; i < 8; i += 4) {
+                ps.setString(i + 1, place.item());
+                ps.setString(i + 2, place.warehouse());
+                ps.setString(i + 3, voucherType);
+                ps.setString(i + 4, voucherNo);
+            }
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getBigDecimal(1) : null;
+                rs.next();
+                return rs.getBigDecimal(1);
             }
         }
     }
@@ -456,7 +528,7 @@ public class StockLedgerStore implements StockLedger {
 
     private static void insert(Connection conn, String voucherType, String voucherNo, LocalDate date, List<Row> rows) throws SQLException {
         try (PreparedStatement ps = conn.prepareStatement("INSERT INTO astra_stock_ledger (tenant_id, posting_date, item, warehouse, kind, qty, rate, value, "
-                + "balance_qty, balance_value, voucher_type, voucher_no, voucher_row, posted_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                + "balance_qty, balance_value, voucher_type, voucher_no, voucher_row, posted_by, purchase) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
             for (Row r : rows) {
                 Posted p = r.posted();
                 ps.setString(1, TenantContext.require());
@@ -473,6 +545,7 @@ public class StockLedgerStore implements StockLedger {
                 ps.setString(12, voucherNo);
                 ps.setString(13, p.row());
                 ps.setString(14, LedgerStore.currentUser());
+                ps.setBoolean(15, r.purchase());
                 ps.addBatch();
             }
             ps.executeBatch();
