@@ -123,7 +123,7 @@ An `ExchangeRate` document says what one unit of `from_currency` is worth in `to
 
 The books are kept in the base currency: `debit`, `credit`, the trial balance and `GeneralLedger.balance(account, party)` are always in it. An entry made in another currency also keeps `currency`, `txn_debit`, `txn_credit` and `exchange_rate`; those four are empty on a base-currency entry.
 
-The stock ledger is kept in the base currency too, with four decimals whatever the currency has. Its values are rounded to payable amounts only when a document posts them to the general ledger.
+The stock ledger is kept in the base currency too. Its values are rounded to the decimals of that currency when they are posted, so the general ledger can carry the same amounts; what rounding leaves over stays with the goods in stock.
 
 - A voucher is in one currency and balances in both. What is left over from rounding each entry is added to the largest entry of the smaller side.
 - Reversing a voucher uses the voucher's own rate, so both amounts return to zero.

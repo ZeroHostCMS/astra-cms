@@ -28,8 +28,8 @@ New app `astra-apps/erp-stock`.
 
 - **`StockCount`** (submittable): counted quantities. Submit posts the difference from the balance at that moment. The expected quantity is filled by a hook and read-only.
 - Accounts come from an `InventoryAccounts` settings DocType, not constants. Ship a Vietnamese starter set that an accountant must confirm.
-- A revaluation returned by `StockLedger.post` is posted to cost of goods sold in the same voucher.
-- Cancel reverses both ledgers.
+- A revaluation returned by `StockLedger.post` is posted to cost of goods sold in the same voucher. Stock is posted before the general ledger, and every returned row once. A receipt posts the value the stock ledger returns, not its own product of quantity and rate.
+- Cancel reverses the stock, then the general ledger, and then posts the `Revaluation` rows the stock reversal returned to cost of goods sold.
 
 ## Files
 

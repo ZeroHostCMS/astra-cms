@@ -123,7 +123,7 @@ Chứng từ `ExchangeRate` cho biết một đơn vị `from_currency` đổi �
 
 Sổ được ghi bằng tiền tệ gốc: `debit`, `credit`, bảng cân đối thử và `GeneralLedger.balance(account, party)` luôn theo tiền tệ này. Bút toán bằng tiền tệ khác còn giữ `currency`, `txn_debit`, `txn_credit` và `exchange_rate`; bốn trường này để trống ở bút toán bằng tiền tệ gốc.
 
-Sổ kho cũng ghi bằng tiền tệ gốc, luôn có bốn chữ số thập phân dù tiền tệ đó có bao nhiêu. Giá trị chỉ được làm tròn thành số tiền thanh toán được khi chứng từ ghi chúng vào sổ cái.
+Sổ kho cũng ghi bằng tiền tệ gốc. Giá trị được làm tròn theo số chữ số thập phân của tiền tệ đó ngay khi ghi sổ kho, nên sổ cái mang đúng cùng số tiền; phần lẻ do làm tròn ở lại với hàng còn trong kho.
 
 - Một chứng từ dùng một loại tiền và cân ở cả hai loại. Phần lệch do làm tròn từng bút toán được cộng vào bút toán lớn nhất của bên nhỏ hơn.
 - Đảo một chứng từ dùng lại tỷ giá của chính nó, nên cả hai số tiền về không.

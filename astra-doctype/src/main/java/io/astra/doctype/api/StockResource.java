@@ -14,6 +14,7 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.sql.Timestamp;
@@ -37,10 +38,20 @@ public class StockResource {
     @ConfigProperty(name = "astra.stock.warehouse-doctype", defaultValue = "Warehouse")
     String warehouseDoctype;
 
+    /**
+     * Balances by warehouse and item. When more follow, the {@code X-Next-Cursor} response header carries the value to pass
+     * as {@code after} for the next page.
+     */
     @GET
     @Path("/balances")
-    public List<Map<String, Object>> balances(@QueryParam("warehouse") String warehouse, @QueryParam("item") String item) {
-        return scoped(() -> stock.balanceRows(warehouse, item));
+    public Response balances(@QueryParam("warehouse") String warehouse, @QueryParam("item") String item,
+                             @QueryParam("after") String after, @QueryParam("limit") @DefaultValue("50") int limit) {
+        return scoped(() -> {
+            StockLedgerStore.BalancePage page = stock.balancePage(warehouse, item, after, Math.clamp(limit, 1, 500));
+            Response.ResponseBuilder ok = Response.ok(page.rows());
+            if (page.next() != null) ok.header("X-Next-Cursor", page.next());
+            return ok.build();
+        });
     }
 
     @GET

@@ -6,14 +6,18 @@ import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.store.TenantTransactions;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.ledger.GeneralLedger;
+import io.astra.spi.ledger.GeneralLedger.Entry;
 import io.astra.spi.stock.StockLedger;
 import io.astra.spi.stock.StockLedger.Balance;
 import io.astra.spi.stock.StockLedger.Kind;
 import io.astra.spi.stock.StockLedger.Movement;
 import io.astra.spi.stock.StockLedger.Posted;
 import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.time.BusinessClock;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.security.TestSecurity;
+import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
@@ -24,10 +28,13 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -55,7 +62,9 @@ class StockLedgerTest {
     @Inject DocumentStore store;
     @Inject StockLedger stock;
     @Inject StockLedgerStore ledger;
+    @Inject GeneralLedger books;
     @Inject TenantTransactions tx;
+    @Inject BusinessClock clock;
     @Inject AgroalDataSource dataSource;
 
     private static RequestSpecification in(String tenant) {
@@ -101,12 +110,16 @@ class StockLedgerTest {
     /** The balances are what the ledger adds up to, and computing them again changes nothing. */
     private void assertLedgerAddsUp(String tenant) {
         TenantContext.run(tenant, () -> {
-            List<Map<String, Object>> stored = ledger.balanceRows(null, null);
+            List<Map<String, Object>> stored = allBalances();
             assertFalse(stored.isEmpty());
             assertEquals(stored.size(), ledger.rebuildBalances());
-            assertEquals(stored, ledger.balanceRows(null, null));
+            assertEquals(stored, allBalances());
         });
     }
+
+    private List<Map<String, Object>> allBalances() { return ledger.balancePage(null, null, null, 1000).rows(); }
+
+    private static String partitionName(LocalDate day) { return "astra_stock_ledger_" + day.format(DateTimeFormatter.ofPattern("yyyy_MM")); }
 
     private static String refusal(Runnable work) {
         return assertThrows(DocValidationException.class, work::run).messages().getFirst().code();
@@ -174,21 +187,21 @@ class StockLedgerTest {
         cafe("stk-cost");
         TenantContext.run("stk-cost", () -> {
             assertEquals(List.of("MOVEMENT 10.000000 30000.000000 300000.0000"), shown(post("V1", in("10", "30000"))));
-            assertEquals(List.of("MOVEMENT 5.000000 33000.500000 165002.5000"), shown(post("V2", in("5", "33000.5"))));
-            assertBalance("15.000000", "465002.5000", "33000.500000");
-            // 465002.5 × 4 ÷ 15 = 124000.6666…
-            assertEquals(List.of("MOVEMENT -4.000000 31000.166675 -124000.6667"), shown(post("V3", out("4"))));
-            assertBalance("11.000000", "341001.8333", "33000.500000");
-            // The 11 left cost all their 341001.8333, the 2 that are missing cost the last known 33000.5 each
-            assertEquals(List.of("MOVEMENT -13.000000 31307.910254 -407002.8333"), shown(post("V4", out("13"))));
+            assertEquals(List.of("MOVEMENT 5.000000 33000.500000 165003.0000"), shown(post("V2", in("5", "33000.5"))));
+            assertBalance("15.000000", "465003.0000", "33000.500000");
+            // 33000.5 × 5 = 165002.5 is 165003 in đồng, and 465003 × 4 ÷ 15 = 124000.8
+            assertEquals(List.of("MOVEMENT -4.000000 31000.250000 -124001.0000"), shown(post("V3", out("4"))));
+            assertBalance("11.000000", "341002.0000", "33000.500000");
+            // The 11 left cost all their 341002, the 2 that are missing cost the last known 33000.5 each
+            assertEquals(List.of("MOVEMENT -13.000000 31307.923077 -407003.0000"), shown(post("V4", out("13"))));
             assertBalance("-2.000000", "-66001.0000", "33000.500000");
-            assertEquals(List.of("MOVEMENT -0.500000 33000.500000 -16500.2500"), shown(post("V5", out("0.5"))));
-            assertBalance("-2.500000", "-82501.2500", "33000.500000");
+            assertEquals(List.of("MOVEMENT -0.500000 33000.000000 -16500.0000"), shown(post("V5", out("0.5"))));
+            assertBalance("-2.500000", "-82501.0000", "33000.500000");
             // 1 of the 2.5 is settled: it was taken for 33000.5 and cost 36000
-            assertEquals(List.of("MOVEMENT 1.000000 36000.000000 36000.0000", "REVALUATION 0.000000 - -2999.5000"), shown(post("V6", in("1", "36000"))));
-            assertBalance("-1.500000", "-49500.7500", "36000.000000");
+            assertEquals(List.of("MOVEMENT 1.000000 36000.000000 36000.0000", "REVALUATION 0.000000 - -3000.0000"), shown(post("V6", in("1", "36000"))));
+            assertBalance("-1.500000", "-49501.0000", "36000.000000");
             // The other 1.5 were taken for 33000.5 and cost 35000; the 2.5 left over are worth 35000 each
-            assertEquals(List.of("MOVEMENT 4.000000 35000.000000 140000.0000", "REVALUATION 0.000000 - -2999.2500"), shown(post("V7", in("4", "35000"))));
+            assertEquals(List.of("MOVEMENT 4.000000 35000.000000 140000.0000", "REVALUATION 0.000000 - -2999.0000"), shown(post("V7", in("4", "35000"))));
             assertBalance("2.500000", "87500.0000", "35000.000000");
             assertEquals(List.of("MOVEMENT -2.500000 35000.000000 -87500.0000"), shown(post("V8", out("2.5"))));
             assertBalance("0.000000", "0.0000", "35000.000000");
@@ -214,9 +227,9 @@ class StockLedgerTest {
         cafe("stk-round");
         TenantContext.run("stk-round", () -> {
             assertEquals(List.of("MOVEMENT 3.000000 3.333333 10.0000"), shown(post("V1", Movement.receivedFor("1", "MILK", "W1", n("3"), "L", n("10")))));
-            assertEquals("-3.3333", post("V2", out("1")).getFirst().value().toPlainString());
-            assertEquals("-3.3334", post("V3", out("1")).getFirst().value().toPlainString());   // 6.6667 ÷ 2 = 3.33335
-            assertEquals("-3.3333", post("V4", out("1")).getFirst().value().toPlainString());   // the last one takes what is left
+            assertEquals("-3.0000", post("V2", out("1")).getFirst().value().toPlainString());
+            assertEquals("-4.0000", post("V3", out("1")).getFirst().value().toPlainString());   // 7 ÷ 2 = 3.5
+            assertEquals("-3.0000", post("V4", out("1")).getFirst().value().toPlainString());   // the last one takes what is left
             assertBalance("0.000000", "0.0000", "3.333333");
         });
     }
@@ -227,10 +240,10 @@ class StockLedgerTest {
         TenantContext.run("stk-transfer", () -> {
             post("V1", Movement.receivedFor("1", "MILK", "W1", n("3000000"), "L", n("10000000")));
             post("V2", Movement.issued("1", "MILK", "W2", n("1"), "L"));   // W2 is short of one litre, at no known rate
-            // 10000000 × 1000000 ÷ 3000000; at the rounded rate of 3.333333 it would be 3333333.0000
+            // 10000000 × 1000000 ÷ 3000000; the rest of the đồng stays in W1
             List<Posted> moved = post("V3", Movement.issued("out", "MILK", "W1", n("1000000"), "L"), Movement.transferred("in", "MILK", "W2", n("1000000"), "L", "out"));
-            assertEquals(List.of("MOVEMENT -1000000.000000 3.333333 -3333333.3333", "MOVEMENT 1000000.000000 3.333333 3333333.3333", "REVALUATION 0.000000 - -3.3333"), shown(moved));
-            assertBalance("MILK", "W1", "2000000.000000", "6666666.6667", "3.333333");
+            assertEquals(List.of("MOVEMENT -1000000.000000 3.333333 -3333333.0000", "MOVEMENT 1000000.000000 3.333333 3333333.0000", "REVALUATION 0.000000 - -3.0000"), shown(moved));
+            assertBalance("MILK", "W1", "2000000.000000", "6666667.0000", "3.333333");
             assertBalance("MILK", "W2", "999999.000000", "3333330.0000", "3.333333");
 
             assertEquals("stock.transfer.source", refusal(() -> post("V4", Movement.transferred("in", "MILK", "W2", n("1"), "L", "out"))));
@@ -305,11 +318,11 @@ class StockLedgerTest {
     void aReversalNeverLeavesQuantityAndValueOnOppositeSidesOfZero() {
         cafe("stk-sides");
         TenantContext.run("stk-sides", () -> {
-            // 1 at 1000 and 19 at 1, then 10 sold for 509.5. Without the dear one 9 are left with -490.5: they are worth 1 each
+            // 1 at 1000 and 19 at 1, then 10 sold for 510. Without the dear one 9 are left with -491: they are worth 1 each
             post("A", in("1", "1000"));
             post("B", in("19", "1"));
             post("S", out("10"));
-            assertEquals(List.of("REVERSAL -1.000000 1000.000000 -1000.0000", "REVALUATION 0.000000 - 499.5000"), shown(stock.reverse("Test", "A")));
+            assertEquals(List.of("REVERSAL -1.000000 1000.000000 -1000.0000", "REVALUATION 0.000000 - 500.0000"), shown(stock.reverse("Test", "A")));
             assertBalance("9.000000", "9.0000", "1.000000");
 
             // 10 at 10 and 10 at 30, then 12 sold for 240. Without the cheap ones 2 are missing with +60: they are owed at 30 each
@@ -322,33 +335,163 @@ class StockLedgerTest {
         assertLedgerAddsUp("stk-sides");
     }
 
-    /** Whatever happens, the values handed to callers add up to the value in stock, so the inventory account can follow. */
     @Test
-    void everyChangeOfValueIsReturnedToTheCaller() {
-        cafe("stk-random");
-        TenantContext.run("stk-random", () -> {
-            Random random = new Random(20261224);
-            BigDecimal[] returned = {BigDecimal.ZERO};
-            List<String> open = new ArrayList<>();
-            int revaluations = 0;
-            for (int i = 0; i < 150; i++) {
-                List<Posted> rows;
-                if (!open.isEmpty() && random.nextInt(4) == 0) {
-                    rows = stock.reverse("Test", open.remove(random.nextInt(open.size())));
-                } else {
-                    BigDecimal qty = BigDecimal.valueOf(random.nextInt(1, 9_000_000), 6);
-                    String warehouse = random.nextBoolean() ? "W1" : "W2";
-                    rows = post("R" + i, random.nextInt(5) < 2 ? Movement.received("1", "MILK", warehouse, qty, "L", BigDecimal.valueOf(random.nextInt(50_000_000), 3))
-                            : Movement.issued("1", "MILK", warehouse, qty, "L"));
-                    open.add("R" + i);
-                }
-                for (Posted p : rows) returned[0] = returned[0].add(p.value());
-                revaluations += (int) rows.stream().filter(p -> p.kind() == Kind.REVALUATION).count();
-                assertEquals(returned[0], stock.balance("MILK", "W1").value().add(stock.balance("MILK", "W2").value()), "after step " + i);
-            }
-            assertTrue(revaluations > 5, "only " + revaluations + " revaluations: the sequence tests little");
+    void goodsLeftByAReversalKeepAPossibleCost() {
+        cafe("stk-absurd");
+        TenantContext.run("stk-absurd", () -> {
+            // Sold before anybody knew a cost, then bought at 30000, then the sale is cancelled: 10 came back for nothing
+            post("S", out("10"));
+            post("A", in("10", "30000"));
+            assertEquals(List.of("REVERSAL 10.000000 0.000000 0.0000", "REVALUATION 0.000000 - 300000.0000"), shown(stock.reverse("Test", "S")));
+            assertBalance("10.000000", "300000.0000", "30000.000000");
+
+            // 9 at 20000 and 11 at 40000, 10 sold for 310000. Without the first receipt 1 is left, with 130000
+            post("B", Movement.received("1", "BEANS", "W1", n("9"), "KG", n("20000")));
+            post("C", Movement.received("1", "BEANS", "W1", n("11"), "KG", n("40000")));
+            post("T", Movement.issued("1", "BEANS", "W1", n("10"), "KG"));
+            assertEquals(List.of("REVERSAL -9.000000 20000.000000 -180000.0000", "REVALUATION 0.000000 - -90000.0000"), shown(stock.reverse("Test", "B")));
+            assertBalance("BEANS", "W1", "1.000000", "40000.0000", "40000.000000");
+
+            // Old stock at 10 and one bought at 100: cancelling a sale is no reason to revalue all of it to 100
+            post("D", Movement.received("1", "MILK", "W2", n("100"), "L", n("10")));
+            post("E", Movement.received("1", "MILK", "W2", n("1"), "L", n("100")));
+            post("U", Movement.issued("1", "MILK", "W2", n("1"), "L"));   // 1100 ÷ 101 = 10.89
+            post("V", Movement.issued("1", "MILK", "W2", n("1"), "L"));
+            assertEquals(List.of("REVERSAL 1.000000 11.000000 11.0000"), shown(stock.reverse("Test", "U")));
+            assertBalance("MILK", "W2", "100.000000", "1089.0000", "100.000000");
         });
-        assertLedgerAddsUp("stk-random");
+        assertLedgerAddsUp("stk-absurd");
+    }
+
+    @Test
+    void onlyAPurchaseChangesTheLastKnownRate() {
+        cafe("stk-rate");
+        TenantContext.run("stk-rate", () -> {
+            post("A", Movement.receivedFor("1", "MILK", "W1", n("2"), "L", n("0")));
+            assertBalance("2.000000", "0.0000", "-");
+            post("B", Movement.receivedFor("1", "MILK", "W1", n("2"), "L", n("100")));   // better than nothing
+            post("C", Movement.receivedFor("1", "MILK", "W1", n("2"), "L", n("400")));
+            assertBalance("6.000000", "500.0000", "50.000000");
+            post("D", in("1", "70"));
+            post("E", Movement.received("1", "MILK", "W2", n("5"), "L", n("10")));
+            post("F", Movement.issued("out", "MILK", "W2", n("5"), "L"), Movement.transferred("in", "MILK", "W1", n("5"), "L", "out"));
+            post("G", Movement.receivedFor("1", "MILK", "W1", n("1"), "L", n("0")));
+            assertBalance("13.000000", "620.0000", "70.000000");
+        });
+        assertLedgerAddsUp("stk-rate");
+        TenantContext.run("stk-rate", () -> {
+            stock.reverse("Test", "D");
+            assertBalance("12.000000", "550.0000", "50.000000");
+        });
+        assertLedgerAddsUp("stk-rate");
+        TenantContext.run("stk-rate", () -> {
+            stock.reverse("Test", "B");
+            assertBalance("10.000000", "450.0000", "200.000000");
+        });
+        assertLedgerAddsUp("stk-rate");
+    }
+
+    @Test
+    void aTinyQuantityOfGreatValueCanLeave() {
+        cafe("stk-tiny");
+        TenantContext.run("stk-tiny", () -> {
+            post("A", Movement.receivedFor("1", "MILK", "W1", n("0.000001"), "L", n("99999999999999")));
+            assertEquals("-99999999999999.0000", post("B", out("0.000001")).getFirst().value().toPlainString());
+            assertBalance("0.000000", "0.0000", "99999999999999000000.000000");
+            assertEquals("stock.balance.out-of-range", refusal(() -> post("C", out("1"))));
+        });
+        assertLedgerAddsUp("stk-tiny");
+    }
+
+    // --- Both ledgers ---
+
+    private static final String INVENTORY = "156";
+
+    /** Posts to the general ledger what a document would: each row it was given once, as it is. */
+    private void book(String voucher, List<Posted> rows) {
+        List<Entry> entries = new ArrayList<>();
+        for (Posted p : rows) {
+            BigDecimal amount = p.value().abs();
+            entries.add(p.value().signum() > 0 ? Entry.debit(INVENTORY, null, amount) : Entry.debit("632", null, amount));
+            entries.add(p.value().signum() > 0 ? Entry.credit("331", null, amount) : Entry.credit(INVENTORY, null, amount));
+        }
+        books.post("Test", voucher, DAY, entries, null);
+    }
+
+    private static boolean far(BigDecimal value, BigDecimal qty, BigDecimal otherValue, BigDecimal otherQty) {
+        BigDecimal one = value.multiply(otherQty);
+        BigDecimal other = otherValue.multiply(qty);
+        return one.compareTo(other.add(other)) > 0 || other.compareTo(one.add(one)) > 0;
+    }
+
+    /** Random vouchers and reversals, each posted to both ledgers in đồng: the inventory account is the value in stock after every one. */
+    @Test
+    void theInventoryAccountEqualsTheStockAfterEveryVoucher() {
+        cafe("stk-books");
+        TenantContext.run("stk-books", () -> {
+            for (String account : List.of(INVENTORY, "331", "632")) {
+                store.insert("Account", Map.of("account_number", account, "account_name", account, "root_type", account.equals("632") ? "Expense" : "Asset"), "fixture");
+            }
+            Random random = new Random(20261224);
+            Map<String, String> units = Map.of("MILK", "L", "BEANS", "KG");
+            Map<String, Set<List<String>>> open = new java.util.TreeMap<>();   // voucher → the places it touched
+            Set<String> seen = new TreeSet<>();
+            for (int i = 0; i < 150; i++) {
+                String voucher = "R" + i;
+                if (!open.isEmpty() && random.nextInt(4) == 0) {
+                    voucher = List.copyOf(open.keySet()).get(random.nextInt(open.size()));
+                    Set<List<String>> places = open.remove(voucher);
+                    Map<List<String>, Balance> before = new java.util.HashMap<>();
+                    for (List<String> p : places) before.put(p, stock.balance(p.get(0), p.get(1)));
+                    List<Posted> rows = stock.reverse("Test", voucher);
+                    books.reverse("Test", voucher);
+                    List<Posted> corrections = rows.stream().filter(p -> p.kind() == Kind.REVALUATION).toList();
+                    book(voucher, corrections);
+                    seen.add(corrections.isEmpty() ? "reversal" : "corrected reversal");
+                    for (List<String> p : places) {
+                        Balance was = before.get(p);
+                        Balance is = stock.balance(p.get(0), p.get(1));
+                        if (is.qty().signum() <= 0 || is.lastRate() == null || is.lastRate().signum() == 0) continue;
+                        boolean possible = !far(is.value(), is.qty(), is.lastRate(), BigDecimal.ONE)
+                                || is.value().compareTo(is.qty().multiply(is.lastRate()).setScale(0, java.math.RoundingMode.HALF_UP)) == 0
+                                || was.qty().signum() > 0 && far(was.value(), was.qty(), is.lastRate(), BigDecimal.ONE) && !far(is.value(), is.qty(), was.value(), was.qty());
+                        assertTrue(possible, "after " + voucher + ": " + was + " became " + is);
+                    }
+                } else {
+                    List<Movement> movements = new ArrayList<>();
+                    Set<List<String>> places = new java.util.HashSet<>();
+                    for (int k = random.nextInt(1, 5), row = 0; k > 0; k--, row++) {
+                        String item = random.nextBoolean() ? "MILK" : "BEANS";
+                        String unit = units.get(item);
+                        boolean first = random.nextBoolean();
+                        String warehouse = first ? "W1" : "W2";
+                        BigDecimal qty = BigDecimal.valueOf(random.nextInt(1, 9_000_000), 6);
+                        places.add(List.of(item, warehouse));
+                        switch (random.nextInt(7)) {
+                            case 0, 1 -> movements.add(Movement.received("" + row, item, warehouse, qty, unit, BigDecimal.valueOf(random.nextInt(50_000_000), 3)));
+                            case 2 -> movements.add(Movement.receivedFor("" + row, item, warehouse, qty, unit, BigDecimal.valueOf(random.nextInt(100_000))));
+                            case 3 -> {
+                                String other = first ? "W2" : "W1";
+                                places.add(List.of(item, other));
+                                movements.add(Movement.issued(row + "-out", item, warehouse, qty, unit));
+                                movements.add(Movement.transferred(row + "-in", item, other, qty, unit, row + "-out"));
+                                seen.add("transfer");
+                            }
+                            default -> movements.add(Movement.issued("" + row, item, warehouse, qty, unit));
+                        }
+                    }
+                    List<Posted> rows = stock.post("Test", voucher, DAY, movements);
+                    book(voucher, rows);
+                    open.put(voucher, places);
+                    if (rows.stream().anyMatch(p -> p.kind() == Kind.REVALUATION)) seen.add("shortage settled");
+                }
+                BigDecimal inStock = BigDecimal.ZERO;
+                for (Map<String, Object> b : allBalances()) inStock = inStock.add((BigDecimal) b.get("value"));
+                assertEquals(0, inStock.compareTo(books.balance(INVENTORY, null)), "after " + voucher + ": " + inStock + " in stock, " + books.balance(INVENTORY, null) + " in the books");
+            }
+            assertEquals(Set.of("transfer", "shortage settled", "reversal", "corrected reversal"), seen);
+        });
+        assertLedgerAddsUp("stk-books");
     }
 
     // --- Once only ---
@@ -387,7 +530,7 @@ class StockLedgerTest {
     @Test
     void aDocumentThatRollsBackLeavesNoMovement() {
         cafe("stk-rollback");
-        LocalDate far = LocalDate.of(2031, 5, 6);   // its partition is created, and rolled back, with the posting
+        LocalDate far = LocalDate.now().plusMonths(8);   // its partition is created, and rolled back, with the posting
         TenantContext.run("stk-rollback", () -> {
             assertThrows(IllegalStateException.class, () -> tx.inTenantTx(conn -> {
                 store.insert("ItemGroup", Map.of("code", "GONE", "title", "Gone"), "u");
@@ -399,7 +542,7 @@ class StockLedgerTest {
             assertBalance("0.000000", "0.0000", "-");
             assertEquals(List.of(), ledger.entries(null, null, null, 10));
             assertEquals(1, stock.post("Test", "V1", far, List.of(in("10", "100"))).size());
-            assertEquals("astra_stock_ledger_2031_05", partitionOf("V1"));
+            assertEquals(partitionName(far), partitionOf("V1"));
         });
     }
 
@@ -428,19 +571,20 @@ class StockLedgerTest {
     @Test
     void firstMovementsAtTheSameMomentAllCount() throws Exception {
         cafe("stk-first");
+        LocalDate old = LocalDate.now().minusYears(9);   // a month without a partition, too
         List<Callable<String>> receipts = new ArrayList<>();
         for (int i = 0; i < 20; i++) {
             String voucher = "V" + i;
             Movement milk = Movement.received("m", "MILK", "W1", n("1"), "L", n("10"));
             Movement beans = Movement.received("b", "BEANS", "W1", n("1"), "KG", n("20"));
             List<Movement> movements = i % 2 == 0 ? List.of(milk, beans) : List.of(beans, milk);
-            receipts.add(() -> { stock.post("Test", voucher, LocalDate.of(2018, 1, 31), movements); return "in"; });   // a month without a partition, too
+            receipts.add(() -> { stock.post("Test", voucher, old, movements); return "in"; });
         }
         assertEquals(List.of("in"), atOnce("stk-first", receipts).stream().distinct().toList());
         TenantContext.run("stk-first", () -> {
             assertBalance("MILK", "W1", "20.000000", "200.0000", "10.000000");
             assertBalance("BEANS", "W1", "20.000000", "400.0000", "20.000000");
-            assertEquals("astra_stock_ledger_2018_01", partitionOf("V0"));
+            assertEquals(partitionName(old), partitionOf("V0"));
         });
     }
 
@@ -472,6 +616,82 @@ class StockLedgerTest {
                 stock.balance("MILK", "W1").qty().add(stock.balance("MILK", "W2").qty())));
     }
 
+    /** The first posting of a month creates a table while its transaction is open; that must stop nobody but who needs the same table. */
+    @Test
+    void aNewMonthHoldsUpNobodyElse() throws Exception {
+        cafe("stk-month-a");
+        cafe("stk-month-b");
+        LocalDate month = LocalDate.now().minusYears(8);
+        TenantContext.run("stk-month-a", () -> store.insert("TenantSettings", Map.of("base_currency", "VND"), "u"));
+        TenantContext.run("stk-month-b", () -> post("IN", in("10", "100")));
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch created = new CountDownLatch(1);
+        CountDownLatch others = new CountDownLatch(1);
+        Callable<String> openReader = () -> TenantContext.call("stk-month-b", () -> tx.inTenantTx(conn -> {
+            ledger.entries(null, null, null, 10);
+            reading.countDown();
+            return created.await(20, TimeUnit.SECONDS) ? "read" : "the reader held the new month up";
+        }));
+        Callable<String> opener = () -> {
+            reading.await();
+            return tx.inTenantTx(conn -> {
+                stock.post("Test", "FIRST", month, List.of(in("1", "1")));
+                created.countDown();
+                return others.await(20, TimeUnit.SECONDS) ? "posted" : "the new month held the others up";
+            });
+        };
+        Callable<String> otherTenant = () -> {
+            created.await();
+            TenantContext.run("stk-month-b", () -> {
+                ledger.entries(null, null, null, 10);
+                post("OUT", out("1"));
+                stock.reverse("Test", "OUT");
+            });
+            others.countDown();
+            return "went on";
+        };
+        // This one does wait for the table, and holds its own balance meanwhile, so it moves another item than the tenant's other sale
+        Callable<String> sameMonth = () -> {
+            created.await();
+            return TenantContext.call("stk-month-b", () -> { stock.post("Test", "OLD", month, List.of(Movement.received("1", "BEANS", "W1", n("1"), "KG", n("1")))); return "posted"; });
+        };
+        Callable<String> rebuild = () -> { created.await(); return "rebuilt " + ledger.rebuildBalances(); };
+        Callable<String> unit = () -> { created.await(); store.update("Item", "MILK", Map.of("stock_unit", "ML")); return "changed"; };
+        Callable<String> currency = () -> { created.await(); store.update("TenantSettings", "settings", Map.of("base_currency", "USD")); return "changed"; };
+        assertEquals(List.of("read", "posted", "went on", "posted", "rebuilt 1", "erp.item.stock-unit-in-use", "tenant.currency.in-use"),
+                atOnce("stk-month-a", List.of(openReader, opener, otherTenant, sameMonth, rebuild, unit, currency)));
+        TenantContext.run("stk-month-a", () -> assertEquals(partitionName(month), partitionOf("FIRST")));
+        assertLedgerAddsUp("stk-month-a");
+        assertLedgerAddsUp("stk-month-b");
+    }
+
+    @Test
+    void newMonthsNeverDeadlockWithWhatWaitsForPostings() throws Exception {
+        cafe("stk-months-a");
+        cafe("stk-months-b");
+        for (String tenant : List.of("stk-months-a", "stk-months-b")) {
+            TenantContext.run(tenant, () -> {
+                store.insert("TenantSettings", Map.of("base_currency", "VND"), "u");
+                post("IN", in("10", "100"));
+            });
+        }
+        for (int i = 0; i < 12; i++) {
+            LocalDate month = LocalDate.now().minusYears(7).plusMonths(i);
+            String voucher = "V" + i;
+            List<Callable<String>> work = new ArrayList<>();
+            for (String tenant : List.of("stk-months-a", "stk-months-b")) {
+                work.add(() -> TenantContext.call(tenant, () -> { stock.post("Test", voucher, month, List.of(out("0.1"))); return "ok"; }));
+                work.add(() -> TenantContext.call(tenant, () -> { post(voucher + "-x", out("0.1")); stock.reverse("Test", voucher + "-x"); return "ok"; }));
+                work.add(() -> TenantContext.call(tenant, () -> { ledger.rebuildBalances(); return "ok"; }));
+                work.add(() -> TenantContext.call(tenant, () -> refusal(() -> store.update("Item", "MILK", Map.of("stock_unit", "ML")))));
+                work.add(() -> TenantContext.call(tenant, () -> refusal(() -> store.update("TenantSettings", "settings", Map.of("base_currency", "USD")))));
+            }
+            assertEquals(Set.of("ok", "erp.item.stock-unit-in-use", "tenant.currency.in-use"), Set.copyOf(atOnce("stk-months-a", work)), "round " + i);
+        }
+        assertLedgerAddsUp("stk-months-a");
+        assertLedgerAddsUp("stk-months-b");
+    }
+
     // --- The table ---
 
     private String partitionOf(String voucher) {
@@ -486,13 +706,25 @@ class StockLedgerTest {
     @Test
     void theLedgerIsAppendOnlyEvenForItsOwner() throws SQLException {
         cafe("stk-sql");
+        LocalDate late = LocalDate.now().plusMonths(10);   // a partition made by a posting, not at startup
         String partition = TenantContext.call("stk-sql", () -> {
             post("V1", in("10", "100"));
+            stock.post("Test", "V2", late, List.of(in("10", "100")));
             return partitionOf("V1");
         });
         try (Connection conn = dataSource.getConnection(); Statement st = conn.createStatement()) {
             st.execute("SELECT set_config('astra.tenant', 'stk-sql', false)");
             try {
+                List<String> tables = new ArrayList<>(List.of("astra_stock_ledger", "astra_stock_voucher_row"));
+                try (ResultSet rs = st.executeQuery("SELECT inhrelid::regclass::text FROM pg_inherits WHERE inhparent = 'astra_stock_ledger'::regclass")) {
+                    while (rs.next()) tables.add(rs.getString(1));
+                }
+                assertTrue(tables.contains(partition), "partitions: " + tables);
+                assertTrue(tables.contains(partitionName(late)), "partitions: " + tables);
+                for (String table : tables) {
+                    SQLException truncate = assertThrows(SQLException.class, () -> st.executeUpdate("TRUNCATE " + table), table);
+                    assertTrue(truncate.getMessage().contains("append-only"), truncate.getMessage());
+                }
                 for (String table : List.of("astra_stock_ledger", partition, "astra_stock_voucher_row")) {
                     SQLException update = assertThrows(SQLException.class, () -> st.executeUpdate("UPDATE " + table + " SET voucher_no = 'X'"));
                     assertTrue(update.getMessage().contains("append-only"), update.getMessage());
@@ -560,8 +792,21 @@ class StockLedgerTest {
             DocValidationException refused = assertThrows(DocValidationException.class, () -> post("X", in("1", "1"),
                     Movement.issued("2", "LATTE", "W2", n("1"), "CUP"), Movement.issued("3", "NONE", "W1", n("1"), "L")));
             assertEquals(List.of("stock.item.not-stocked", "stock.item.unknown", "stock.warehouse.inactive"), refused.messages().stream().map(Message::code).toList());
-            assertEquals(List.of(), ledger.balanceRows(null, null));
+            assertEquals(List.of(), allBalances());
             assertEquals(1, post("X", in("1", "0")).size());   // the voucher is still free, and a gift costs nothing
+        });
+    }
+
+    @Test
+    void aMistypedYearIsRefused() {
+        cafe("stk-dates");
+        TenantContext.run("stk-dates", () -> {
+            LocalDate today = clock.today();
+            for (LocalDate day : List.of(today.minusYears(10).minusDays(1), today.plusYears(1).plusDays(1), LocalDate.of(202, 6, 12), LocalDate.of(20261, 2, 24))) {
+                assertEquals("stock.date.out-of-range", refusal(() -> stock.post("Test", "V", day, List.of(in("1", "1")))), day.toString());
+            }
+            assertEquals(1, stock.post("Test", "V1", today.minusYears(10), List.of(in("1", "1"))).size());
+            assertEquals(1, stock.post("Test", "V2", today.plusYears(1), List.of(in("1", "1"))).size());
         });
     }
 
@@ -641,6 +886,24 @@ class StockLedgerTest {
                 .body("[0].item", equalTo("MILK")).body("[0].qty", equalTo(10.0f)).body("[0].value", equalTo(1000.0f)).body("[0].last_rate", equalTo(100.0f));
         in("stk-acl-3").get("/api/stock/entries?voucher_no=V1&limit=-5").then().statusCode(200).body("$", hasSize(1))
                 .body("[0].kind", equalTo("Movement")).body("[0].item", equalTo("BEANS")).body("[0].posting_date", equalTo("2026-12-24"));
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/stk-page/admin")
+    void balancesComeInPages() {
+        cafe("stk-page");
+        TenantContext.run("stk-page", () -> post("V1", Movement.received("1", "MILK", "W2", n("1"), "L", n("1")), Movement.received("2", "MILK", "W1", n("1"), "L", n("1")),
+                Movement.received("3", "BEANS", "W2", n("1"), "KG", n("1"))));
+        String next = in("stk-page").get("/api/stock/balances?limit=2").then().statusCode(200)
+                .body("warehouse", contains("W1", "W2")).body("item", contains("MILK", "BEANS")).extract().header("X-Next-Cursor");
+        Response last = in("stk-page").queryParam("after", next).get("/api/stock/balances?limit=2");
+        last.then().statusCode(200).body("item", contains("MILK")).body("warehouse", contains("W2"));
+        assertNull(last.header("X-Next-Cursor"));
+        assertNull(in("stk-page").get("/api/stock/balances?limit=3").header("X-Next-Cursor"));
+        in("stk-page").get("/api/stock/balances?limit=0").then().statusCode(200).body("$", hasSize(1));
+        for (String broken : List.of("!", "bm9uZQ", "AAAA")) {
+            in("stk-page").queryParam("after", broken).get("/api/stock/balances").then().statusCode(422).body("details[0].code", equalTo("doc.cursor.invalid"));
+        }
     }
 
     @Test
