@@ -122,7 +122,7 @@ class FieldTypeTest {
         for (String text : List.of("0.12345678901234567890123", "12", "-1.50", "1e5", "+2", ".5")) {
             row("ft-float", "\"" + text + "\"").statusCode(201).body("data.lines[0].qty", equalTo(text));
         }
-        for (String value : List.of("\"abc\"", "\"1,5\"", "\" 5\"", "\"NaN\"", "\"Infinity\"", "\"0x10\"", "\"1d\"", "\"١٢\"", "true", "[1]", "{}",
+        for (String value : List.of("\"abc\"", "\"1,5\"", "\" 5\"", "\"NaN\"", "\"Infinity\"", "\"0x10\"", "\"1d\"", "\"١٢\"", "true", "[1]", "{}", "1e400", "-1e400",
                 "\"" + "1".repeat(200_000) + "\"")) {
             assertTimeoutPreemptively(SOON, () -> row("ft-float", value).statusCode(422)
                     .body("details.code", contains("doctype.field.not-a-number")).body("details.field", contains("lines[0].qty")));
@@ -205,6 +205,40 @@ class FieldTypeTest {
             assertThrows(DocValidationException.class, () -> store.updateSystemFields("TestSheet", draft, version, Map.of("line_count", "many")));
             assertEquals("3", store.updateSystemFields("TestSheet", draft, version, Map.of("line_count", 3.0)).orElseThrow().getString("line_count"));
         });
+    }
+
+    // --- Overlays from before the rule ---
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-oldover/admin")
+    void anOldOverlayWithAWrongDefaultLosesOnlyThatDefault() throws Exception {
+        String yaml = "fields: { add: [ { name: wrapped, type: Check, default: \"yes\" }, { name: guests, type: Int, required: true, default: 1.5 }, { name: table_no, type: Data, default: T1 } ], "
+                + "modify: [ { name: boxes, default: many }, { name: note, required: true } ] }";
+        overlay("ft-oldover", "TestSheet", yaml).statusCode(422);
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try (PreparedStatement bind = c.prepareStatement("SELECT set_config('astra.tenant', 'ft-oldover', true)");
+                 PreparedStatement ps = c.prepareStatement("INSERT INTO astra_overlay (tenant_id, doctype, yaml, updated_by) VALUES ('ft-oldover', 'TestSheet', ?, 'older')")) {
+                bind.execute();
+                ps.setString(1, yaml);
+                assertEquals(1, ps.executeUpdate());
+            }
+            c.commit();
+        }
+        long deadline = System.nanoTime() + SOON.toNanos();   // another writer's overlay is seen when the cached one expires
+        while (System.nanoTime() < deadline && !in("ft-oldover").get("/api/doctype/TestSheet").then().extract().<List<String>>path("fields.name").contains("guests")) Thread.sleep(200);
+
+        sheet("ft-oldover", "\"boxes\":1").statusCode(422).body("details.code", contains("doctype.field.required", "doctype.field.required"))
+                .body("details.field", contains("note", "guests"));
+        String name = sheet("ft-oldover", "\"note\":\"x\",\"guests\":2").statusCode(201).body("data.table_no", equalTo("T1"))
+                .body("data.wrapped", nullValue()).body("data.boxes", nullValue()).extract().path("name");
+        change("ft-oldover", name, "{\"guests\":3,\"wrapped\":true}").statusCode(200);
+        change("ft-oldover", name, "{\"guests\":\"3\"}").statusCode(422).body("details.code", contains("doctype.field.not-an-integer"));
+        in("ft-oldover").queryParam("guests", "3").get("/api/doc/TestSheet").then().statusCode(200).body("name", contains(name));
+        String url = "/api/doc/TestSheet/" + name;
+        in("ft-oldover").post(url + "/submit").then().statusCode(200);
+        in("ft-oldover").post(url + "/cancel").then().statusCode(200);
+        in("ft-oldover").post(url + "/amend").then().statusCode(201).body("data.guests", equalTo(3)).body("data.wrapped", equalTo(true));
     }
 
     // --- Documents from before the rule ---

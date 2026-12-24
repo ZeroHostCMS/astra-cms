@@ -1,7 +1,6 @@
 package io.astra.doctype.registry;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import io.astra.doctype.store.TypedValues;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.DocTypeDefinition.FieldTranslation;
 import io.astra.spi.doctype.DocTypeDefinition.Translation;
@@ -17,6 +16,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Applies a tenant overlay to an app's DocType. An overlay may add fields and adjust a field's label,
@@ -42,6 +42,15 @@ public final class Overlays {
 
     /** Returns the effective DocType; throws {@link IllegalArgumentException} with a readable reason for a bad overlay. */
     public static DocTypeDefinition apply(DocTypeDefinition base, String yaml, Locale defaultLocale) {
+        return apply(base, yaml, defaultLocale, e -> { throw e; });
+    }
+
+    /**
+     * As {@link #apply(DocTypeDefinition, String, Locale)}, but a default that its field would refuse is reported to
+     * {@code wrongDefault} and left out: an added field then has none and a modified one keeps the app's. The rest of the
+     * overlay still applies, because documents hold its fields.
+     */
+    static DocTypeDefinition apply(DocTypeDefinition base, String yaml, Locale defaultLocale, Consumer<InvalidArgumentException> wrongDefault) {
         JsonNode root;
         try {
             root = DocTypeLoader.yaml(yaml);
@@ -52,6 +61,7 @@ public final class Overlays {
         if (root.hasNonNull("doctype") && !base.name().equals(root.get("doctype").asText())) {
             throw new InvalidArgumentException(Message.of("overlay.wrong-doctype", "actual", root.get("doctype").asText(), "expected", base.name()));
         }
+        String where = "overlay of " + base.name();
         List<FieldDefinition> fields = new ArrayList<>(base.fields());
         Map<String, FieldTranslation> labels = new LinkedHashMap<>();
         boolean english = Locale.ENGLISH.getLanguage().equals(defaultLocale.getLanguage());
@@ -76,20 +86,16 @@ public final class Overlays {
                     m.has("in-list") ? m.get("in-list").asBoolean() : f.inList(),
                     f.projected(),
                     m.has("options") ? DocTypeLoader.options(m) : f.options(),
-                    m.has("default") ? DocTypeLoader.value(m.get("default")) : f.defaultValue(),
+                    m.has("default") ? DocTypeLoader.defaultValue(f.name(), f.type(), DocTypeLoader.value(m.get("default")), f.defaultValue(), where, wrongDefault)
+                            : f.defaultValue(),
                     f.pii(),
                     f.materialised(),
                     f.translatable(),
                     f.currency(),
                     f.currencyField()));
-            try {
-                TypedValues.requireDefault(fields.get(i));
-            } catch (InvalidArgumentException e) {
-                throw new InvalidArgumentException(Message.of("doctype.field.definition-invalid", "where", "overlay of " + base.name(), "cause", Message.of(e)), e);
-            }
         }
         for (JsonNode a : root.path("fields").path("add")) {
-            FieldDefinition f = DocTypeLoader.field(a, "overlay of " + base.name());
+            FieldDefinition f = DocTypeLoader.field(a, where, wrongDefault);
             if (indexOf(fields, f.name()) >= 0) throw new InvalidArgumentException(Message.of("overlay.field.exists", "field", f.name(), "doctype", base.name()));
             if (f.projected() || f.readOnly()) {
                 throw new InvalidArgumentException(Message.of("overlay.field.restricted", "field", f.name()));
@@ -102,7 +108,7 @@ public final class Overlays {
         }
         Map<Locale, Translation> translations = new LinkedHashMap<>(base.translations());
         if (!labels.isEmpty()) translations.merge(defaultLocale, new Translation(null, labels), Overlays::over);
-        DocTypeLoader.translations(root.path("translations"), fields, "overlay of " + base.name())
+        DocTypeLoader.translations(root.path("translations"), fields, where)
                 .forEach((locale, t) -> translations.merge(locale, t, Overlays::over));
         return new DocTypeDefinition(base.name(), base.module(), base.kind(), base.submittable(), base.naming(),
                 fields, base.permissions(), base.segregationOfDuties(), base.globalTransaction(), base.partitionedByMonth(), translations);

@@ -39,8 +39,8 @@ public final class TypedValues {
     private TypedValues() { }
 
     /** Refuses a default that the field itself would refuse. */
-    public static void requireDefault(FieldDefinition f) {
-        Message problem = problem(f, f.defaultValue(), "");
+    public static void requireDefault(String field, FieldType type, Object value) {
+        Message problem = problem(field, type, value);
         if (problem != null) throw new InvalidArgumentException(problem);
     }
 
@@ -62,7 +62,8 @@ public final class TypedValues {
     }
 
     /**
-     * Reports wrong values in the fields of a document and in its rows, except those that are in {@code before} unchanged.
+     * Reports wrong values in the fields of a document and in its rows, except those that are in {@code before} unchanged,
+     * and one problem for a field at most: {@code errors} may already say what else is wrong with it.
      *
      * @param before {@link #wrong} of the stored document; only asked for when something is wrong
      */
@@ -70,7 +71,8 @@ public final class TypedValues {
                       Supplier<Map<String, Object>> before, List<Message> errors) {
         visit(def, data, children, (place, value, problem) -> {
             Map<String, Object> known = before.get();
-            if (!known.containsKey(place) || !Objects.equals(known.get(place), value)) errors.add(problem);
+            if (known.containsKey(place) && Objects.equals(known.get(place), value)) return;
+            if (errors.stream().noneMatch(e -> Objects.equals(e.field(), problem.field()))) errors.add(problem);
         });
     }
 
@@ -127,7 +129,7 @@ public final class TypedValues {
     private static void fields(DocTypeDefinition def, Map<String, Object> data, String at, String place, Finding finding) {
         for (FieldDefinition f : def.fields()) {
             Object value = data.get(f.name());
-            Message problem = problem(f, value, at);
+            Message problem = problem(at + f.name(), f.type(), value);
             if (problem != null) finding.of(place + f.name(), value, problem);
             else if (f.type() == FieldType.INT && (value instanceof Double || value instanceof Float || value instanceof BigDecimal)) {
                 data.put(f.name(), decimal(value.toString()).longValueExact());
@@ -136,9 +138,9 @@ public final class TypedValues {
     }
 
     /** What is wrong with a value, or null. */
-    private static Message problem(FieldDefinition f, Object value, String at) {
+    private static Message problem(String field, FieldType type, Object value) {
         if (value == null || value instanceof String s && s.isBlank()) return null;
-        String code = switch (f.type()) {
+        String code = switch (type) {
             case CHECK -> value instanceof Boolean ? null : "doctype.field.not-a-boolean";
             case INT -> value instanceof Number && whole(value.toString()) ? null : "doctype.field.not-an-integer";
             case FLOAT -> notADecimal(value);
@@ -146,8 +148,8 @@ public final class TypedValues {
         };
         if (code == null) return null;
         return code.equals(OUT_OF_RANGE)
-                ? Message.of(code, "field", at + f.name(), "value", value, "digits", DocumentValidator.MAX_AMOUNT_DIGITS, "decimals", MAX_DECIMALS)
-                : Message.of(code, "field", at + f.name(), "value", value);
+                ? Message.of(code, "field", field, "value", value, "digits", DocumentValidator.MAX_AMOUNT_DIGITS, "decimals", MAX_DECIMALS)
+                : Message.of(code, "field", field, "value", value);
     }
 
     private static boolean whole(String text) {
