@@ -7,7 +7,6 @@ import jakarta.inject.Inject;
 
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
@@ -33,6 +32,13 @@ public class IdempotencyStore {
     static final int KEEP_DAYS = 90;
     static final int MAX_KEY_LENGTH = 200;
 
+    /**
+     * How long a request waits for a key that another pod is working on. It holds a connection meanwhile, so this is
+     * short; within a pod, {@link KeyTurns} makes requests wait without one.
+     */
+    private static final String CLAIM_TIMEOUT = "2s";
+    private static final String LOCK_NOT_AVAILABLE = "55P03";
+
     /** Visible ASCII without the comma, with which a proxy joins two headers of one name. */
     private static final Pattern KEY = Pattern.compile("[\\x21-\\x7E&&[^,]]{1," + MAX_KEY_LENGTH + "}");
 
@@ -48,10 +54,40 @@ public class IdempotencyStore {
     /**
      * Takes the key for this transaction, or returns what an earlier request stored under it. While another transaction
      * holds the key uncommitted, the insert waits: if that one commits, its row is returned; if it rolls back, the key
-     * is this transaction's. Reading the row in a second statement relies on READ COMMITTED, PostgreSQL's default and
+     * is this transaction's. If neither happens soon, this fails with
+     * {@link KeyBusyException} and the caller must let the transaction roll back. Reading the row in a second statement relies on READ COMMITTED, PostgreSQL's default and
      * the level the kernel runs at; a stricter level would make the insert fail with a serialization error instead.
      */
     Optional<Held> claim(Connection conn, String doctype, String key, byte[] requestHash) throws SQLException {
+        String before = limitLockWait(conn);
+        Optional<Held> held;
+        try {
+            held = insertOrRead(conn, doctype, key, requestHash);
+        } catch (SQLException e) {
+            if (LOCK_NOT_AVAILABLE.equals(e.getSQLState())) throw new KeyBusyException();
+            throw e;
+        }
+        // Hooks wait for their locks as they always did. After an error the rollback restores the setting.
+        try (PreparedStatement ps = conn.prepareStatement("SELECT set_config('lock_timeout', ?, true)")) {
+            ps.setString(1, before);
+            ps.execute();
+        }
+        return held;
+    }
+
+    /** Sets the limit for this transaction and returns the one before; the CTE is read before the setting changes. */
+    private static String limitLockWait(Connection conn) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("WITH old AS MATERIALIZED (SELECT current_setting('lock_timeout') AS value) "
+                + "SELECT value, set_config('lock_timeout', ?, true) FROM old")) {
+            ps.setString(1, CLAIM_TIMEOUT);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getString(1);
+            }
+        }
+    }
+
+    private static Optional<Held> insertOrRead(Connection conn, String doctype, String key, byte[] requestHash) throws SQLException {
         while (true) {
             try (PreparedStatement ps = conn.prepareStatement(
                     "INSERT INTO astra_idempotency (tenant_id, doctype, key, request_hash) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING")) {
@@ -119,7 +155,10 @@ public class IdempotencyStore {
         }
     }
 
-    /** Each value goes in as its kind, its length and its content, so two different bodies never give the same bytes. */
+    /**
+     * Each value goes in as its kind, its length and its content, so different bodies feed the digest different bytes.
+     * Text goes in as its UTF-16 units: encoding it would turn every unpaired surrogate into the same replacement.
+     */
     private static void add(MessageDigest digest, Object value) {
         switch (value) {
             case null -> add(digest, '0', "");
@@ -143,10 +182,10 @@ public class IdempotencyStore {
     }
 
     private static void add(MessageDigest digest, char kind, String text) {
-        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        digest.update((byte) kind);
-        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).flip());
-        digest.update(bytes);
+        ByteBuffer bytes = ByteBuffer.allocate(1 + Integer.BYTES + Character.BYTES * text.length());
+        bytes.put((byte) kind).putInt(text.length());
+        bytes.asCharBuffer().put(text);
+        digest.update(bytes.rewind());
     }
 
     private static String canonical(Number n) {

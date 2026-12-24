@@ -35,6 +35,7 @@ final class ContentTranslations {
      *                        null for the tenant's default
      */
     static Input split(DocTypeDefinition def, Map<String, Object> input, String contentLanguage, TenantProfile profile) {
+        if (input == null) throw DocValidationException.of("doc.body.missing");   // no body, or the JSON value null
         if (input.containsKey(Document.TRANSLATIONS)) {
             throw DocValidationException.of("doctype.field.reserved", "field", Document.TRANSLATIONS);
         }

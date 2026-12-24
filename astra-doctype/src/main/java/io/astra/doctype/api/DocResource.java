@@ -3,6 +3,8 @@ package io.astra.doctype.api;
 import io.astra.doctype.permission.DocPermissions;
 import io.astra.doctype.permission.DocPermissions.Action;
 import io.astra.doctype.store.DocumentStore;
+import io.astra.doctype.store.KeyBusyException;
+import io.astra.kernel.i18n.ErrorBody;
 import io.astra.kernel.tenant.TenantRequest;
 import io.astra.kernel.tenant.TenantScope;
 import io.astra.spi.doc.DocValidationException;
@@ -51,6 +53,7 @@ public class DocResource {
     @Inject DocPermissions permissions;
     @Inject TenantScope scope;
     @Inject DocView view;
+    @Inject ErrorBody errors;
 
     /** Value of the query parameter {@code locale} that asks for every language. */
     private static final String ALL = "all";
@@ -101,7 +104,8 @@ public class DocResource {
      *
      * <p>{@code ?submit=true} also submits the document, in the same transaction and under the same checks as the
      * separate request. With an {@code Idempotency-Key}, a repeated request answers 200 and {@code Idempotent-Replay: true}
-     * with the document that the first one made, as it is now; the same key with another request is a 409. The answer to
+     * with the document that the first one made, as it is now; the same key with another request is a 409, and a
+     * repeat whose first request does not finish in time is a 503 with {@code Retry-After}. The answer to
      * a repeat is a read, so a caller without read permission cannot send a key at all: refusing them before the key is
      * looked up is the only answer that does not depend on whether it was used.
      */
@@ -117,7 +121,12 @@ public class DocResource {
             }
             String key = idempotencyKey(headers);
             if (key != null) permissions.requireReadOwner(doctype, tenant.roles(), tenant.userId());
-            DocumentStore.Created result = store.create(doctype, body, tenant.userId(), language, submitted, key, d -> !hidden(d));
+            DocumentStore.Created result;
+            try {
+                result = store.create(doctype, body, tenant.userId(), language, submitted, key, d -> !hidden(d));
+            } catch (KeyBusyException e) {
+                return Response.fromResponse(errors.response(e)).header(HttpHeaders.RETRY_AFTER, KeyBusyException.RETRY_AFTER_SECONDS).build();
+            }
             if (!result.replay()) return created(result.document());
             return Response.ok(toJson(result.document())).header(IDEMPOTENT_REPLAY, true).build();
         });
