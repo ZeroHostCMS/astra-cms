@@ -22,6 +22,7 @@ import java.util.Map;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -122,7 +123,7 @@ class FieldTypeTest {
         for (String text : List.of("0.12345678901234567890123", "12", "-1.50", "1e5", "+2", ".5")) {
             row("ft-float", "\"" + text + "\"").statusCode(201).body("data.lines[0].qty", equalTo(text));
         }
-        for (String value : List.of("\"abc\"", "\"1,5\"", "\" 5\"", "\"NaN\"", "\"Infinity\"", "\"0x10\"", "\"1d\"", "\"١٢\"", "true", "[1]", "{}",
+        for (String value : List.of("\"abc\"", "\"1,5\"", "\" 5\"", "\"NaN\"", "\"Infinity\"", "\"0x10\"", "\"1d\"", "\"١٢\"", "true", "[1]", "{}", "1e400", "-1e400",
                 "\"" + "1".repeat(200_000) + "\"")) {
             assertTimeoutPreemptively(SOON, () -> row("ft-float", value).statusCode(422)
                     .body("details.code", contains("doctype.field.not-a-number")).body("details.field", contains("lines[0].qty")));
@@ -207,6 +208,64 @@ class FieldTypeTest {
         });
     }
 
+    // --- Overlays from before the rule ---
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-oldover/admin")
+    void anOldOverlayWithAWrongDefaultLosesOnlyThatDefault() throws Exception {
+        String yaml = "fields: { add: [ { name: wrapped, type: Check, default: \"yes\" }, { name: guests, type: Int, required: true, default: 1.5 }, { name: table_no, type: Data, default: T1 } ], "
+                + "modify: [ { name: boxes, default: many }, { name: note, required: true } ] }";
+        overlay("ft-oldover", "TestSheet", yaml).statusCode(422);
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try (PreparedStatement bind = c.prepareStatement("SELECT set_config('astra.tenant', 'ft-oldover', true)");
+                 PreparedStatement ps = c.prepareStatement("INSERT INTO astra_overlay (tenant_id, doctype, yaml, updated_by) VALUES ('ft-oldover', 'TestSheet', ?, 'older')")) {
+                bind.execute();
+                ps.setString(1, yaml);
+                assertEquals(1, ps.executeUpdate());
+            }
+            c.commit();
+        }
+        long deadline = System.nanoTime() + SOON.toNanos();   // another writer's overlay is seen when the cached one expires
+        while (System.nanoTime() < deadline && !in("ft-oldover").get("/api/doctype/TestSheet").then().extract().<List<String>>path("fields.name").contains("guests")) Thread.sleep(200);
+
+        sheet("ft-oldover", "\"boxes\":1").statusCode(422).body("details.code", contains("doctype.field.required", "doctype.field.required"))
+                .body("details.field", contains("note", "guests"));
+        String name = sheet("ft-oldover", "\"note\":\"x\",\"guests\":2").statusCode(201).body("data.table_no", equalTo("T1"))
+                .body("data.wrapped", nullValue()).body("data.boxes", nullValue()).extract().path("name");
+        change("ft-oldover", name, "{\"guests\":3,\"wrapped\":true}").statusCode(200);
+        change("ft-oldover", name, "{\"guests\":\"3\"}").statusCode(422).body("details.code", contains("doctype.field.not-an-integer"));
+        in("ft-oldover").queryParam("guests", "3").get("/api/doc/TestSheet").then().statusCode(200).body("name", contains(name));
+        String url = "/api/doc/TestSheet/" + name;
+        in("ft-oldover").post(url + "/submit").then().statusCode(200);
+        in("ft-oldover").post(url + "/cancel").then().statusCode(200);
+        in("ft-oldover").post(url + "/amend").then().statusCode(201).body("data.guests", equalTo(3)).body("data.wrapped", equalTo(true));
+    }
+
+    // --- Text that PostgreSQL cannot store ---
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-nul/admin")
+    void textWithANulCharacterIsRefusedWhereverItIs() {
+        overlay("ft-nul", "TestSheet", "fields: { add: [ { name: extra, type: JSON } ] }").statusCode(200);
+        overlay("ft-nul", "TestSheetLine", "fields: { add: [ { name: remark, type: Data } ] }").statusCode(200);
+        String nul = "\\u0000";
+        for (String extra : List.of("\"a" + nul + "\"", "[1,[\"" + nul + "\"]]", "{\"a\":{\"b\":\"" + nul + "c\"}}", "{\"a\":[{\"k" + nul + "\":1}]}")) {
+            sheet("ft-nul", "\"extra\":" + extra).statusCode(422).body("details.code", contains("doctype.field.null-character")).body("details.field", contains("extra"));
+        }
+        in("ft-nul").body("{\"note\":\"a" + nul + "b\",\"lines\":[{\"qty\":1},{\"qty\":1,\"remark\":\"" + nul + "\"}]}").post("/api/doc/TestSheet").then().statusCode(422)
+                .body("details.code", contains("doctype.field.null-character", "doctype.field.null-character")).body("details.field", contains("note", "lines[1].remark"));
+        // One problem for a field, not two; and a name that is no field is unknown
+        in("ft-nul").body("{\"boxes\":\"" + nul + "\",\"od" + nul + "d\":1,\"lines\":[{\"qty\":\"1" + nul + "\",\"size\":\"M" + nul + "\"}]}").post("/api/doc/TestSheet").then().statusCode(422)
+                .body("details.code", containsInAnyOrder("doctype.field.unknown", "doctype.field.not-an-option", "doctype.field.not-an-integer", "doctype.field.not-a-number"));
+        String name = sheet("ft-nul", "\"note\":\"x\"").statusCode(201).extract().path("name");
+        in("ft-nul").header("Accept-Language", "vi").body("{\"note\":\"" + nul + "\"}").put("/api/doc/TestSheet/" + name).then().statusCode(422)
+                .body("errors", contains("trường 'note' chứa ký tự U+0000, không lưu được"));
+        for (String body : List.of("{\"headline\":\"a\",\"translations\":{\"vi\":{\"headline\":\"" + nul + "\"}}}", "{\"headline\":\"" + nul + "\"}")) {
+            in("ft-nul").body(body).post("/api/doc/TestNotice").then().statusCode(422).body("details.code", contains("doctype.field.null-character")).body("details.field", contains("headline"));
+        }
+    }
+
     // --- Documents from before the rule ---
 
     /** A sheet whose stored values are wrong in the document and in its second row; its rows carry overlay fields no hook reads. */
@@ -268,6 +327,36 @@ class FieldTypeTest {
     }
 
     @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-browser/admin")
+    void anOldLargeNumberMayComeBackAsABrowserWritesIt() throws Exception {
+        String name = older("ft-browser");
+        String first = (String) lines("ft-browser", name).get(0).get("row_id");
+        String second = (String) lines("ft-browser", name).get(1).get("row_id");
+        String rows = "{\"boxes\":%s,\"lines\":[{\"row_id\":\"" + first + "\",\"qty\":%s,\"weight\":%s},{\"row_id\":\"" + second + "\",\"qty\":%s}]}";
+        stored("ft-browser", name, rows.formatted("12345678901234567890123", "1e21", "123456789012345678", 2));
+        change("ft-browser", name, rows.formatted("1.2345678901234568e+22", "1e+21", "123456789012345680", 5)).statusCode(200).body("data.lines[1].qty", equalTo(5));
+        change("ft-browser", name, rows.formatted("1.2345678901234568e+22", "1e+21", "123456789012345700", 5)).statusCode(422)
+                .body("details.field", contains("lines[0].weight"));
+        change("ft-browser", name, rows.formatted("1.2345678901234568e+22", "2e+21", "123456789012345680", "1e+21")).statusCode(422)
+                .body("details.field", contains("lines[0].qty", "lines[1].qty"));
+        change("ft-browser", name, rows.formatted("1e400", "1e+21", "123456789012345680", 5)).statusCode(422).body("details.field", contains("boxes"));
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-cell/admin")
+    void aReadOnlyCellIsComparedAsANumberAndTakesNoInfinity() throws Exception {
+        String name = row("ft-cell", "1").statusCode(201).extract().path("name");
+        String cells = "{\"lines\":[{\"row_id\":\"" + lines("ft-cell", name).getFirst().get("row_id") + "\",\"qty\":%s,\"weighed\":%s}]}";
+        stored("ft-cell", name, cells.formatted(1, "123456789012345678"));
+        change("ft-cell", name, cells.formatted(2, "123456789012345680")).statusCode(200);
+        assertEquals("123456789012345678", TenantContext.call("ft-cell", () -> store.get("TestSheet", name).orElseThrow().rows("lines").getFirst().getString("weighed")));
+        for (String value : List.of("1e400", "-1e400", "7")) {
+            change("ft-cell", name, cells.formatted(3, value)).statusCode(422)
+                    .body("details.code", contains("doctype.field.read-only")).body("details.field", contains("lines[0].weighed"));
+        }
+    }
+
+    @Test
     @TestSecurity(user = "u-admin", roles = "/tenants/ft-oldlife/admin")
     void anOldWrongValueDoesNotStopTheLifecycle() throws Exception {
         String url = "/api/doc/TestSheet/" + older("ft-oldlife");
@@ -296,6 +385,43 @@ class FieldTypeTest {
         for (String value : List.of("true", "yes", "1")) in("ft-filter").queryParam("gift", value).get("/api/doc/TestSheet").then().statusCode(200).body("$", hasSize(1));
         for (String value : List.of("3", "3.0")) in("ft-filter").queryParam("boxes", value).get("/api/doc/TestSheet").then().statusCode(200).body("$", hasSize(1));
         in("ft-filter").queryParam("gift", "false").get("/api/doc/TestSheet").then().statusCode(200).body("$", hasSize(0));
+    }
+
+    private static ValidatableResponse found(String tenant, String doctype, String key, String value, String... names) {
+        return in(tenant).queryParam(key, value).get("/api/doc/" + doctype).then().statusCode(200).body("name", containsInAnyOrder(names));
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-find/admin")
+    void aFilterFindsOldSpellingsOfItsValue() throws Exception {
+        String now = sheet("ft-find", "\"gift\":true,\"boxes\":3").statusCode(201).extract().path("name");
+        String old = sheet("ft-find", "\"note\":\"old\"").statusCode(201).extract().path("name");
+        stored("ft-find", old, "{\"gift\":\"yes\",\"boxes\":3.0}");
+        found("ft-find", "TestSheet", "gift", "yes", now, old);
+        found("ft-find", "TestSheet", "gift", "true", now);
+        found("ft-find", "TestSheet", "gift", "no");
+        for (String value : List.of("3", "3.0")) found("ft-find", "TestSheet", "boxes", value, now, old);
+        in("ft-find").queryParam("boxes", "3").queryParam("gift", "true").get("/api/doc/TestSheet").then().body("name", contains(now));   // the spellings of one filter do not loosen another
+        stored("ft-find", old, "{\"gift\":1}");
+        found("ft-find", "TestSheet", "gift", "1", now, old);
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-range/admin")
+    void aFractionMayBoundARangeOfWholeNumbers() {
+        ExpressFixtures.tenant(store, "ft-range");
+        String[] n = new String[5];
+        for (int i : List.of(3, 4)) n[i] = in("ft-range").body("{\"customer\":\"C001\",\"pieces\":" + i + "}").post("/api/doc/TestParcel").then().statusCode(201).extract().path("name");
+        String[] negative = {in("ft-range").body("{\"customer\":\"C001\",\"pieces\":-3}").post("/api/doc/TestParcel").then().statusCode(201).extract().path("name")};
+        found("ft-range", "TestParcel", "pieces__gt", "3.5", n[4]);
+        found("ft-range", "TestParcel", "pieces__gte", "3.5", n[4]);
+        found("ft-range", "TestParcel", "pieces__lt", "3.5", n[3], negative[0]);
+        found("ft-range", "TestParcel", "pieces__lte", "3.5", n[3], negative[0]);
+        found("ft-range", "TestParcel", "pieces__lt", "-2.5", negative[0]);
+        found("ft-range", "TestParcel", "pieces__lte", "-3.5");
+        found("ft-range", "TestParcel", "pieces__gt", "3", n[4]);
+        found("ft-range", "TestParcel", "pieces", "3.0", n[3]);
+        in("ft-range").queryParam("pieces", "3.5").get("/api/doc/TestParcel").then().statusCode(422).body("details.code", contains("doctype.filter.wrong-type"));
     }
 
     @Test

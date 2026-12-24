@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /** Parses a DocType YAML resource into an immutable {@link DocTypeDefinition}. */
 final class DocTypeLoader {
@@ -38,8 +39,17 @@ final class DocTypeLoader {
         }
     }
 
-    /** One field declaration, as written in a DocType or an overlay. */
-    static FieldDefinition field(JsonNode f, String where) {
+    /** One field declaration of an app's DocType, where a wrong default is an error. */
+    private static FieldDefinition field(JsonNode f, String where) {
+        return field(f, where, e -> { throw e; });
+    }
+
+    /**
+     * One field declaration, as written in a DocType or an overlay.
+     *
+     * @param wrongDefault told of a default that the field itself would refuse; when it returns, the field has none
+     */
+    static FieldDefinition field(JsonNode f, String where, Consumer<InvalidArgumentException> wrongDefault) {
         String fieldName = f.path("name").asText("");
         if (!fieldName.matches("[a-z][a-z0-9_]{0,50}")) {
             throw new InvalidArgumentException(Message.of("doctype.field.name-invalid", "where", where, "field", fieldName));
@@ -53,8 +63,10 @@ final class DocTypeLoader {
         FieldType type = Arrays.stream(FieldType.values()).filter(t -> t.name().replace("_", "").equals(typeName.toUpperCase(Locale.ROOT))).findFirst()
                 .orElseThrow(() -> new InvalidArgumentException(Message.of("doctype.field.type-invalid",
                         "where", where, "field", fieldName, "type", typeName)));
+        Object defaultValue = f.hasNonNull("default")
+                ? defaultValue(fieldName, type, YAML.convertValue(f.get("default"), Object.class), null, where, wrongDefault) : null;
         try {
-            FieldDefinition field = new FieldDefinition(
+            return new FieldDefinition(
                     fieldName,
                     type,
                     f.path("label").asText(null),
@@ -63,16 +75,25 @@ final class DocTypeLoader {
                     f.path("in-list").asBoolean(false),
                     materialised || projected.asBoolean(false),
                     options(f),
-                    f.hasNonNull("default") ? YAML.convertValue(f.get("default"), Object.class) : null,
+                    defaultValue,
                     f.path("pii").asBoolean(false),
                     materialised,
                     f.path("translatable").asBoolean(false),
                     f.path("currency").asText(null),
                     f.path("currency-field").asText(null));
-            TypedValues.requireDefault(field);
-            return field;
         } catch (IllegalArgumentException e) {
             throw new InvalidArgumentException(Message.of("doctype.field.definition-invalid", "where", where, "cause", Message.of(e)), e);
+        }
+    }
+
+    /** {@code value} when the field accepts it, else {@code fallback}, after telling {@code wrongDefault}. */
+    static Object defaultValue(String field, FieldType type, Object value, Object fallback, String where, Consumer<InvalidArgumentException> wrongDefault) {
+        try {
+            TypedValues.requireDefault(field, type, value);
+            return value;
+        } catch (InvalidArgumentException e) {
+            wrongDefault.accept(new InvalidArgumentException(Message.of("doctype.field.definition-invalid", "where", where, "cause", Message.of(e)), e));
+            return fallback;
         }
     }
 

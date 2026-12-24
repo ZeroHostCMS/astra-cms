@@ -1,6 +1,7 @@
 package io.astra.doctype.store;
 
 import io.astra.spi.doc.DocValidationException;
+import io.astra.spi.doc.Document;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.FieldDefinition;
 import io.astra.spi.doctype.FieldType;
@@ -9,11 +10,14 @@ import io.astra.spi.i18n.Message;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -21,7 +25,7 @@ import java.util.regex.Pattern;
 /**
  * What Check, Int and Float fields hold, so that hooks and SQL read one value the same way: a JSON boolean, a JSON whole
  * number in the range of a long, and a finite decimal, which may also be text because a JSON number loses digits beyond a
- * double. An empty field holds null or blank text.
+ * double. An empty field holds null or blank text. No text in any field may contain U+0000, which jsonb cannot store.
  */
 public final class TypedValues {
 
@@ -39,8 +43,8 @@ public final class TypedValues {
     private TypedValues() { }
 
     /** Refuses a default that the field itself would refuse. */
-    public static void requireDefault(FieldDefinition f) {
-        Message problem = problem(f, f.defaultValue(), "");
+    public static void requireDefault(String field, FieldType type, Object value) {
+        Message problem = problem(field, type, value);
         if (problem != null) throw new InvalidArgumentException(problem);
     }
 
@@ -62,7 +66,8 @@ public final class TypedValues {
     }
 
     /**
-     * Reports wrong values in the fields of a document and in its rows, except those that are in {@code before} unchanged.
+     * Reports wrong values in the fields of a document and in its rows, except those that are in {@code before} unchanged,
+     * and one problem for a field at most: {@code errors} may already say what else is wrong with it.
      *
      * @param before {@link #wrong} of the stored document; only asked for when something is wrong
      */
@@ -70,14 +75,37 @@ public final class TypedValues {
                       Supplier<Map<String, Object>> before, List<Message> errors) {
         visit(def, data, children, (place, value, problem) -> {
             Map<String, Object> known = before.get();
-            if (!known.containsKey(place) || !Objects.equals(known.get(place), value)) errors.add(problem);
+            if (known.containsKey(place) && unchanged(value, known.get(place))) return;
+            if (errors.stream().noneMatch(e -> Objects.equals(e.field(), problem.field()))) errors.add(problem);
         });
     }
 
-    /** A value to compare a field with by equality, spelled as stored values are; refuses one the field cannot hold. */
-    static String filter(FieldDefinition f, String raw) {
+    /**
+     * Whether a caller sent back what it read. Numbers are compared as doubles, because that is what a browser makes of
+     * them: it returns 123456789012345678 as 123456789012345680.
+     */
+    static boolean unchanged(Object given, Object stored) {
+        if (Objects.equals(given, stored)) return true;
+        return given instanceof Number a && stored instanceof Number b && Double.isFinite(a.doubleValue()) && a.doubleValue() == b.doubleValue();
+    }
+
+    /**
+     * The spellings under which a field may store the value of an equality filter; refuses a value the field cannot hold.
+     * The first is how it is stored now. The others are from before values were checked: the text as the filter has it
+     * ("yes" in a Check field), and a whole number with a fraction (3.0).
+     */
+    static Set<String> filter(FieldDefinition f, String raw) {
         String text = raw.trim();
-        if (text.isEmpty()) return raw;
+        if (text.isEmpty()) return Set.of(raw);
+        Set<String> spellings = new LinkedHashSet<>();
+        String now = spelling(f, text, raw);
+        spellings.add(now);
+        if (f.type() == FieldType.INT) spellings.add(now + ".0");
+        if (f.type() == FieldType.INT || f.type() == FieldType.CHECK) spellings.add(text);
+        return spellings;
+    }
+
+    private static String spelling(FieldDefinition f, String text, String raw) {
         try {
             return switch (f.type()) {
                 case CHECK -> String.valueOf(bool(text));
@@ -127,18 +155,38 @@ public final class TypedValues {
     private static void fields(DocTypeDefinition def, Map<String, Object> data, String at, String place, Finding finding) {
         for (FieldDefinition f : def.fields()) {
             Object value = data.get(f.name());
-            Message problem = problem(f, value, at);
+            Message problem = problem(at + f.name(), f.type(), value);
             if (problem != null) finding.of(place + f.name(), value, problem);
             else if (f.type() == FieldType.INT && (value instanceof Double || value instanceof Float || value instanceof BigDecimal)) {
                 data.put(f.name(), decimal(value.toString()).longValueExact());
             }
         }
+        data.forEach((name, value) -> {
+            if (def.field(name).filter(f -> f.type() == FieldType.TABLE).isPresent() && value instanceof List<?>) return;   // its rows are visited
+            if (Document.TRANSLATIONS.equals(name) && value instanceof Map<?, ?> languages) {
+                languages.values().forEach(texts -> {
+                    if (texts instanceof Map<?, ?> byField) byField.forEach((field, text) -> nulCharacter(at + field, place + name + "/" + field, text, finding));
+                });
+            } else {
+                nulCharacter(at + name, place + name, value, finding);
+            }
+        });
+    }
+
+    private static void nulCharacter(String field, String place, Object value, Finding finding) {
+        if (hasNul(value)) finding.of(place, value, Message.of("doctype.field.null-character", "field", field));
+    }
+
+    private static boolean hasNul(Object value) {
+        if (value instanceof String s) return s.indexOf('\0') >= 0;
+        if (value instanceof Map<?, ?> map) return map.entrySet().stream().anyMatch(e -> hasNul(e.getKey()) || hasNul(e.getValue()));
+        return value instanceof Collection<?> list && list.stream().anyMatch(TypedValues::hasNul);
     }
 
     /** What is wrong with a value, or null. */
-    private static Message problem(FieldDefinition f, Object value, String at) {
+    private static Message problem(String field, FieldType type, Object value) {
         if (value == null || value instanceof String s && s.isBlank()) return null;
-        String code = switch (f.type()) {
+        String code = switch (type) {
             case CHECK -> value instanceof Boolean ? null : "doctype.field.not-a-boolean";
             case INT -> value instanceof Number && whole(value.toString()) ? null : "doctype.field.not-an-integer";
             case FLOAT -> notADecimal(value);
@@ -146,8 +194,8 @@ public final class TypedValues {
         };
         if (code == null) return null;
         return code.equals(OUT_OF_RANGE)
-                ? Message.of(code, "field", at + f.name(), "value", value, "digits", DocumentValidator.MAX_AMOUNT_DIGITS, "decimals", MAX_DECIMALS)
-                : Message.of(code, "field", at + f.name(), "value", value);
+                ? Message.of(code, "field", field, "value", value, "digits", DocumentValidator.MAX_AMOUNT_DIGITS, "decimals", MAX_DECIMALS)
+                : Message.of(code, "field", field, "value", value);
     }
 
     private static boolean whole(String text) {

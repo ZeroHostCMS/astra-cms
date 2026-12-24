@@ -70,12 +70,16 @@ public class MaterialisedProjections {
         }
 
         /** A filter value from a query parameter, converted to the column's type (Currency to ten-thousandths; a Datetime without
-         *  an offset is local time in {@code zone}). */
-        Object parse(String raw, Supplier<ZoneId> zone) {
+         *  an offset is local time in {@code zone}). A fraction may bound a range of whole numbers: more than 3.5 is more than 3. */
+        Object parse(String raw, String op, Supplier<ZoneId> zone) {
             try {
                 return switch (type) {
                     case CURRENCY -> number(raw).movePointRight(4).setScale(0, RoundingMode.HALF_UP).longValueExact();
-                    case INT -> number(raw).longValueExact();
+                    case INT -> number(raw).setScale(0, switch (op) {
+                        case ">", "<=" -> RoundingMode.FLOOR;
+                        case ">=", "<" -> RoundingMode.CEILING;
+                        default -> RoundingMode.UNNECESSARY;
+                    }).longValueExact();
                     case FLOAT -> Double.parseDouble(raw.trim());
                     case DATE -> LocalDate.parse(raw.trim());
                     case DATETIME -> Datetimes.parse(raw, zone.get());

@@ -715,7 +715,7 @@ function tableControl(f, value, locked, linkOptions, data, stored) {
   if (f.readOnly) return { node };
   const read = () => rows.map(({ row, reads }) => {
     const now = { ...row };
-    for (const c of fields) if (reads[c.name]) now[c.name] = keepStored(c, reads[c.name](), byId[row.row_id]?.[c.name]);
+    for (const [name, get] of Object.entries(reads)) now[name] = get();
     return writableRow(fields, now);
   });
   read.changed = (now) => JSON.stringify(now) !== before;
@@ -773,7 +773,15 @@ function control(f, value, locked, linkOptions, data) {
   if (f.type === 'CURRENCY' && locked && v !== '') input = h('input', { disabled: true, value: display(f, v, data) });
   if (f.readOnly || f.type === 'DATETIME') return { node: input };   // shown in local words, which are not to be written back
   const el = input.tagName === 'DIV' ? input.querySelector('input') : input;
-  return { node: input, read: () => readValue(f, el) };
+  // An input cannot show every value a document may hold: a number input blanks text such as "+2" or "abc", a checkbox
+  // shows "no" as ticked. So what nobody touched is read back as it was given, not as it is shown. Whoever did touch it
+  // and left it blank or ticked means just that.
+  const shown = () => (f.type === 'CHECK' ? el.checked : el.value);
+  const filled = shown();
+  let touched = false;
+  el.addEventListener('input', () => { touched = true; });
+  const meant = () => touched && (f.type === 'CHECK' || filled === '');
+  return { node: input, read: () => (v !== '' && shown() === filled && !meant() ? value : readValue(f, el)) };
 }
 
 /** A file picker whose value is the file's base64 content, as the kernel stores Attach fields. */
@@ -808,25 +816,12 @@ function holdActions() {
   main().querySelectorAll('.actions button').forEach((b) => { b.disabled = true; });
 }
 
-/**
- * The stored value when its control still shows it, else what the control reads. A checkbox and a number input cannot show
- * everything a document may hold (long decimal text, or a wrong value from before values were checked), and a save must
- * not replace what nobody touched.
- */
-function keepStored(f, now, stored) {
-  if (stored === null || stored === undefined) return now;
-  if (f.type === 'CHECK') return now === !!stored ? stored : now;
-  if (!['INT', 'FLOAT', 'CURRENCY'].includes(f.type)) return now;
-  const number = String(stored).trim() === '' ? NaN : Number(stored);
-  return now === (Number.isFinite(number) ? number : null) ? stored : now;
-}
-
 async function save(def, doc, inputs, linkOptions) {
   holdActions();
   const body = {};
   for (const [name, read] of Object.entries(inputs)) {
+    const value = read();
     const before = doc.data[name] === undefined ? null : doc.data[name];
-    const value = doc.name && !read.changed ? keepStored(def.fields.find((f) => f.name === name), read(), before) : read();
     if (read.changed ? read.changed(value) : doc.name ? JSON.stringify(value) !== JSON.stringify(before) : value !== null) body[name] = value;
   }
   const res = doc.name
