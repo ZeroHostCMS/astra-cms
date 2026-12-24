@@ -1,0 +1,45 @@
+---
+phase: 9
+title: "Retail e-invoice"
+status: pending
+priority: P2
+effort: ""
+dependencies: [6]
+---
+
+# Phase 9: Retail e-invoice
+
+## Goal
+
+Each submitted sale gets an electronic invoice through a country plugin, without delaying checkout.
+
+## Gate
+
+First, read the current Vietnamese decrees and circulars from official sources and record the required content, timing, thresholds and treatment of returns in `research/vn-retail-einvoice.md`. Have an accountant confirm it. The contract below may change as a result. If this is not confirmed, the phase may still run on the sandbox, but nothing may claim legal compliance.
+
+## Design
+
+- New slot `einvoice.retail` with `io.astra.spi.integration.RetailInvoiceProvider`. The request has seller, store, register, optional buyer (name, tax code), decimal quantities, unit, unit price, discount, tax rate per line, tax method, payment method and the receipt ID.
+- Operations: `issue` and `correct` (for a return). The answer has number, tax authority code, lookup code and status.
+- `RetailInvoiceJob` follows `EInvoiceJob`: claim, call outside the transaction, write system fields. Statuses: Pending, Pending (no provider), Issuing, Issued, Refused.
+- The provider must be idempotent on the receipt ID, or look it up before issuing again. The self-test of the slot checks this.
+- The receipt prints without waiting. A reprint shows the lookup code when it exists.
+- A return waits until its original is issued.
+- Buyer name and tax code are `pii`.
+
+## Files
+
+- Create `astra-spi/.../integration/RetailInvoiceProvider.java`, `RetailInvoiceJob` and the slot contract in `astra-apps/pos`
+- Create plugin `astra-apps/express-integrations/retail-einvoice-vn` and extend the partner sandbox
+- Create `astra-server/src/test/java/io/astra/server/RetailInvoiceTest.java`
+
+## Verification
+
+- [ ] A provider that times out after issuing does not produce a second invoice.
+- [ ] With no provider pinned, sales continue and are invoiced once one is approved.
+- [ ] 0.35 kg at 8% tax gives the same amounts on the receipt and the invoice.
+- [ ] Existing `einvoice-vn` and `einvoice-kh` jars load unchanged.
+
+## Extension check
+
+A second country must need only a new plugin and tax data. Prove it by running the same test with a stub provider for another country and currency.

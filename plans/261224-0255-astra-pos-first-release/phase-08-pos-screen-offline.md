@@ -1,0 +1,54 @@
+---
+phase: 8
+title: "POS screen and offline mode"
+status: pending
+priority: P1
+effort: ""
+dependencies: [6]
+---
+
+# Phase 8: POS screen and offline mode
+
+## Goal
+
+A cashier sells quickly on a tablet or phone browser, with or without internet.
+
+## Design
+
+- Plain HTML, CSS and ES modules like Desk, with no build step. Served from the `pos` app at `/pos/`; confirm in step 1 that Quarkus serves `META-INF/resources` from an app jar.
+- Screens: sign in, choose register, open shift, sell, choose modifiers, pay, receipt, returns, close shift, sync status. English and Vietnamese.
+- Touch targets of at least 44 px, usable at 360 px width, keyboard search, and state never shown by colour alone.
+- Printing uses the browser with an 80 mm receipt and an order ticket for the bar.
+- VietQR is generated on the device from the store's bank details, amount and receipt number.
+
+**Offline**
+
+- A service worker caches the app. IndexedDB holds the price book (menu, modifiers, promotions, settings), the open shift and the outbox. Images are cached separately and are optional.
+- A sale is written to the outbox before the receipt is shown. The receipt says "not synced yet" until the server confirms.
+- The outbox sends in order using phase 5, with the receipt ID as the idempotency key. Network errors and 5xx retry with growing delays. A 4xx moves the sale to "needs attention" and does not block the others.
+- Unsynced sales are never deleted automatically. The app requests persistent storage and warns when it is refused.
+- Opening and closing a shift, and returns, need a connection. Closing also needs an empty outbox on that device.
+- Tokens can expire offline: selling goes on under the cashier who opened the shift, and syncing waits for that cashier to sign in again. Signing in as someone else does not send their sales.
+- The price book carries a version. A till older than 24 hours shows a warning.
+- Several tabs: one holds the outbox using the Web Locks API.
+
+## Files
+
+- Create `astra-apps/pos/src/main/resources/META-INF/resources/pos/`: `index.html`, `pos.css`, `app.js`, `pricing.js`, `outbox.js`, `store.js`, `vietqr.js`, `sw.js`, `manifest.webmanifest`
+- Create `astra-apps/pos/src/test/js/` run with `node --test`; expose it as a `make` target
+- Modify `deploy/keycloak/realm/astra-realm.json`: client `astra-pos` with PKCE and `/pos/*` redirects; modify `application.yml` and `IdentityResource.java` for its client ID
+- Create a price book read in the `pos` app. Apps have no REST surface today, so either compose it from `/api/doc` calls or place the resource in `astra-server` as `StmsCopilotResource` does. Prefer the first, and measure it with 300 items.
+
+## Verification
+
+- [ ] `pricing.js` passes the same cases as `PriceCalculator`.
+- [ ] Browser walkthrough: go offline, sell 5 times, reload, reconnect; the server has exactly 5 sales.
+- [ ] Killing the tab during a sync neither loses nor repeats a sale.
+- [ ] A drink with two modifiers paid in cash takes at most 6 taps.
+- [ ] No access token is stored in the service worker cache.
+- [ ] Item and customer text is written with `textContent`, never as HTML.
+
+## Risks
+
+- iOS may clear storage of a site not added to the home screen. Installing is part of till setup, and unsynced sales show a count at all times.
+- A lost or wiped device loses its unsynced sales. State this limit in the documentation.
