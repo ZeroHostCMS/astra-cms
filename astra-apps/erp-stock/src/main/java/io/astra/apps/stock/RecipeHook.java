@@ -34,7 +34,7 @@ public class RecipeHook implements DocLifecycleHook {
 
     @Override
     public void beforeSave(Document recipe) {
-        recipe.set("size", Recipes.size(recipe.getString("size")));   // compared as text from here on
+        recipe.set("size", Recipes.size(recipe.getString("size")));
         check(recipe);
     }
 
@@ -43,7 +43,9 @@ public class RecipeHook implements DocLifecycleHook {
         String item = recipe.getString("item");
         docs.lock("Item", item, LockMode.EXCLUSIVE);
         check(recipe);   // the items may have changed since the draft was saved
-        for (Document old : docs.find(Recipes.DOCTYPE, Map.of("item", item, "size", recipe.getString("size"), "active", "true"), Recipes.MAX_SIZES)) {
+        String size = Recipes.sizeKey(recipe.getString("size"));
+        for (Document old : Recipes.active(docs, item)) {
+            if (!size.equals(Recipes.sizeKey(old.getString("size")))) continue;
             if (docs.updateSystemFields(Recipes.DOCTYPE, old.name(), old.version(), Map.of("active", false)).isEmpty()) {
                 throw DocValidationException.of("doc.concurrent-modification", "doctype", Recipes.DOCTYPE, "name", old.name());
             }

@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.stream.IntStream;
@@ -43,6 +44,7 @@ class RecipeExpanderTest {
                 case "find" -> {
                     Map<?, ?> filters = (Map<?, ?>) args[1];
                     assertEquals("true", filters.get("active"));
+                    assertEquals("1", filters.get("docstatus"));
                     reads.add(args[0] + " of " + filters.get("item"));
                     return recipes.stream().filter(r -> filters.get("item").equals(r.getString("item"))).toList();
                 }
@@ -78,7 +80,9 @@ class RecipeExpanderTest {
         return new Line("a", item, size, new BigDecimal(qty), List.of(changes));
     }
 
-    private static Change change(String item, String qty, String unit) { return new Change(item, new BigDecimal(qty), unit); }
+    private static Change change(String item, String qty, String unit) { return Change.by(item, new BigDecimal(qty), unit); }
+
+    private static Change share(String item, String share) { return Change.toShare(item, new BigDecimal(share)); }
 
     /** Item → quantity and unit, after checking that nothing was left over. */
     private Map<String, String> uses(Line... lines) {
@@ -139,6 +143,89 @@ class RecipeExpanderTest {
         // The recipe of the extra has its own waste: 200 ml with 5 %, and 100 ml with 50 %
         recipe("SHOT", "", "1", row("MILK", "100", "ML", "50"));
         assertEquals("0.360000 L", uses(line("LATTE", null, "1", change("SHOT", "1", "CUP"))).get("MILK"));
+    }
+
+    @Test
+    void aShareFollowsTheSizeAndLeavesExtrasAlone() {
+        recipe("LATTE", "", "1", row("SUGAR", "10", "G", "0"));
+        recipe("LATTE", "L", "1", row("SUGAR", "15", "G", "0"));
+        recipe("SHOT", "", "1", row("SUGAR", "8", "G", "0"));
+        assertEquals(Map.of(), uses(line("LATTE", "L", "1", share("SUGAR", "0"))));
+        assertEquals(Map.of("SUGAR", "0.008000 KG"), uses(line("LATTE", null, "1", share("SUGAR", "0"), change("SHOT", "1", "CUP"))));
+        assertEquals(Map.of("SUGAR", "0.005000 KG"), uses(line("LATTE", null, "1", share("SUGAR", "0.5"))));
+        assertEquals(Map.of("SUGAR", "0.007500 KG"), uses(line("LATTE", "L", "1", share("SUGAR", "0.5"))));
+        assertEquals(Map.of("SUGAR", "0.030000 KG"), uses(line("LATTE", "L", "2", share("SUGAR", "1.0"))));
+        assertEquals(Map.of("SUGAR", "0.022500 KG"), uses(line("LATTE", "L", "1", share("SUGAR", "1.5"))));
+        // The share does not reach into the extra: half of 10 g, and 8 g
+        assertEquals(Map.of("SUGAR", "0.013000 KG"), uses(line("LATTE", null, "1", change("SHOT", "1", "CUP"), share("SUGAR", "0.5"))));
+    }
+
+    @Test
+    void takingAwayStopsAtTheDrinksOwnQuantity() {
+        recipe("LATTE", "", "1", row("SUGAR", "10", "G", "0"));
+        recipe("SHOT", "", "1", row("SUGAR", "8", "G", "0"));
+        for (String less : List.of("-10", "-15", "-1000")) {
+            assertEquals(Map.of("SUGAR", "0.008000 KG"), uses(line("LATTE", null, "1", change("SUGAR", less, "G"), change("SHOT", "1", "CUP"))));
+            assertEquals(Map.of("SUGAR", "0.008000 KG"), uses(line("LATTE", null, "1", change("SUGAR", "8", "G"), change("SUGAR", less, "G"))));
+        }
+        assertEquals(Map.of("SUGAR", "0.012000 KG"), uses(line("LATTE", null, "1", change("SUGAR", "-6", "G"), change("SHOT", "1", "CUP"))));
+    }
+
+    @Test
+    void sharesComeBeforeQuantitiesAndAreMultiplied() {
+        recipe("LATTE", "", "1", row("SUGAR", "10", "G", "10"));
+        // Half of 10 g, less 2 g, plus 4 g: 7 g with 10 % waste, in whatever order the changes are listed
+        List<Change> changes = List.of(share("SUGAR", "0.5"), change("SUGAR", "-2", "G"), change("SUGAR", "4", "G"));
+        assertEquals("0.007700 KG", uses(line("LATTE", null, "1", changes.toArray(Change[]::new))).get("SUGAR"));
+        assertEquals("0.007700 KG", uses(line("LATTE", null, "1", changes.reversed().toArray(Change[]::new))).get("SUGAR"));
+        assertEquals("0.002750 KG", uses(line("LATTE", null, "1", share("SUGAR", "0.5"), share("SUGAR", "0.5"))).get("SUGAR"));
+        assertEquals(Map.of(), uses(line("LATTE", null, "1", share("SUGAR", "0"), share("SUGAR", "2"))));
+    }
+
+    @Test
+    void aShareOfWhatTheRecipeDoesNotContainChangesNothing() {
+        assertEquals(Map.of("MILK", "0.200000 L", "COFFEE", "0.018000 KG"), uses(line("LATTE", null, "1", share("SUGAR", "0"), share("NOTHING", "2"))));
+        assertEquals(Map.of("WATER", "1.000000 BOTTLE"), uses(line("WATER", null, "1", share("SUGAR", "0"), share("WATER", "0"))));
+        // What is left out cannot be missing, whatever became of its unit
+        recipe("LATTE", "", "1", row("MILK", "200", "ML", "0"), row("SUGAR", "1", "SPOON", "0"));
+        assertEquals(Map.of("MILK", "0.200000 L"), uses(line("LATTE", null, "1", share("SUGAR", "0"))));
+    }
+
+    @Test
+    void aChangeHasAQuantityOrAShareAndNoShareIsBelowZero() {
+        assertThrows(IllegalArgumentException.class, () -> share("SUGAR", "-0.5"));
+        assertThrows(IllegalArgumentException.class, () -> new Change("SUGAR", null, null, null));
+        assertThrows(IllegalArgumentException.class, () -> new Change("SUGAR", BigDecimal.ONE, "G", BigDecimal.ONE));
+    }
+
+    @Test
+    void oneSizeCanBeSpelledInSeveralWays() {
+        recipe("LATTE", "l", "1", row("MILK", "300", "ML", "0"));
+        recipe("LATTE", "Lo\u031b\u0301n", "1", row("MILK", "400", "ML", "0"));   // every accent a character of its own
+        recipe("LATTE", "mini", "1", row("MILK", "50", "ML", "0"));
+        Locale before = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr"));   // where the capital of i is not I
+            assertEquals("0.300000 L", uses(line("LATTE", " L", "1")).get("MILK"));
+            assertEquals("0.400000 L", uses(line("LATTE", "L\u1edaN", "1")).get("MILK"));
+            assertEquals("0.050000 L", uses(line("LATTE", "MINI", "1")).get("MILK"));
+        } finally {
+            Locale.setDefault(before);
+        }
+    }
+
+    @Test
+    void differentDrinksReadEachMasterOnce() {
+        List<Line> lines = new ArrayList<>();
+        for (int i = 0; i < 42; i++) item("I" + i, true, "KG", Map.of("G", "0.001"));
+        for (int i = 0; i < 50; i++) {
+            item("D" + i, false, "CUP", Map.of());
+            recipe("D" + i, "", "1", row("I" + i % 42, "1", "G", "0"), row("I" + (i + 1) % 42, "1", "G", "0"), row("I" + (i + 2) % 42, "1", "G", "0"));
+            lines.add(new Line("r" + i, "D" + i, null, BigDecimal.ONE, List.of()));
+        }
+        assertEquals(150, expander.of(lines).uses().size());
+        assertEquals(142, reads.size());   // 50 drinks, their recipes and 42 ingredients
+        assertEquals(142, new HashSet<>(reads).size());
     }
 
     @Test

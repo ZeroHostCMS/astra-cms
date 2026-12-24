@@ -54,39 +54,44 @@ public class RecipeExpander implements Consumption {
         Optional<Document> recipe(String item, String size) {
             Map<String, Document> bySize = recipes.computeIfAbsent(item, i -> {
                 Map<String, Document> found = new HashMap<>();
-                docs.find(Recipes.DOCTYPE, Map.of("item", i, "active", "true"), Recipes.MAX_SIZES).forEach(r -> found.put(Recipes.size(r.getString("size")), r));
+                Recipes.active(docs, i).forEach(r -> found.put(Recipes.sizeKey(r.getString("size")), r));
                 return found;
             });
-            Document own = bySize.get(Recipes.size(size));
+            Document own = bySize.get(Recipes.sizeKey(size));
             return Optional.ofNullable(own != null ? own : bySize.get(""));
         }
     }
 
-    /** What one piece of a line takes, added up by item. */
+    /** What one piece of a line takes, by item: its own quantities, which changes can reduce to nothing, and what is added to them. */
     private static final class Expansion {
 
         private final Line line;
         private final Masters masters;
         private final Set<Gap> gaps;
-        private final Map<String, Ratio> perPiece = new TreeMap<>();   // in the order of the item codes, which numbers the rows
+        private final Map<String, Ratio> own = new HashMap<>();
+        private final Map<String, Ratio> added = new HashMap<>();
+        private final Map<String, BigDecimal> shares = new HashMap<>();
         private final Map<String, BigDecimal> withWaste = new HashMap<>();
 
         Expansion(Line line, Masters masters, Set<Gap> gaps) {
             this.line = line;
             this.masters = masters;
             this.gaps = gaps;
+            for (Change change : line.changes()) {
+                if (change.share() != null) shares.merge(change.item(), change.share(), BigDecimal::multiply);
+            }
             masters.item(line.item()).ifPresentOrElse(this::sold, () -> gap(line.item(), Reason.UNKNOWN_ITEM));
-            line.changes().forEach(this::change);
+            line.changes().stream().filter(c -> c.qty() != null).forEach(this::change);
         }
 
         private void sold(Document item) {
             if (Recipes.stocked(item)) {
-                add(item.name(), Ratio.of(BigDecimal.ONE));
+                own.put(item.name(), Ratio.of(BigDecimal.ONE));
                 return;
             }
             masters.recipe(item.name(), line.size()).ifPresentOrElse(recipe -> {
                 for (Document.Row row : recipe.rows("ingredients")) withWaste.put(row.getString("item"), withWaste(row));
-                made(recipe, BigDecimal.ONE);
+                made(recipe, BigDecimal.ONE, shares, own);
             }, () -> gap(item.name(), Reason.NO_RECIPE));
         }
 
@@ -107,15 +112,18 @@ public class RecipeExpander implements Consumption {
                 return;
             }
             BigDecimal qty = change.qty().multiply(factor);
-            if (recipe != null) made(recipe, qty);
-            else add(item.name(), Ratio.of(qty.multiply(withWaste.getOrDefault(item.name(), BigDecimal.ONE))));
+            Map<String, Ratio> into = qty.signum() < 0 ? own : added;
+            if (recipe != null) made(recipe, qty, Map.of(), into);
+            else into.merge(item.name(), Ratio.of(qty.multiply(withWaste.getOrDefault(item.name(), BigDecimal.ONE))), Ratio::plus);
         }
 
-        /** Adds what {@code times} of the recipe's item are made of. */
-        private void made(Document recipe, BigDecimal times) {
+        /** Adds what {@code times} of the recipe's item are made of, each ingredient at its share. */
+        private void made(Document recipe, BigDecimal times, Map<String, BigDecimal> shares, Map<String, Ratio> into) {
             BigDecimal yield = Recipes.number(recipe.get("yield"));
             for (Document.Row row : recipe.rows("ingredients")) {
                 String code = row.getString("item");
+                BigDecimal share = shares.getOrDefault(code, BigDecimal.ONE);
+                if (share.signum() == 0) continue;   // nothing is wanted, so nothing can be missing
                 Document item = masters.item(code).orElse(null);
                 if (item == null || !Recipes.stocked(item)) {
                     gap(code, item == null ? Reason.UNKNOWN_ITEM : Reason.NOT_STOCKED);
@@ -126,7 +134,7 @@ public class RecipeExpander implements Consumption {
                     gap(code, Reason.UNKNOWN_UNIT);
                     continue;
                 }
-                add(code, new Ratio(Recipes.number(row.get("quantity")).multiply(factor).multiply(withWaste(row)).multiply(times), yield));
+                into.merge(code, new Ratio(Recipes.number(row.get("quantity")).multiply(factor).multiply(withWaste(row)).multiply(times).multiply(share), yield), Ratio::plus);
             }
         }
 
@@ -136,14 +144,16 @@ public class RecipeExpander implements Consumption {
             return percent == null ? BigDecimal.ONE : BigDecimal.ONE.add(percent.movePointLeft(2));
         }
 
-        private void add(String item, Ratio amount) { perPiece.merge(item, amount, Ratio::plus); }
-
         private void gap(String item, Reason reason) { gaps.add(new Gap(line.row(), item, reason)); }
 
         void into(List<Use> uses) {
+            Map<String, Ratio> perPiece = new TreeMap<>(added);   // in the order of the item codes, which numbers the rows
+            own.forEach((item, amount) -> {
+                if (amount.over().signum() > 0) perPiece.merge(item, amount, Ratio::plus);
+            });
             int number = 0;
             for (Map.Entry<String, Ratio> e : perPiece.entrySet()) {
-                if (e.getValue().over().signum() <= 0) continue;   // left out, or more left out than there was
+                if (e.getValue().over().signum() == 0) continue;   // an extra of nothing
                 BigDecimal qty = e.getValue().times(line.qty());
                 if (qty.signum() == 0 || qty.compareTo(MAX_QTY) >= 0) {
                     gap(e.getKey(), Reason.OUT_OF_RANGE);

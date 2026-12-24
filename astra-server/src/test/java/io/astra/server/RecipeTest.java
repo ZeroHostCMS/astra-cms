@@ -123,7 +123,7 @@ class RecipeTest {
         return new Line(row, item, size, BigDecimal.valueOf(qty), List.of(changes));
     }
 
-    private static Change change(String item, String qty, String unit) { return new Change(item, new BigDecimal(qty), unit); }
+    private static Change change(String item, String qty, String unit) { return Change.by(item, new BigDecimal(qty), unit); }
 
     /** Item → quantity and unit of one sold line, which must be complete. */
     private Map<String, String> uses(Line line) {
@@ -214,6 +214,42 @@ class RecipeTest {
             store.cancel("Recipe", second);
             assertEquals(List.of(large), active("LATTE"));
             assertEquals(List.of(new Gap("a", "LATTE", Reason.NO_RECIPE)), consumption.of(List.of(line("a", "LATTE", null, 1))).gaps());
+        });
+    }
+
+    @Test
+    void oneSizeInTwoSpellingsHasOneActiveRecipe() {
+        cafe("rcp-spelling");
+        TenantContext.run("rcp-spelling", () -> {
+            submitted("LATTE", "L", row("MILK", 300, "ML", 0));
+            String lower = submitted("LATTE", " l ", row("MILK", 310, "ML", 0));
+            assertEquals(List.of(lower), active("LATTE"));
+            assertEquals("l", store.get("Recipe", lower).orElseThrow().getString("size"));   // shown as it was typed
+            assertEquals(Map.of("MILK", "0.310000 L"), uses(line("a", "LATTE", "L", 1)));
+
+            String apart = "Lo\u031b\u0301n";   // every accent a character of its own, as a Mac may send it
+            submitted("LATTE", apart, row("MILK", 400, "ML", 0));
+            assertEquals(Map.of("MILK", "0.400000 L"), uses(line("a", "LATTE", "L\u1edbn", 1)));
+            String together = submitted("LATTE", "L\u1edbn", row("MILK", 410, "ML", 0));
+            assertEquals(List.of(together, lower), active("LATTE"));
+            assertEquals(Map.of("MILK", "0.410000 L"), uses(line("a", "LATTE", apart, 1)));
+        });
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/rcp-overlay/admin")
+    void anOverlayCannotMakeADraftCount() {
+        cafe("rcp-overlay");
+        in("rcp-overlay").contentType("text/plain").body("fields: { modify: [ { name: active, default: true } ] }").put("/api/overlay/Recipe").then().statusCode(200);
+        TenantContext.run("rcp-overlay", () -> {
+            draft("LATTE", "", row("MILK", 100, "ML", 0));
+            assertEquals(List.of(new Gap("a", "LATTE", Reason.NO_RECIPE)), consumption.of(List.of(line("a", "LATTE", null, 1))).gaps());
+            String first = submitted("LATTE", "", row("MILK", 200, "ML", 0));
+            String second = submitted("LATTE", "", row("MILK", 300, "ML", 0));
+            draft("LATTE", "", row("MILK", 400, "ML", 0));
+            assertEquals("false", store.get("Recipe", first).orElseThrow().getString("active"));
+            assertEquals("true", store.get("Recipe", second).orElseThrow().getString("active"));
+            assertEquals(Map.of("MILK", "0.300000 L"), uses(line("a", "LATTE", null, 1)));
         });
     }
 
@@ -323,7 +359,7 @@ class RecipeTest {
         });
         AtomicReference<Result> result = new AtomicReference<>();
         SaleHook.ON_SUBMIT.put("RCP-1", () -> {   // inside the request, as this cashier
-            result.set(consumption.of(List.of(line("r1", "LATTE", null, 2, change("SHOT", "1", "CUP"), change("SUGAR", "-10", "G")), line("r2", "WATER", null, 1))));
+            result.set(consumption.of(List.of(line("r1", "LATTE", null, 2, change("SHOT", "1", "CUP"), Change.toShare("SUGAR", BigDecimal.ZERO)), line("r2", "WATER", null, 1))));
             stock.post("TestSale", "RCP-1", clock.today(), result.get().uses().stream().map(u -> u.issuedFrom("W1")).toList());
         });
         try {
@@ -378,15 +414,36 @@ class RecipeTest {
             submitted("SHOT", "", row("COFFEE", 9, "G", 0));
             List<Line> lines = new ArrayList<>();
             for (int i = 0; i < 50; i++) lines.add(line("r" + i, "LATTE", List.of("S", "M", "L").get(i % 3), 1, change("SHOT", "1", "CUP"), change("SUGAR", "5", "G")));
-            // PostgreSQL's own count of the scans this connection started: one for each query
-            String scanned = "SELECT seq_scan + coalesce(idx_scan, 0) FROM pg_stat_xact_user_tables WHERE relname = 'astra_doc'";
-            long scans = tx.inTenantTx(conn -> {
-                long before = count(conn, scanned);
-                assertEquals(150, consumption.of(lines).uses().size());
-                return count(conn, scanned) - before;
-            });
+            long scans = scans(lines, 150);
             // Five items and the recipes of two of them. A plan may combine two indexes for the recipes.
             assertTrue(scans >= 7 && scans <= 9, "scans: " + scans);
+        });
+    }
+
+    @Test
+    void differentDrinksAddTheirOwnReadsAndNoMore() {
+        cafe("rcp-menu");
+        TenantContext.run("rcp-menu", () -> {
+            for (int i = 0; i < 10; i++) stocked("I" + i, "KG", List.of(Map.of("unit", "G", "factor", 0.001)));
+            List<Line> lines = new ArrayList<>();
+            for (int i = 0; i < 20; i++) {
+                sold("D" + i, false);
+                submitted("D" + i, "", row("I" + i % 10, 1, "G", 0), row("I" + (i + 1) % 10, 1, "G", 0), row("I" + (i + 2) % 10, 1, "G", 0));
+                lines.add(line("r" + i, "D" + i, null, 1));
+            }
+            // 20 drinks, 20 times recipes and 10 ingredients; a plan may combine two indexes for each lookup of recipes
+            long scans = scans(lines, 60);
+            assertTrue(scans >= 50 && scans <= 70, "scans: " + scans);
+        });
+    }
+
+    /** PostgreSQL's own count of the table and index scans that working out {@code lines} starts: one for each query. */
+    private long scans(List<Line> lines, int uses) {
+        String scanned = "SELECT seq_scan + coalesce(idx_scan, 0) FROM pg_stat_xact_user_tables WHERE relname = 'astra_doc'";
+        return tx.inTenantTx(conn -> {
+            long before = count(conn, scanned);
+            assertEquals(uses, consumption.of(lines).uses().size());
+            return count(conn, scanned) - before;
         });
     }
 

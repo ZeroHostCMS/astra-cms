@@ -10,12 +10,19 @@ import java.util.Objects;
  *
  * <p>A sale has already happened when this is asked, so nothing in the master data makes it fail: whatever cannot be
  * taken from stock is a {@link Gap} in the answer, and everything else is still taken. Recipes and items are read as
- * they are now. An item changed between this call and {@link StockLedger#post} can still make the ledger refuse the
- * voucher; asking again in a new transaction then gives an answer that fits.
+ * they are now.
  *
- * <p>Call it from a lifecycle hook, so that it reads inside the document's transaction. It does not check the caller's
- * permissions: a cashier may sell a drink without being allowed to see its recipe. The answer gives that recipe away, so
- * do not show it to somebody who may not read {@code Recipe}.
+ * <p><b>Order.</b> Call it from a lifecycle hook, so that it reads inside the document's transaction, and before
+ * {@link StockLedger#post}: the ledger holds its locks until the transaction ends, and reading recipes in between would
+ * keep other sales of the same ingredients waiting longer.
+ *
+ * <p><b>The ledger can still refuse the voucher.</b> When an item was changed between this call and the posting, asking
+ * again in a new transaction gives an answer that fits. When a balance would become larger than the ledger can keep
+ * ({@code stock.balance.out-of-range}), trying again does not help: somebody has to correct the stock first.
+ *
+ * <p><b>Secrecy.</b> The caller's permissions are not checked: a cashier may sell a drink without being allowed to see its
+ * recipe. The answer gives that recipe away, and so does a refusal of the ledger, which names the ingredient. Show
+ * neither to somebody who may not read {@code Recipe}; a sale replaces the ledger's message with one of its own.
  */
 public interface Consumption {
 
@@ -23,7 +30,8 @@ public interface Consumption {
      * One sold line.
      *
      * @param row     identifies the line within its voucher, such as the {@code row_id} of a document's row
-     * @param size    the size code sold, or null. Without a recipe for that size, the one without a size is used.
+     * @param size    the size code sold, or null. Without a recipe for that size, the one without a size is used. Upper
+     *                and lower case are the same size, and so are the ways Unicode can write one letter.
      * @param qty     how many were sold, above zero, in the item's stock unit
      * @param changes what the customer had changed, for each piece
      */
@@ -38,18 +46,43 @@ public interface Consumption {
     }
 
     /**
-     * An ingredient added to each piece of a line, or left out of it. One that the recipe of the line contains is wasted
-     * at the same percentage as there, so leaving out the recipe's quantity leaves nothing. An item that is not stocked
-     * stands for what its own recipe, the one without a size, is made of.
+     * What the customer had changed about each piece of a line, in one of two ways: a share of what the recipe of the sold
+     * item asks for ({@link #toShare}), or a quantity more or less ({@link #by}).
      *
-     * @param qty  for one piece: above zero for more, below zero for less
-     * @param unit the unit {@code qty} is in: the item's stock unit or another one the item lists
+     * <p>The order in which changes are listed does not matter. First the shares are applied to the drink's own quantity
+     * of an ingredient, then the quantities taken away, down to nothing at the least. Whatever is added comes on top and
+     * is never reduced: "no sugar" with a topping that contains sugar leaves the sugar of the topping.
+     *
+     * @param qty   for {@link #by}, else null
+     * @param unit  for {@link #by}: the unit {@code qty} is in
+     * @param share for {@link #toShare}, else null
      */
-    record Change(String item, BigDecimal qty, String unit) {
+    record Change(String item, BigDecimal qty, String unit, BigDecimal share) {
 
         public Change {
             Objects.requireNonNull(item, "item");
-            Objects.requireNonNull(qty, "qty");
+            if ((qty == null) == (share == null)) throw new IllegalArgumentException("a change has either a quantity or a share");
+            if (share != null && share.signum() < 0) throw new IllegalArgumentException("a share is not below zero: " + share);
+        }
+
+        /**
+         * Sets an ingredient to a share of what the recipe asks for, whichever size was sold: 0 for none, 0.5 for half,
+         * 1.5 for half as much again. Several shares of one ingredient are multiplied. An ingredient that the recipe does
+         * not contain is left alone, so that "no sugar" can be offered for every drink.
+         */
+        public static Change toShare(String ingredient, BigDecimal share) {
+            return new Change(ingredient, null, null, Objects.requireNonNull(share, "share"));
+        }
+
+        /**
+         * Adds a quantity to each piece, or with one below zero takes it away. An ingredient that the recipe of the sold
+         * item contains is wasted at the same percentage as there. An item that is not stocked stands for what its own
+         * recipe, the one without a size, is made of.
+         *
+         * @param unit the item's stock unit or another one the item lists
+         */
+        public static Change by(String item, BigDecimal qty, String unit) {
+            return new Change(item, Objects.requireNonNull(qty, "qty"), unit, null);
         }
     }
 
