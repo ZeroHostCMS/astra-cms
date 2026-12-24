@@ -10,6 +10,7 @@ import io.astra.spi.time.BusinessClock;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -26,6 +27,9 @@ import java.util.Objects;
  */
 @ApplicationScoped
 public class PosShiftHook implements DocLifecycleHook {
+
+    /** More than one till can ring up: a receipt every nine seconds, day and night. */
+    private static final int MOST_RECEIPTS_A_DAY = 10_000;
 
     @Inject DocumentService docs;
     @Inject BusinessClock clock;
@@ -71,7 +75,21 @@ public class PosShiftHook implements DocLifecycleHook {
         for (String field : List.of("takes_cash", "takes_vietqr")) shift.set(field, Pos.yes(register.get(field)));
         shift.set("cashier", shift.owner());
         shift.set("business_date", clock.today().toString());
+        shift.set("first_counter", firstCounter(name, clock.today()));
         shift.set("opened_at", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(clock.now().truncatedTo(ChronoUnit.SECONDS)));
+    }
+
+    /**
+     * One above the highest counter received for the register on that day, so that a device that was wiped or replaced does
+     * not give out numbers again. The caller has the register alone and found no open shift. Every earlier shift is
+     * therefore closed, and no sale can still arrive for it.
+     */
+    private int firstCounter(String register, LocalDate day) {
+        String start = ReceiptNumber.start(register, day);
+        int highest = docs.find(Pos.SALE, Map.of("register", register, "business_date", day.toString()), MOST_RECEIPTS_A_DAY).stream()
+                .mapToInt(s -> ReceiptNumber.counter(s.getString("receipt_number"), start).orElse(0)).max().orElse(0);
+        if (highest == ReceiptNumber.MAX_COUNTER) throw DocValidationException.of("pos.shift.receipt-numbers-used-up", "field", "register", "register", register);
+        return highest + 1;
     }
 
     /** What was copied from the register belongs to it; another register means another shift. */

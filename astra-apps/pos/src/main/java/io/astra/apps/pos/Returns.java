@@ -51,9 +51,9 @@ class Returns {
      */
     Filled fill(Document sale, boolean lock) {
         String name = sale.getString("original");
-        if (lock) docs.lock(Pos.SALE, name, LockMode.EXCLUSIVE);
         Document original = docs.get(Pos.SALE, name).filter(o -> o.docstatus() == 1 && !PosSaleHook.isReturn(o))
                 .orElseThrow(() -> DocValidationException.of("pos.return.not-a-sale", "field", "original", "original", name));
+        if (lock) docs.lock(Pos.SALE, name, LockMode.EXCLUSIVE);   // a submitted sale, which nothing changes any more, so what was read stays true
         Map<String, Integer> returned = returned(name);
         Map<String, Document.Row> sold = new HashMap<>();
         for (Document.Row line : original.rows("lines")) sold.put(line.id(), line);

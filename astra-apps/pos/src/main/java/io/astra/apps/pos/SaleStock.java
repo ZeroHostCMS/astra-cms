@@ -42,7 +42,7 @@ class SaleStock {
     private static final int QUANTITY_DECIMALS = 6;
 
     /**
-     * Refusals that mean somebody changed an item between reading its recipe and posting. The change is committed when
+     * Refusals that mean somebody changed an item between reading it and posting. The change is committed when
      * the ledger notices it, so the next attempt reads the item as it is and fits.
      */
     private static final Set<String> CHANGED_MEANWHILE = Set.of("stock.item.unit", "stock.item.not-stocked", "stock.item.unknown");
@@ -84,7 +84,7 @@ class SaleStock {
             outcome.gap(use.line(), use.item(), "TooManyRows", use.qty(), use.unit());
         }
         String warehouse = shift.getString("warehouse");
-        post(sale, shift, uses.stream().limit(Pos.MAX_ROWS).map(u -> new Move(u.line(), u.issuedFrom(warehouse))).toList(), CHANGED_MEANWHILE, outcome);
+        post(sale, shift, uses.stream().limit(Pos.MAX_ROWS).map(u -> new Move(u.line(), u.issuedFrom(warehouse))).toList(), outcome);
         write(sale, outcome);
     }
 
@@ -95,6 +95,7 @@ class SaleStock {
         String warehouse = shift.getString("warehouse");
         int decimals = tenant.baseCurrency().getDefaultFractionDigits();
         List<Move> moves = new ArrayList<>();
+        Map<String, Optional<Document>> items = new HashMap<>();
         for (Returns.Pieces p : filled.pieces()) {
             if (!p.restock()) continue;
             int number = 0;
@@ -103,7 +104,11 @@ class SaleStock {
                 BigDecimal qty = Pos.part(Pos.number(row.get("quantity")).negate(), p.before(), p.upTo(), p.sold(), QUANTITY_DECIMALS);
                 BigDecimal value = Pos.part(Pos.number(row.get("value")).negate(), p.before(), p.upTo(), p.sold(), decimals);
                 if (qty.signum() == 0) continue;   // less than the ledger can keep
-                moves.add(new Move(p.row(), Movement.receivedFor(p.row() + "/" + ++number, row.getString("item"), warehouse, qty, row.getString("unit"), value)));
+                String item = row.getString("item");
+                String unit = row.getString("unit");
+                String reason = cannotComeBack(items.computeIfAbsent(item, i -> docs.get("Item", i)), unit);
+                if (reason != null) outcome.gap(p.row(), item, reason, qty, unit);   // the ledger would refuse the other goods with it
+                else moves.add(new Move(p.row(), Movement.receivedFor(p.row() + "/" + ++number, item, warehouse, qty, unit, value)));
             }
             for (Document.Row gap : taken.rows("gaps")) {   // it never left by this sale, so this return cannot bring it back
                 if (!p.line().equals(gap.getString("line"))) continue;
@@ -112,10 +117,16 @@ class SaleStock {
                         qty == null ? null : Pos.part(qty, p.before(), p.upTo(), p.sold(), QUANTITY_DECIMALS), gap.getString("unit"));
             }
         }
-        // What comes back was written down when it left. Reading it again changes nothing, so no attempt would do better.
-        post(sale, shift, moves, Set.of(), outcome);
+        post(sale, shift, moves, outcome);
         if (outcome.rows.size() > Pos.MAX_ROWS) throw DocValidationException.of("pos.return.too-large", "field", "lines");
         write(sale, outcome);
+    }
+
+    /** Why the ledger would not take back what an item measured in {@code unit} once gave; null when it does. */
+    private static String cannotComeBack(Optional<Document> item, String unit) {
+        if (item.isEmpty()) return "UnknownItem";
+        if (!Pos.yes(item.get().get("stocked"))) return "NotStocked";
+        return unit.equals(item.get().getString("stock_unit")) ? null : "UnknownUnit";
     }
 
     /** What a line means for the stock. Without the book nobody knows what its options do, so the plain item is taken. */
@@ -132,12 +143,11 @@ class SaleStock {
     }
 
     /**
-     * Posts the movements on the shift's business date, which is the date its accounting will have.
-     *
-     * @param worthRetrying the refusals that another attempt can solve. After any other one the receipt is kept, because
-     *                      the sale has happened, and all that did not move is written down.
+     * Posts the movements on the shift's business date, which is the date its accounting will have. When the ledger
+     * refuses for a reason that another attempt cannot solve, the receipt is kept, because the sale has happened, and all
+     * that did not move is written down.
      */
-    private void post(Document sale, Document shift, List<Move> moves, Set<String> worthRetrying, Outcome outcome) {
+    private void post(Document sale, Document shift, List<Move> moves, Outcome outcome) {
         if (moves.isEmpty()) return;
         Map<String, Move> byRow = new HashMap<>();
         for (Move m : moves) byRow.put(m.movement().row(), m);
@@ -145,7 +155,7 @@ class SaleStock {
         try {
             posted = ledger.post(Pos.SALE, sale.name(), LocalDate.parse(shift.getString("business_date")), moves.stream().map(Move::movement).toList());
         } catch (DocValidationException refused) {
-            if (refused.messages().stream().allMatch(m -> worthRetrying.contains(m.code()))) throw later();
+            if (refused.messages().stream().allMatch(m -> CHANGED_MEANWHILE.contains(m.code()))) throw later();
             outcome.refusal = refused.messages().stream().map(m -> messages.text(m, tenant.defaultLocale())).collect(Collectors.joining("\n"));
             for (Move m : moves) outcome.gap(m.line(), m.movement().item(), "Refused", m.movement().qty().abs(), m.movement().unit());
             return;
@@ -192,9 +202,9 @@ class SaleStock {
             if (refused.messages().stream().anyMatch(m -> m.code().equals("doc.already-exists"))) {
                 throw DocValidationException.of("pos.sale.receipt-number-taken", "field", "receipt_number", "number", sale.getString("receipt_number"));
             }
-            // Only a changed DocType can do this. The device keeps the sale and the log says what to repair.
+            // Only a changed DocType can do this, and only its repair helps. The device sets the sale aside and goes on.
             LOG.errorf("the cost of %s %s could not be written: %s", Pos.SALE, sale.name(), refused.getMessage());
-            throw later();
+            throw DocValidationException.of("pos.sale.not-saved");
         }
     }
 

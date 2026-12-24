@@ -12,6 +12,7 @@ import io.astra.spi.time.BusinessClock;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
@@ -26,8 +27,8 @@ import java.util.Optional;
  * when it is malformed, and whatever else is wrong with it (its prices, its promotion, the stock) is written down for
  * the manager instead.
  *
- * <p><b>Order of locks.</b> InventoryAccounts shared, the shift shared, for a return the original sale exclusively, the
- * stock ledger, and last the receipt number, which the name of PosSaleCost claims. Documents that move stock take the
+ * <p><b>Order of locks.</b> InventoryAccounts shared, the shift shared, the receipt itself exclusively, for a return the
+ * original sale exclusively, the stock ledger, and last the receipt number, which the name of PosSaleCost claims. Documents that move stock take the
  * accounts and then the ledger, and so fit in. Whoever closes a shift must take InventoryAccounts first as well, then
  * the shift exclusively, then the ledgers. Before it has its locks, a sale holds nothing that any of them waits for:
  * only its idempotency key and its own new row, which a repeat of the same sale waits for with empty hands.
@@ -63,6 +64,7 @@ public class PosSaleHook implements DocLifecycleHook {
         docs.lock(Pos.ACCOUNTS, Pos.ACCOUNTS_NAME, LockMode.SHARED);
         // From here until the sale is committed the shift cannot be closed: a sale is in the totals or refused, never missed.
         if (!Pos.blank(sale.get("shift"))) docs.lock(Pos.SHIFT, sale.getString("shift"), LockMode.SHARED);
+        requireStillDraft(sale);
         Document shift = openShift(sale);
         SaleForm.check(sale, shift, user(sale));
         if (isReturn(sale)) {
@@ -77,6 +79,12 @@ public class PosSaleHook implements DocLifecycleHook {
             prices.check(sale, book);
             stock.take(sale, shift, book);
         }
+    }
+
+    /** Of two submits of one draft at once the second waits here for the first, and finds the receipt submitted. */
+    private void requireStillDraft(Document sale) {
+        docs.lock(Pos.SALE, sale.name(), LockMode.EXCLUSIVE);
+        if (docs.get(Pos.SALE, sale.name()).orElseThrow().docstatus() != 0) throw DocValidationException.of("pos.sale.already-submitted");
     }
 
     /** The goods and the money have changed hands; only another receipt can say that they went back. */
@@ -111,7 +119,17 @@ public class PosSaleHook implements DocLifecycleHook {
             ZonedDateTime now = clock.now().truncatedTo(ChronoUnit.SECONDS);
             sale.set("received_at", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(now));
         }
-        Duration apart = Duration.between(OffsetDateTime.parse(sale.getString("device_time")), OffsetDateTime.parse(sale.getString("received_at"))).abs();
-        sale.set("time_differs", apart.compareTo(CLOCKS_MAY_DIFFER) > 0);
+        sale.set("time_differs", clockIsWrong(sale));
+    }
+
+    /**
+     * The device says how far off its clock was when it last reached the server. A sale that only arrives late, because
+     * the shop had no internet, says nothing about the clock; one that arrives before it was made does.
+     */
+    private static boolean clockIsWrong(Document sale) {
+        BigDecimal offset = Pos.number(sale.get("clock_offset"));
+        if (offset != null && offset.abs().compareTo(BigDecimal.valueOf(CLOCKS_MAY_DIFFER.toSeconds())) > 0) return true;
+        OffsetDateTime received = OffsetDateTime.parse(sale.getString("received_at"));
+        return OffsetDateTime.parse(sale.getString("device_time")).isAfter(received.plus(CLOCKS_MAY_DIFFER));
     }
 }

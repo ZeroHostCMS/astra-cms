@@ -326,10 +326,10 @@ class PosSaleTest {
     // --- Registers and shifts ---
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-register/store-manager")
+    @TestSecurity(user = AN, roles = "/tenants/sale-register/store-manager")
     void aRegisterSellsForOneStoreAndKeepsItsPrefix() {
-        cafe("pos-register");
-        TenantContext.run("pos-register", () -> {
+        cafe("sale-register");
+        TenantContext.run("sale-register", () -> {
             store.insert("Warehouse", Map.of("code", "W9", "title", "Of store 2", "store", "S2"), "fixture");
             store.insert("Warehouse", Map.of("code", "W8", "title", "Closed", "active", false), "fixture");
         });
@@ -339,51 +339,51 @@ class PosSaleTest {
                 {"warehouse", "W8", "pos.register.warehouse-inactive"}, {"receipt_prefix", "K1", "doc.already-exists"}}) {
             Map<String, Object> bad = new HashMap<>(good);
             bad.put(c[0], c[1]);
-            in("pos-register").body(text(bad)).post(url).then().statusCode(422).body("details.code", contains(c[2]));
+            in("sale-register").body(text(bad)).post(url).then().statusCode(422).body("details.code", contains(c[2]));
         }
         Map<String, Object> noMethod = new HashMap<>(good);
         noMethod.put("takes_cash", false);
-        in("pos-register").body(text(noMethod)).post(url).then().statusCode(422).body("details.code", contains("pos.register.no-payment-method"));
-        in("pos-register").body(text(good)).post(url).then().statusCode(201).body("name", equalTo("K9")).body("data.takes_vietqr", equalTo(false));
-        in("pos-register").body("{\"receipt_prefix\":\"K10\"}").put(url + "/K9").then().statusCode(422).body("details.code", contains("pos.register.prefix-fixed"));
+        in("sale-register").body(text(noMethod)).post(url).then().statusCode(422).body("details.code", contains("pos.register.no-payment-method"));
+        in("sale-register").body(text(good)).post(url).then().statusCode(201).body("name", equalTo("K9")).body("data.takes_vietqr", equalTo(false));
+        in("sale-register").body("{\"receipt_prefix\":\"K10\"}").put(url + "/K9").then().statusCode(422).body("details.code", contains("pos.register.prefix-fixed"));
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-open/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-open/cashier")
     void aCashierOpensAShiftOnTheBoundDevice() {
-        cafe("pos-open");
+        cafe("sale-open");
         String url = "/api/doc/PosShift";
         Map<String, Object> other = new HashMap<>(opening("K1"));
         other.put("device", "phone");
-        in("pos-open").body(text(other)).post(url).then().statusCode(422).body("details.code", contains("pos.shift.device-other"));
+        in("sale-open").body(text(other)).post(url).then().statusCode(422).body("details.code", contains("pos.shift.device-other"));
         Map<String, Object> negative = new HashMap<>(opening("K1"));
         negative.put("opening_cash", -1);
-        in("pos-open").body(text(negative)).post(url).then().statusCode(422).body("details.code", contains("pos.shift.opening-cash-negative"));
-        TenantContext.run("pos-open", () -> store.update("PosRegister", "K2", Map.of("active", false, "device", "")));
-        in("pos-open").body(text(opening("K2"))).post(url).then().statusCode(422).body("details.code", contains("pos.shift.register-inactive", "pos.shift.device-other"));
+        in("sale-open").body(text(negative)).post(url).then().statusCode(422).body("details.code", contains("pos.shift.opening-cash-negative"));
+        TenantContext.run("sale-open", () -> store.update("PosRegister", "K2", Map.of("active", false, "device", "")));
+        in("sale-open").body(text(opening("K2"))).post(url).then().statusCode(422).body("details.code", contains("pos.shift.register-inactive", "pos.shift.device-other"));
 
-        String today = TenantContext.call("pos-open", () -> clock.today()).toString();
-        String name = in("pos-open").body(text(opening("K1"))).post(url).then().statusCode(201).body("docstatus", equalTo(0)).body("data.cashier", equalTo(AN))
+        String today = TenantContext.call("sale-open", () -> clock.today()).toString();
+        String name = in("sale-open").body(text(opening("K1"))).post(url).then().statusCode(201).body("docstatus", equalTo(0)).body("data.cashier", equalTo(AN))
                 .body("data.business_date", equalTo(today)).body("data.store", equalTo("S1")).body("data.warehouse", equalTo("W1"))
                 .body("data.takes_vietqr", equalTo(true)).body("data.opened_at", notNullValue()).extract().path("name");
-        in("pos-open").body(text(opening("K1"))).post(url).then().statusCode(422).body("details.code", contains("pos.shift.already-open"));
+        in("sale-open").body(text(opening("K1"))).post(url).then().statusCode(422).body("details.code", contains("pos.shift.already-open"));
         // Closing would be final, and nothing counts the cash or posts the shift yet
-        in("pos-open").post(url + "/" + name + "/submit").then().statusCode(422).body("details.code", contains("pos.shift.closing-unavailable"));
-        in("pos-open").body("{\"opening_cash\":1}").put(url + "/" + name).then().statusCode(403);
-        in("pos-open").post(url + "/" + name + "/cancel").then().statusCode(403);
-        TenantContext.run("pos-open", () -> {
+        in("sale-open").post(url + "/" + name + "/submit").then().statusCode(422).body("details.code", contains("pos.shift.closing-unavailable"));
+        in("sale-open").body("{\"opening_cash\":1}").put(url + "/" + name).then().statusCode(403);
+        in("sale-open").post(url + "/" + name + "/cancel").then().statusCode(403);
+        TenantContext.run("sale-open", () -> {
             assertEquals(0, store.get("PosShift", name).orElseThrow().docstatus());
             assertEquals("pos.shift.opening-fixed", assertThrows(DocValidationException.class,
                     () -> store.update("PosShift", name, Map.of("register", "K3"))).messages().getFirst().code());
             assertEquals("1", plain(store.update("PosShift", name, Map.of("opening_cash", 1)).orElseThrow().get("opening_cash")));   // a manager corrects it
             tx.inTenantTx(conn -> { close(name); return null; });
         });
-        in("pos-open").body(text(opening("K1"))).post(url).then().statusCode(201);   // the register is free again
+        in("sale-open").body(text(opening("K1"))).post(url).then().statusCode(201);   // the register is free again
     }
 
     @Test
     void aShiftNeedsTheAccountsForStock() {
-        TenantContext.run("pos-noaccounts", () -> {
+        TenantContext.run("sale-noaccounts", () -> {
             store.insert("Warehouse", Map.of("code", "W1", "title", "x"), "fixture");
             store.insert("Store", Map.of("code", "S1", "title", "x", "address", "x"), "fixture");
             register("K1", "S1", "W1");
@@ -394,8 +394,8 @@ class PosSaleTest {
 
     @Test
     void theBusinessDateIsTheDayInTheTenantsZone() {
-        cafe("pos-zone");
-        TenantContext.run("pos-zone", () -> {
+        cafe("sale-zone");
+        TenantContext.run("sale-zone", () -> {
             store.insert("TenantSettings", Map.of("time_zone", "Pacific/Kiritimati"), "fixture");   // 14 hours ahead of UTC
             Document shift = store.insert("PosShift", opening("K1"), AN);
             assertEquals(LocalDate.now(ZoneId.of("Pacific/Kiritimati")).toString(), shift.getString("business_date"));
@@ -404,11 +404,11 @@ class PosSaleTest {
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-open2/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-open2/cashier")
     @SuppressWarnings("unchecked")
     void ofShiftsOpenedAtOnceOneOpens() throws Exception {
-        cafe("pos-open2");
-        List<Integer> answers = this.<Integer>atOnce(8, () -> in("pos-open2").body(text(opening("K1"))).post("/api/doc/PosShift").statusCode());
+        cafe("sale-open2");
+        List<Integer> answers = this.<Integer>atOnce(8, () -> in("sale-open2").body(text(opening("K1"))).post("/api/doc/PosShift").statusCode());
         assertEquals(1, answers.stream().filter(s -> s == 201).count(), answers.toString());
         assertEquals(7, answers.stream().filter(s -> s == 422).count(), answers.toString());
     }
@@ -416,14 +416,14 @@ class PosSaleTest {
     // --- Sales ---
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-sale/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-sale/cashier")
     void aSaleTakesItsIngredientsFromStockAndTellsTheCashierNothingAboutThem() {
-        cafe("pos-sale");
-        String shift = shift("pos-sale", "K1", AN);
-        Map<String, Object> sale = sale("pos-sale", shift, "LATTE 2 55000 SIZE:L,SUGAR:NONE", "WATER 1 10000");
+        cafe("sale-sale");
+        String shift = shift("sale-sale", "K1", AN);
+        Map<String, Object> sale = sale("sale-sale", shift, "LATTE 2 55000 SIZE:L,SUGAR:NONE", "WATER 1 10000");
         sale.put("payments", List.of(new HashMap<>(Map.of("method", "Cash", "amount", 100_000, "tendered", 200_000)),
                 Map.of("method", "VietQR", "amount", 20_000, "confirmed", true)));
-        Response answer = send("pos-sale", sale);
+        Response answer = send("sale-sale", sale);
         answer.then().statusCode(201).body("name", equalTo(sale.get("receipt_id"))).body("docstatus", equalTo(1)).body("owner", equalTo(AN))
                 .body("data.price_check", equalTo("OK")).body("data.book_total", equalTo(120_000)).body("data.tax", equalTo(8148 + 741))
                 .body("data.register", equalTo("K1")).body("data.store", equalTo("S1")).body("data.time_differs", equalTo(false))
@@ -431,21 +431,21 @@ class PosSaleTest {
                 .body("data.payments[1].confirmed_by", equalTo(AN)).body("data.payments[1].change", nullValue());
         for (String secret : List.of("MILK", "COFFEE", "SUGAR\"", "152", "stock", "cost", "PosSaleCost")) assertFalse(answer.asString().contains(secret), secret + " in " + answer.asString());
 
-        Document cost = cost("pos-sale", sale);
+        Document cost = cost("sale-sale", sale);
         // 0.054 kg of coffee at 250000, 0.6 l of milk at 30000, a bottle out of 100 worth 433333
         assertEquals(List.of("COFFEE -0.054 -13500 152", "MILK -0.6 -18000 152", "WATER -1 -4333 152"), rows(cost));
         assertEquals("Complete", cost.getString("stock_check"));
         assertEquals(List.of(), gaps(cost));
-        assertEquals("99.4 2982000", inStock("pos-sale", "MILK", "W1"));
-        List<String> lines = saved("pos-sale", sale).rows("lines").stream().map(Document.Row::id).toList();
+        assertEquals("99.4 2982000", inStock("sale-sale", "MILK", "W1"));
+        List<String> lines = saved("sale-sale", sale).rows("lines").stream().map(Document.Row::id).toList();
         assertEquals(List.of(lines.get(0), lines.get(0), lines.get(1)), cost.rows("rows").stream().map(r -> r.getString("line")).toList());
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-bad/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-bad/cashier")
     void aMalformedSaleIsRefused() {
-        cafe("pos-bad");
-        String shift = shift("pos-bad", "K1", AN);
+        cafe("sale-bad");
+        String shift = shift("sale-bad", "K1", AN);
         Map<Consumer<Map<String, Object>>, String> cases = new LinkedHashMap<>();
         cases.put(s -> s.put("payments", List.of(cash(99_999))), "pos.payment.total-differs payments");
         cases.put(s -> s.put("payments", List.of(cash(100_001))), "pos.payment.total-differs payments");
@@ -464,167 +464,225 @@ class PosSaleTest {
         cases.put(s -> s.put("receipt_number", ((String) s.get("receipt_number")).replaceFirst("-\\d+$", "-7")), "pos.sale.receipt-number-invalid receipt_number");
         cases.put(s -> s.put("received_at", "2026-01-01T00:00:00Z"), "doctype.field.read-only received_at");
         cases.forEach((change, expected) -> {
-            Map<String, Object> sale = sale("pos-bad", shift, "LATTE 2 50000");
+            Map<String, Object> sale = sale("sale-bad", shift, "LATTE 2 50000");
             change.accept(sale);
-            refused("pos-bad", sale, expected);
+            refused("sale-bad", sale, expected);
         });
-        TenantContext.run("pos-bad", () -> {
+        TenantContext.run("sale-bad", () -> {
             assertEquals(List.of(), store.find("PosSale", Map.of(), 10));
             assertEquals(List.of(), store.find("PosSaleCost", Map.of(), 10));
         });
-        assertEquals("100 3000000", inStock("pos-bad", "MILK", "W1"));
+        assertEquals("100 3000000", inStock("sale-bad", "MILK", "W1"));
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-method/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-method/cashier")
     void aShiftTakesThePaymentsItsRegisterTookWhenItOpened() {
-        cafe("pos-method");
-        TenantContext.run("pos-method", () -> store.update("PosRegister", "K1", Map.of("takes_vietqr", false)));
-        String shift = shift("pos-method", "K1", AN);
-        TenantContext.run("pos-method", () -> store.update("PosRegister", "K1", Map.of("takes_vietqr", true, "warehouse", "W2")));
-        Map<String, Object> sale = sale("pos-method", shift, "WATER 1 10000");
+        cafe("sale-method");
+        TenantContext.run("sale-method", () -> store.update("PosRegister", "K1", Map.of("takes_vietqr", false)));
+        String shift = shift("sale-method", "K1", AN);
+        TenantContext.run("sale-method", () -> store.update("PosRegister", "K1", Map.of("takes_vietqr", true, "warehouse", "W2")));
+        Map<String, Object> sale = sale("sale-method", shift, "WATER 1 10000");
         sale.put("payments", List.of(Map.of("method", "VietQR", "amount", 10_000, "confirmed", true)));
-        refused("pos-method", sale, "pos.payment.method-not-taken payments[0].method");
-        sold("pos-method", sale("pos-method", shift, "WATER 1 10000"));
-        assertEquals("99 429000", inStock("pos-method", "WATER", "W1"));
+        refused("sale-method", sale, "pos.payment.method-not-taken payments[0].method");
+        sold("sale-method", sale("sale-method", shift, "WATER 1 10000"));
+        assertEquals("99 429000", inStock("sale-method", "WATER", "W1"));
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-shifts/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-shifts/cashier")
     void aCashierSellsOnlyInTheirOwnOpenShift() {
-        cafe("pos-shifts");
-        String theirs = shift("pos-shifts", "K2", BINH);
-        String own = shift("pos-shifts", "K1", AN);
-        refused("pos-shifts", sale("pos-shifts", theirs, "WATER 1 10000"), "pos.sale.not-your-shift shift");
-        Map<String, Object> nowhere = sale("pos-shifts", own, "WATER 1 10000");
+        cafe("sale-shifts");
+        String theirs = shift("sale-shifts", "K2", BINH);
+        String own = shift("sale-shifts", "K1", AN);
+        refused("sale-shifts", sale("sale-shifts", theirs, "WATER 1 10000"), "pos.sale.not-your-shift shift");
+        Map<String, Object> nowhere = sale("sale-shifts", own, "WATER 1 10000");
         nowhere.put("shift", "SHF-NONE");
-        refused("pos-shifts", nowhere, "pos.sale.not-your-shift shift");   // the same answer: it does not tell which shifts exist
-        TenantContext.run("pos-shifts", () -> tx.inTenantTx(conn -> { close(own); return null; }));
-        refused("pos-shifts", sale("pos-shifts", own, "WATER 1 10000"), "pos.shift.closed shift");
+        refused("sale-shifts", nowhere, "pos.sale.not-your-shift shift");   // the same answer: it does not tell which shifts exist
+        TenantContext.run("sale-shifts", () -> tx.inTenantTx(conn -> { close(own); return null; }));
+        refused("sale-shifts", sale("sale-shifts", own, "WATER 1 10000"), "pos.shift.closed shift");
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-price/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-price/cashier")
     void aSaleIsPricedAgainAndNeverRefusedForItsPrice() {
-        cafe("pos-price");
-        String shift = shift("pos-price", "K1", AN);
-        Map<String, Object> tampered = sale("pos-price", shift, "LATTE 1 1000");
-        send("pos-price", tampered).then().statusCode(201).body("data.price_check", equalTo("Mismatch")).body("data.total", equalTo(1000)).body("data.book_total", equalTo(45_000));
+        cafe("sale-price");
+        String shift = shift("sale-price", "K1", AN);
+        Map<String, Object> tampered = sale("sale-price", shift, "LATTE 1 1000");
+        send("sale-price", tampered).then().statusCode(201).body("data.price_check", equalTo("Mismatch")).body("data.total", equalTo(1000)).body("data.book_total", equalTo(45_000));
 
-        Map<String, Object> promoted = sale("pos-price", shift, "LATTE 1 45000");
+        Map<String, Object> promoted = sale("sale-price", shift, "LATTE 1 45000");
         promoted.put("price_book", "fake-2");
-        send("pos-price", promoted).then().statusCode(201).body("data.price_check", equalTo("Mismatch")).body("data.book_total", equalTo(40_500));
-        Map<String, Object> right = sale("pos-price", shift, "LATTE 1 45000");
+        send("sale-price", promoted).then().statusCode(201).body("data.price_check", equalTo("Mismatch")).body("data.book_total", equalTo(40_500));
+        Map<String, Object> right = sale("sale-price", shift, "LATTE 1 45000");
         right.put("price_book", "fake-2");
         right.put("lines", List.of(Map.of("item", "LATTE", "quantity", 1, "unit_price", 45_000, "discount", 4_500, "net", 40_500, "promotion", "PROMO-1", "tax_rate", 8, "tax", 3_000)));
         right.put("total", 40_500);
         right.put("payments", List.of(cash(40_500)));
-        send("pos-price", right).then().statusCode(201).body("data.price_check", equalTo("OK")).body("data.discount", equalTo(4_500));
+        send("sale-price", right).then().statusCode(201).body("data.price_check", equalTo("OK")).body("data.discount", equalTo(4_500));
 
-        Map<String, Object> wrongTax = sale("pos-price", shift, "LATTE 1 45000");   // the total is right and the VAT in it is not
+        Map<String, Object> wrongTax = sale("sale-price", shift, "LATTE 1 45000");   // the total is right and the VAT in it is not
         wrongTax.put("lines", List.of(Map.of("item", "LATTE", "quantity", 1, "unit_price", 45_000, "net", 45_000, "tax_rate", 10, "tax", 4_091)));
-        send("pos-price", wrongTax).then().statusCode(201).body("data.price_check", equalTo("Mismatch")).body("data.book_total", equalTo(45_000));
+        send("sale-price", wrongTax).then().statusCode(201).body("data.price_check", equalTo("Mismatch")).body("data.book_total", equalTo(45_000));
 
         for (String version : new String[] {"gone", null}) {
-            Map<String, Object> unknown = sale("pos-price", shift, "LATTE 1 45000");
+            Map<String, Object> unknown = sale("sale-price", shift, "LATTE 1 45000");
             unknown.put("price_book", version);
-            send("pos-price", unknown).then().statusCode(201).body("data.price_check", equalTo("UnknownBook")).body("data.book_total", nullValue());
-            assertEquals("Complete", cost("pos-price", unknown).getString("stock_check"));
+            send("sale-price", unknown).then().statusCode(201).body("data.price_check", equalTo("UnknownBook")).body("data.book_total", nullValue());
+            assertEquals("Complete", cost("sale-price", unknown).getString("stock_check"));
         }
-        Map<String, Object> options = sale("pos-price", shift, "LATTE 1 45000 PEARLS:YES");
-        send("pos-price", options).then().statusCode(201).body("data.price_check", equalTo("NotPriceable")).body("data.book_total", nullValue());
-        assertEquals(List.of("LATTE OptionsUnknown"), gaps(cost("pos-price", options)));
-        assertEquals(3, rows(cost("pos-price", options)).size());   // the plain drink is taken all the same
+        Map<String, Object> options = sale("sale-price", shift, "LATTE 1 45000 PEARLS:YES");
+        send("sale-price", options).then().statusCode(201).body("data.price_check", equalTo("NotPriceable")).body("data.book_total", nullValue());
+        assertEquals(List.of("LATTE OptionsUnknown"), gaps(cost("sale-price", options)));
+        assertEquals(3, rows(cost("sale-price", options)).size());   // the plain drink is taken all the same
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-time/cashier")
-    void bothTimesAreKeptAndAGapBetweenThemIsFlagged() {
-        cafe("pos-time");
-        TenantContext.run("pos-time", () -> store.insert("TenantSettings", Map.of("time_zone", "Asia/Ho_Chi_Minh"), "fixture"));
-        String shift = shift("pos-time", "K1", AN);
-        for (int minutes : new int[] {-11, -9, 9, 11}) {
+    @TestSecurity(user = AN, roles = "/tenants/sale-book/cashier")
+    void aSaleIsPricedWithTheBookThatItsTillHad() {
+        cafe("sale-book");
+        String promotion = TenantContext.call("sale-book", () -> {
+            store.insert("Company", Map.of("legal_name", "Cafe", "tax_code", "0100000000", "address", "x", "tax_method", "Deduction"), "fixture");
+            List<Map<String, Object>> latte = List.of(Map.of("item", "LATTE"));
+            store.insert("ModifierGroup", Map.of("code", "SIZE", "title", "Size", "min_choices", 1, "applies_to", latte, "options",
+                    List.of(Map.of("code", "M", "title", "M"), Map.of("code", "L", "title", "L", "price_change", 10_000, "size", "L"))), "fixture");
+            store.insert("ModifierGroup", Map.of("code", "SUGAR", "title", "Sugar", "applies_to", latte, "options", List.of(Map.of("code", "NONE", "title", "None")),
+                    "effects", List.of(Map.of("option", "NONE", "item", "SUGAR", "share", 0))), "fixture");
+            return store.submit("PosPromotion", store.insert("PosPromotion", Map.of("title", "Offer", "kind", "PercentOff", "percent", 10, "applies_to", latte,
+                    "start_date", clock.today().minusDays(1).toString()), "fixture").name()).orElseThrow().name();
+        });
+        String version = in("sale-book").body("{}").post("/api/doc/PosPriceBook").then().statusCode(201).extract().path("name");
+        String shift = shift("sale-book", "K1", AN);
+        TenantContext.run("sale-book", () -> store.update("Item", "LATTE", Map.of("sale_price", 60_000)));   // the till is offline and does not know
+        String newer = in("sale-book").body("{}").post("/api/doc/PosPriceBook").then().statusCode(201).extract().path("name");
+
+        for (String book : List.of(version, newer)) {
+            Map<String, Object> sale = sale("sale-book", shift, "WATER 1 10000");
+            sale.put("price_book", book);
+            sale.put("lines", List.of(Map.of("item", "LATTE", "options", "SIZE:L,SUGAR:NONE", "quantity", 2, "unit_price", 55_000, "discount", 11_000, "net", 99_000,
+                    "promotion", promotion, "tax_rate", 8, "tax", 7_333), line("WATER 1 10000")));
+            sale.put("total", 109_000);
+            sale.put("payments", List.of(cash(109_000)));
+            send("sale-book", sale).then().statusCode(201).body("data.price_check", equalTo(book.equals(version) ? "OK" : "Mismatch"))
+                    .body("data.book_total", equalTo(book.equals(version) ? 109_000 : 136_000));
+            Document cost = cost("sale-book", sale);
+            assertEquals(List.of("COFFEE -0.054", "MILK -0.6", "WATER -1"), cost.rows("rows").stream().map(r -> r.getString("item") + " " + r.getString("quantity")).toList());
+            assertEquals("Complete", cost.getString("stock_check"));
+        }
+        Map<String, Object> noSize = sale("sale-book", shift, "LATTE 1 45000");
+        noSize.put("price_book", version);
+        send("sale-book", noSize).then().statusCode(201).body("data.price_check", equalTo("NotPriceable"));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-time/cashier")
+    void aWrongClockIsFlaggedAndALateSaleIsNot() {
+        cafe("sale-time");
+        TenantContext.run("sale-time", () -> store.insert("TenantSettings", Map.of("time_zone", "Asia/Ho_Chi_Minh"), "fixture"));
+        String shift = shift("sale-time", "K1", AN);
+        for (int minutes : new int[] {-600, -11, 9, 11}) {   // sold ten hours before it arrived, or after
             OffsetDateTime at = OffsetDateTime.now(ZoneId.of("UTC")).plusMinutes(minutes);
-            Map<String, Object> sale = sale("pos-time", shift, "WATER 1 10000");
+            Map<String, Object> sale = sale("sale-time", shift, "WATER 1 10000");
             sale.put("device_time", at.toString());
-            send("pos-time", sale).then().statusCode(201).body("data.time_differs", equalTo(Math.abs(minutes) > 10));
-            Document saved = saved("pos-time", sale);
+            send("sale-time", sale).then().statusCode(201).body("data.time_differs", equalTo(minutes > 10));
+            Document saved = saved("sale-time", sale);
             assertEquals(at.toInstant(), OffsetDateTime.parse(saved.getString("device_time")).toInstant());
             assertTrue(Duration.between(OffsetDateTime.parse(saved.getString("received_at")), OffsetDateTime.now()).abs().toSeconds() < 60);
             assertEquals(at.atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDateTime(), FakePriceBooks.PRICED_AT.get("S1"));   // promotions run by the shop's clock
         }
-        Map<String, Object> long_ago = sale("pos-time", shift, "WATER 1 10000");
-        long_ago.put("device_time", "1970-01-01T00:00:00Z");   // a device that lost its clock still sells
-        send("pos-time", long_ago).then().statusCode(201).body("data.time_differs", equalTo(true));
+        for (int offset : new int[] {-601, -600, 0, 600, 601}) {
+            Map<String, Object> sale = sale("sale-time", shift, "WATER 1 10000");
+            sale.put("clock_offset", offset);
+            send("sale-time", sale).then().statusCode(201).body("data.time_differs", equalTo(Math.abs(offset) > 600)).body("data.clock_offset", equalTo(offset));
+            send("sale-time", sale).then().statusCode(200).header("Idempotent-Replay", equalTo("true"));
+        }
+        Map<String, Object> lost = sale("sale-time", shift, "WATER 1 10000");
+        lost.putAll(Map.of("device_time", "1970-01-01T00:00:00Z", "clock_offset", -1_780_000_000));   // a device that lost its clock still sells
+        send("sale-time", lost).then().statusCode(201).body("data.time_differs", equalTo(true));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-years/cashier")
+    void aTimeThatNoDeviceHasIsRefused() {
+        cafe("sale-years");
+        String shift = shift("sale-years", "K1", AN);
+        for (String time : List.of("+999999999-12-31T23:59:59-18:00", "-999999999-01-01T00:00:00+18:00", "+10000-01-01T00:00:00Z", "1899-12-31T23:59:59Z")) {
+            Map<String, Object> sale = sale("sale-years", shift, "WATER 1 10000");
+            sale.put("device_time", time);
+            refused("sale-years", sale, "pos.sale.device-time-invalid device_time");
+        }
+        Map<String, Object> last = sale("sale-years", shift, "WATER 1 10000");
+        last.put("device_time", "9999-12-31T23:59:59-18:00");
+        send("sale-years", last).then().statusCode(201).body("data.time_differs", equalTo(true));
     }
 
     // --- Stock that cannot be taken ---
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-gaps/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-gaps/cashier")
     void whatHasNoRecipeIsSoldAndWrittenDownForTheManager() {
-        cafe("pos-gaps");
-        String shift = shift("pos-gaps", "K1", AN);
-        Map<String, Object> sale = sale("pos-gaps", shift, "TEA 1 20000", "WATER 1 10000");
-        assertFalse(send("pos-gaps", sale).then().statusCode(201).extract().asString().contains("NoRecipe"));
-        Document cost = cost("pos-gaps", sale);
+        cafe("sale-gaps");
+        String shift = shift("sale-gaps", "K1", AN);
+        Map<String, Object> sale = sale("sale-gaps", shift, "TEA 1 20000", "WATER 1 10000");
+        assertFalse(send("sale-gaps", sale).then().statusCode(201).extract().asString().contains("NoRecipe"));
+        Document cost = cost("sale-gaps", sale);
         assertEquals("Incomplete", cost.getString("stock_check"));
         assertEquals(List.of("TEA NoRecipe"), gaps(cost));
         assertEquals(List.of("WATER -1 -4333 152"), rows(cost));
-        for (int i = 0; i < 5; i++) sold("pos-gaps", sale("pos-gaps", shift, "WATER 50 10000"));   // more than there is
-        assertTrue(inStock("pos-gaps", "WATER", "W1").startsWith("-151 -"));
+        for (int i = 0; i < 5; i++) sold("sale-gaps", sale("sale-gaps", shift, "WATER 50 10000"));   // more than there is
+        assertTrue(inStock("sale-gaps", "WATER", "W1").startsWith("-151 -"));
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-refused/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-refused/cashier")
     void aSaleTheLedgerWillNeverTakeIsKeptAndFlagged() {
-        cafe("pos-refused");
-        String shift = shift("pos-refused", "K1", AN);
-        TenantContext.run("pos-refused", () -> store.update("Warehouse", "W1", Map.of("active", false)));
-        Map<String, Object> sale = sale("pos-refused", shift, "LATTE 1 45000");
-        String answer = send("pos-refused", sale).then().statusCode(201).body("docstatus", equalTo(1)).body("data.price_check", equalTo("OK")).extract().asString();
+        cafe("sale-refused");
+        String shift = shift("sale-refused", "K1", AN);
+        TenantContext.run("sale-refused", () -> store.update("Warehouse", "W1", Map.of("active", false)));
+        Map<String, Object> sale = sale("sale-refused", shift, "LATTE 1 45000");
+        String answer = send("sale-refused", sale).then().statusCode(201).body("docstatus", equalTo(1)).body("data.price_check", equalTo("OK")).extract().asString();
         for (String secret : List.of("MILK", "W1", "warehouse", "efused\"")) assertFalse(answer.contains(secret), answer);
-        Document cost = cost("pos-refused", sale);
+        Document cost = cost("sale-refused", sale);
         assertEquals("Refused", cost.getString("stock_check"));
         assertTrue(cost.getString("refusal").contains("W1"));
         assertEquals(List.of("COFFEE Refused 0.018 KG", "MILK Refused 0.2 L", "SUGAR Refused 0.01 KG"), gaps(cost));
         assertEquals(List.of(), rows(cost));
-        assertEquals("100 3000000", inStock("pos-refused", "MILK", "W1"));
+        assertEquals("100 3000000", inStock("sale-refused", "MILK", "W1"));
 
         // A balance the ledger cannot keep is found after its locks are taken
-        TenantContext.run("pos-refused", () -> {
+        TenantContext.run("sale-refused", () -> {
             store.update("Warehouse", "W1", Map.of("active", true));
             item("ICE", "BOTTLE", true, 1, null);
             stock.post("Test", "HUGE", clock.today(), List.of(Movement.issued("1", "ICE", "W1", new BigDecimal("999999990000"), "BOTTLE")));
         });
-        Map<String, Object> much = sale("pos-refused", shift, "ICE 10000 1", "LATTE 1 45000");
-        send("pos-refused", much).then().statusCode(201);
-        assertEquals("Refused", cost("pos-refused", much).getString("stock_check"));
-        assertEquals("100 3000000", inStock("pos-refused", "MILK", "W1"));
+        Map<String, Object> much = sale("sale-refused", shift, "ICE 10000 1", "LATTE 1 45000");
+        send("sale-refused", much).then().statusCode(201);
+        assertEquals("Refused", cost("sale-refused", much).getString("stock_check"));
+        assertEquals("100 3000000", inStock("sale-refused", "MILK", "W1"));
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-retry/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-retry/cashier")
     void aSaleThatMeetsAChangingItemIsSentAgain() throws Exception {
-        cafe("pos-retry");
-        String shift = shift("pos-retry", "K1", AN);
-        TenantContext.run("pos-retry", () -> {
+        cafe("sale-retry");
+        String shift = shift("sale-retry", "K1", AN);
+        TenantContext.run("sale-retry", () -> {
             item("CREAM", "L", true, 0, "ML");   // has never moved, so its unit can still change
             String name = store.insert("Recipe", Map.of("item", "TEA", "ingredients", List.of(Map.of("item", "CREAM", "quantity", 1, "unit", "L"))), "fixture").name();
             store.submit("Recipe", name);
         });
-        Map<String, Object> sale = sale("pos-retry", shift, "TEA 1 20000");
+        Map<String, Object> sale = sale("sale-retry", shift, "TEA 1 20000");
         CountDownLatch changed = new CountDownLatch(1);
         CountDownLatch commit = new CountDownLatch(1);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<?> manager = pool.submit(() -> TenantContext.run("pos-retry", () -> tx.inTenantTx(conn -> {
+            Future<?> manager = pool.submit(() -> TenantContext.run("sale-retry", () -> tx.inTenantTx(conn -> {
                 store.update("Item", "CREAM", Map.of("stock_unit", "ML", "units", List.of(Map.of("unit", "L", "factor", 1000))));
                 changed.countDown();
                 assertTrue(commit.await(30, TimeUnit.SECONDS));
                 return null;
             })));
             assertTrue(changed.await(30, TimeUnit.SECONDS));
-            Future<Response> waiting = pool.submit(() -> send("pos-retry", sale));
+            Future<Response> waiting = pool.submit(() -> send("sale-retry", sale));
             assertThrows(TimeoutException.class, () -> waiting.get(1, TimeUnit.SECONDS));   // has read the recipe and waits for the item
             commit.countDown();
             manager.get(30, TimeUnit.SECONDS);
@@ -634,303 +692,433 @@ class PosSaleTest {
         } finally {
             commit.countDown();
         }
-        assertTrue(TenantContext.call("pos-retry", () -> store.get("PosSale", (String) sale.get("receipt_id"))).isEmpty());
-        send("pos-retry", sale).then().statusCode(201);
-        assertEquals(List.of("CREAM -1000 0 152"), rows(cost("pos-retry", sale)));
+        assertTrue(TenantContext.call("sale-retry", () -> store.get("PosSale", (String) sale.get("receipt_id"))).isEmpty());
+        send("sale-retry", sale).then().statusCode(201);
+        assertEquals(List.of("CREAM -1000 0 152"), rows(cost("sale-retry", sale)));
     }
 
     // --- Sent more than once ---
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-again/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-again/cashier")
     @SuppressWarnings("unchecked")
     void aSaleSentAgainIsOneSale() throws Exception {
-        cafe("pos-again");
-        String shift = shift("pos-again", "K1", AN);
-        Map<String, Object> thrice = sale("pos-again", shift, "WATER 1 10000");
-        send("pos-again", thrice).then().statusCode(201);
-        for (int i = 0; i < 2; i++) send("pos-again", thrice).then().statusCode(200).header("Idempotent-Replay", equalTo("true")).body("name", equalTo(thrice.get("receipt_id")));
-        Map<String, Object> parallel = sale("pos-again", shift, "WATER 1 10000");
-        List<Integer> answers = this.<Integer>atOnce(10, () -> send("pos-again", parallel).statusCode());
+        cafe("sale-again");
+        String shift = shift("sale-again", "K1", AN);
+        Map<String, Object> thrice = sale("sale-again", shift, "WATER 1 10000");
+        send("sale-again", thrice).then().statusCode(201);
+        for (int i = 0; i < 2; i++) send("sale-again", thrice).then().statusCode(200).header("Idempotent-Replay", equalTo("true")).body("name", equalTo(thrice.get("receipt_id")));
+        Map<String, Object> parallel = sale("sale-again", shift, "WATER 1 10000");
+        List<Integer> answers = this.<Integer>atOnce(10, () -> send("sale-again", parallel).statusCode());
         assertEquals(1, answers.stream().filter(s -> s == 201).count(), answers.toString());
         assertEquals(9, answers.stream().filter(s -> s == 200).count(), answers.toString());
-        Map<String, Object> keyless = sale("pos-again", shift, "WATER 1 10000");   // the receipt's name is enough
-        answers = this.<Integer>atOnce(10, () -> in("pos-again").body(text(keyless)).post("/api/doc/PosSale?submit=true").statusCode());
+        Map<String, Object> keyless = sale("sale-again", shift, "WATER 1 10000");   // the receipt's name is enough
+        answers = this.<Integer>atOnce(10, () -> in("sale-again").body(text(keyless)).post("/api/doc/PosSale?submit=true").statusCode());
         assertEquals(1, answers.stream().filter(s -> s == 201).count(), answers.toString());
         assertEquals(9, answers.stream().filter(s -> s == 422).count(), answers.toString());
-        assertEquals("97 420334", inStock("pos-again", "WATER", "W1"));
-        TenantContext.run("pos-again", () -> assertEquals(3, store.find("PosSaleCost", Map.of("shift", shift), 10).size()));
+        assertEquals("97 420334", inStock("sale-again", "WATER", "W1"));
+        TenantContext.run("sale-again", () -> assertEquals(3, store.find("PosSaleCost", Map.of("shift", shift), 10).size()));
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-number/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-number/cashier")
     @SuppressWarnings("unchecked")
     void aReceiptNumberIsUsedOnce() throws Exception {
-        cafe("pos-number");
-        String shift = shift("pos-number", "K1", AN);
-        Map<String, Object> first = sale("pos-number", shift, "WATER 1 10000");
-        Map<String, Object> second = sale("pos-number", shift, "LATTE 1 45000");   // nothing in common that one could wait for
+        cafe("sale-number");
+        String shift = shift("sale-number", "K1", AN);
+        Map<String, Object> first = sale("sale-number", shift, "WATER 1 10000");
+        Map<String, Object> second = sale("sale-number", shift, "LATTE 1 45000");   // nothing in common that one could wait for
         second.put("receipt_number", first.get("receipt_number"));
-        List<Response> answers = this.<Response>atOnce(1, () -> send("pos-number", first), () -> send("pos-number", second));
+        List<Response> answers = this.<Response>atOnce(1, () -> send("sale-number", first), () -> send("sale-number", second));
         assertEquals(List.of(201, 422), answers.stream().map(Response::statusCode).sorted().toList());
         answers.stream().filter(r -> r.statusCode() == 422).forEach(r -> r.then().body("details.code", contains("pos.sale.receipt-number-taken")));
-        TenantContext.run("pos-number", () -> assertEquals(1, store.find("PosSale", Map.of("receipt_number", (String) first.get("receipt_number")), 10).size()));
+        TenantContext.run("sale-number", () -> assertEquals(1, store.find("PosSale", Map.of("receipt_number", (String) first.get("receipt_number")), 10).size()));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-draft2/cashier")
+    @SuppressWarnings("unchecked")
+    void aDraftSubmittedSeveralTimesAtOnceCountsOnceAndSaysSo() throws Exception {
+        cafe("sale-draft2");
+        String shift = shift("sale-draft2", "K1", AN);
+        for (int round = 0; round < 3; round++) {
+            Map<String, Object> sale = sale("sale-draft2", shift, "WATER 1 10000");
+            in("sale-draft2").body(text(sale)).post("/api/doc/PosSale").then().statusCode(201);
+            List<Response> answers = this.<Response>atOnce(6, () -> in("sale-draft2").post("/api/doc/PosSale/" + sale.get("receipt_id") + "/submit"));
+            assertEquals(1, answers.stream().filter(a -> a.statusCode() == 200).count());
+            for (Response a : answers) {
+                if (a.statusCode() == 200) continue;
+                assertEquals(422, a.statusCode());
+                List<String> codes = a.path("details.code");   // the second one is the kernel's, to whoever came after it was done
+                assertTrue(List.of("pos.sale.already-submitted", "doc.submitted-immutable").contains(codes.getFirst()), a.asString());
+            }
+        }
+        assertEquals("97 420334", inStock("sale-draft2", "WATER", "W1"));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = {"/tenants/sale-broken/cashier", "/tenants/sale-broken/admin"})
+    void aSaleThatOnlyARepairOfTheSystemCanSaveIsNotSentForever() {
+        cafe("sale-broken");
+        String shift = shift("sale-broken", "K1", AN);
+        given().header("X-Astra-Tenant", "sale-broken").contentType("text/plain").body("fields: { add: [ { name: shelf, type: Data, required: true } ] }")
+                .put("/api/overlay/PosSaleCost").then().statusCode(200);
+        Map<String, Object> sale = sale("sale-broken", shift, "WATER 1 10000");
+        Response answer = send("sale-broken", sale);
+        answer.then().statusCode(422).header("Retry-After", nullValue()).body("details.code", contains("pos.sale.not-saved"));
+        for (String secret : List.of("shelf", "ost", "WATER")) assertFalse(answer.asString().contains(secret), answer.asString());
+        assertEquals("100 433333", inStock("sale-broken", "WATER", "W1"));
+        assertTrue(TenantContext.call("sale-broken", () -> store.get("PosSale", (String) sale.get("receipt_id"))).isEmpty());
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-counter/store-manager")
+    void aNewShiftCountsOnFromTheReceiptsOfTheDay() {
+        cafe("sale-counter");
+        String first = shift("sale-counter", "K1", BINH);
+        assertEquals("1", plain(firstCounter("sale-counter", first)));
+        for (int counter : new int[] {12, 10_007, 9_999}) {   // the highest is neither the last to arrive nor the last as text
+            Map<String, Object> sale = numbered("sale-counter", first, counter);
+            TenantContext.run("sale-counter", () -> store.submit("PosSale", store.insert("PosSale", sale, BINH).name()));
+        }
+        String other = shift("sale-counter", "K2", AN);
+        assertEquals("1", plain(firstCounter("sale-counter", other)));   // every register counts for itself
+        TenantContext.run("sale-counter", () -> tx.inTenantTx(conn -> { close(first); return null; }));
+
+        Map<String, Object> asked = new HashMap<>(opening("K1"));
+        asked.put("first_counter", 1);
+        in("sale-counter").body(text(asked)).post("/api/doc/PosShift").then().statusCode(422).body("details.code", contains("doctype.field.read-only"));
+        String second = in("sale-counter").body(text(opening("K1"))).post("/api/doc/PosShift").then().statusCode(201)   // another cashier, and an empty tablet
+                .body("data.first_counter", equalTo(10_008)).extract().path("name");
+        sold("sale-counter", numbered("sale-counter", second, 10_008));
+        refused("sale-counter", numbered("sale-counter", second, 12), "pos.sale.receipt-number-taken receipt_number");
+
+        sold("sale-counter", numbered("sale-counter", second, 999_999_999));
+        TenantContext.run("sale-counter", () -> tx.inTenantTx(conn -> { close(second); return null; }));
+        in("sale-counter").body(text(opening("K1"))).post("/api/doc/PosShift").then().statusCode(422).body("details.code", contains("pos.shift.receipt-numbers-used-up"));
+    }
+
+    private Object firstCounter(String tenant, String shift) {
+        return TenantContext.call(tenant, () -> store.get("PosShift", shift)).orElseThrow().get("first_counter");
+    }
+
+    private Map<String, Object> numbered(String tenant, String shift, int counter) {
+        Map<String, Object> sale = sale(tenant, shift, "WATER 1 10000");
+        sale.put("receipt_number", ((String) sale.get("receipt_number")).replaceFirst("\\d+$", "%04d".formatted(counter)));
+        return sale;
     }
 
     // --- Returns ---
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-return/store-manager")
+    @TestSecurity(user = AN, roles = "/tenants/sale-return/store-manager")
     void returnsGiveBackExactlyWhatWasSoldToTheLastDong() {
-        cafe("pos-return");
-        String shift = shift("pos-return", "K1", AN);
-        Map<String, Object> sale = sale("pos-return", shift, "WATER 3 10000");
+        cafe("sale-return");
+        String shift = shift("sale-return", "K1", AN);
+        Map<String, Object> sale = sale("sale-return", shift, "WATER 3 10000");
         sale.put("lines", List.of(Map.of("item", "WATER", "quantity", 3, "unit_price", 10_000, "discount", 5_000, "net", 25_000, "tax_rate", 8, "tax", 1_852)));
         sale.put("total", 25_000);
         sale.put("payments", List.of(cash(25_000)));
-        Document original = sold("pos-return", sale);
-        assertEquals("97 420333", inStock("pos-return", "WATER", "W1"));   // 3 of 100 worth 433333 left at 13000
+        Document original = sold("sale-return", sale);
+        assertEquals("97 420333", inStock("sale-return", "WATER", "W1"));   // 3 of 100 worth 433333 left at 13000
         // Another purchase changes what a bottle costs today, not what these three cost
-        TenantContext.run("pos-return", () -> stock.post("Test", "DEARER", clock.today(), List.of(received("WATER", "W1", "3", "BOTTLE", "9000"))));
+        TenantContext.run("sale-return", () -> stock.post("Test", "DEARER", clock.today(), List.of(received("WATER", "W1", "3", "BOTTLE", "9000"))));
 
-        refused("pos-return", giveBack("pos-return", shift, original, 0, 1, 8_334, null), "pos.payment.total-differs payments");
+        refused("sale-return", giveBack("sale-return", shift, original, 0, 1, 8_334, null), "pos.payment.total-differs payments");
         long[] money = {8_333, 8_333, 8_334};
         List<String> back = new ArrayList<>();
         long tax = 0;
         for (long refund : money) {
-            Map<String, Object> r = giveBack("pos-return", shift, original, 0, 1, refund, null);
-            Document saved = sold("pos-return", r);
+            Map<String, Object> r = giveBack("sale-return", shift, original, 0, 1, refund, null);
+            Document saved = sold("sale-return", r);
             assertEquals(plain(refund), plain(saved.get("total")));
             assertEquals("true", saved.rows("lines").getFirst().getString("restock"));   // a bottle goes back on the shelf
             assertEquals(plain(10_000 - refund), plain(saved.get("discount")));
             tax += Long.parseLong(plain(saved.get("tax")));
-            back.addAll(rows(cost("pos-return", r)));
+            back.addAll(rows(cost("sale-return", r)));
         }
         assertEquals(1_852, tax);
         assertEquals(List.of("WATER 1 4333 152", "WATER 1 4333 152", "WATER 1 4334 152"), back);
-        assertEquals("103 460333", inStock("pos-return", "WATER", "W1"));   // 420333 + 27000 + 13000
-        refused("pos-return", giveBack("pos-return", shift, original, 0, 1, 1, null), "pos.return.too-many-pieces lines[0].quantity");
-        for (String url : List.of("/cancel", "/amend")) in("pos-return").post("/api/doc/PosSale/" + original.name() + url).then().statusCode(not(equalTo(200)));
-        TenantContext.run("pos-return", () -> assertEquals("pos.sale.no-cancel",
+        assertEquals("103 460333", inStock("sale-return", "WATER", "W1"));   // 420333 + 27000 + 13000
+        refused("sale-return", giveBack("sale-return", shift, original, 0, 1, 1, null), "pos.return.too-many-pieces lines[0].quantity");
+        for (String url : List.of("/cancel", "/amend")) in("sale-return").post("/api/doc/PosSale/" + original.name() + url).then().statusCode(not(equalTo(200)));
+        TenantContext.run("sale-return", () -> assertEquals("pos.sale.no-cancel",
                 assertThrows(DocValidationException.class, () -> store.cancel("PosSale", original.name())).messages().getFirst().code()));
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-restock/store-manager")
+    @TestSecurity(user = AN, roles = "/tenants/sale-restock/store-manager")
     void aMadeDrinkIsNotRestockedUnlessSomebodySaysSo() {
-        cafe("pos-restock");
-        String shift = shift("pos-restock", "K1", AN);
-        Document original = sold("pos-restock", sale("pos-restock", shift, "LATTE 3 45000", "WATER 2 10000"));
-        assertEquals("99.4 2982000", inStock("pos-restock", "MILK", "W1"));
-        Map<String, Object> plain = giveBack("pos-restock", shift, original, 0, 1, 45_000, null);
-        assertEquals("false", sold("pos-restock", plain).rows("lines").getFirst().getString("restock"));
-        assertEquals(List.of(), rows(cost("pos-restock", plain)));
-        assertEquals("99.4 2982000", inStock("pos-restock", "MILK", "W1"));
+        cafe("sale-restock");
+        String shift = shift("sale-restock", "K1", AN);
+        Document original = sold("sale-restock", sale("sale-restock", shift, "LATTE 3 45000", "WATER 2 10000"));
+        assertEquals("99.4 2982000", inStock("sale-restock", "MILK", "W1"));
+        Map<String, Object> plain = giveBack("sale-restock", shift, original, 0, 1, 45_000, null);
+        assertEquals("false", sold("sale-restock", plain).rows("lines").getFirst().getString("restock"));
+        assertEquals(List.of(), rows(cost("sale-restock", plain)));
+        assertEquals("99.4 2982000", inStock("sale-restock", "MILK", "W1"));
 
         // Two rows for one line: one drink was never made, the other was
-        Map<String, Object> both = giveBack("pos-restock", shift, original, 0, 1, 90_000, true);
+        Map<String, Object> both = giveBack("sale-restock", shift, original, 0, 1, 90_000, true);
         String line = original.rows("lines").getFirst().id();
         both.put("lines", List.of(Map.of("item", "LATTE", "original_line", line, "quantity", 1, "restock", true), Map.of("item", "LATTE", "original_line", line, "quantity", 1)));
-        sold("pos-restock", both);
-        assertEquals("99.6 2988000", inStock("pos-restock", "MILK", "W1"));
-        Map<String, Object> again = giveBack("pos-restock", shift, original, 1, 1, 10_000, false);   // the bottle broke
-        sold("pos-restock", again);
-        assertEquals(List.of(), rows(cost("pos-restock", again)));
+        sold("sale-restock", both);
+        assertEquals("99.6 2988000", inStock("sale-restock", "MILK", "W1"));
+        Map<String, Object> again = giveBack("sale-restock", shift, original, 1, 1, 10_000, false);   // the bottle broke
+        sold("sale-restock", again);
+        assertEquals(List.of(), rows(cost("sale-restock", again)));
 
-        Map<String, Object> wrongItem = giveBack("pos-restock", shift, original, 1, 1, 10_000, null);
+        Map<String, Object> wrongItem = giveBack("sale-restock", shift, original, 1, 1, 10_000, null);
         wrongItem.put("lines", List.of(Map.of("item", "WATER", "original_line", line, "quantity", 1)));
-        refused("pos-restock", wrongItem, "pos.return.line-unknown lines[0].original_line");
-        refused("pos-restock", giveBack("pos-restock", shift, saved("pos-restock", again), 0, 1, 10_000, null), "pos.return.not-a-sale original");   // a return of a return
-        Map<String, Object> notAReturn = sale("pos-restock", shift, "WATER 1 10000");
+        refused("sale-restock", wrongItem, "pos.return.line-unknown lines[0].original_line");
+        refused("sale-restock", giveBack("sale-restock", shift, saved("sale-restock", again), 0, 1, 10_000, null), "pos.return.not-a-sale original");   // a return of a return
+        Map<String, Object> notAReturn = sale("sale-restock", shift, "WATER 1 10000");
         notAReturn.put("original", original.name());
-        refused("pos-restock", notAReturn, "pos.sale.only-for-returns original");
+        refused("sale-restock", notAReturn, "pos.sale.only-for-returns original");
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-draft/store-manager")
+    @TestSecurity(user = AN, roles = "/tenants/sale-draft/store-manager")
     void aDraftShowsWhatAReturnWillPay() {
-        cafe("pos-draft");
-        String shift = shift("pos-draft", "K1", BINH);   // the cashier's drawer pays, the manager decides
-        Map<String, Object> sale = sale("pos-draft", shift, "WATER 2 10000");
-        Document original = TenantContext.call("pos-draft", () -> store.submit("PosSale", store.insert("PosSale", sale, BINH).name())).orElseThrow();
-        refused("pos-draft", sale("pos-draft", shift, "WATER 1 10000"), "pos.sale.not-your-shift shift");   // selling there is not a manager's either
-        Map<String, Object> r = giveBack("pos-draft", shift, original, 0, 2, 0, null);
+        cafe("sale-draft");
+        String shift = shift("sale-draft", "K1", BINH);   // the cashier's drawer pays, the manager decides
+        Map<String, Object> sale = sale("sale-draft", shift, "WATER 2 10000");
+        Document original = TenantContext.call("sale-draft", () -> store.submit("PosSale", store.insert("PosSale", sale, BINH).name())).orElseThrow();
+        refused("sale-draft", sale("sale-draft", shift, "WATER 1 10000"), "pos.sale.not-your-shift shift");   // selling there is not a manager's either
+        Map<String, Object> r = giveBack("sale-draft", shift, original, 0, 2, 0, null);
         String url = "/api/doc/PosSale";
-        in("pos-draft").body(text(r)).post(url).then().statusCode(201).body("docstatus", equalTo(0)).body("data.total", equalTo(20_000)).body("data.lines[0].net", equalTo(20_000));
-        assertEquals("98 424666", inStock("pos-draft", "WATER", "W1"));
-        in("pos-draft").body(text(Map.of("payments", List.of(cash(20_000))))).put(url + "/" + r.get("receipt_id")).then().statusCode(200);
-        in("pos-draft").post(url + "/" + r.get("receipt_id") + "/submit").then().statusCode(200).body("docstatus", equalTo(1)).body("owner", equalTo(AN));
-        assertEquals("100 433333", inStock("pos-draft", "WATER", "W1"));
+        in("sale-draft").body(text(r)).post(url).then().statusCode(201).body("docstatus", equalTo(0)).body("data.total", equalTo(20_000)).body("data.lines[0].net", equalTo(20_000));
+        assertEquals("98 424666", inStock("sale-draft", "WATER", "W1"));
+        in("sale-draft").body(text(Map.of("payments", List.of(cash(20_000))))).put(url + "/" + r.get("receipt_id")).then().statusCode(200);
+        in("sale-draft").post(url + "/" + r.get("receipt_id") + "/submit").then().statusCode(200).body("docstatus", equalTo(1)).body("owner", equalTo(AN));
+        assertEquals("100 433333", inStock("sale-draft", "WATER", "W1"));
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-race/store-manager")
+    @TestSecurity(user = AN, roles = "/tenants/sale-race/store-manager")
     @SuppressWarnings("unchecked")
     void twoReturnsOfOneLineAtOnceDoNotRefundItTwice() throws Exception {
-        cafe("pos-race");
-        String shift = shift("pos-race", "K1", AN);
+        cafe("sale-race");
+        String shift = shift("sale-race", "K1", AN);
         for (int round = 0; round < 5; round++) {
-            Document original = sold("pos-race", sale("pos-race", shift, "WATER 1 10000"));
-            Map<String, Object> one = giveBack("pos-race", shift, original, 0, 1, 10_000, null);
-            Map<String, Object> two = giveBack("pos-race", shift, original, 0, 1, 10_000, null);
-            List<Response> answers = this.<Response>atOnce(1, () -> send("pos-race", one), () -> send("pos-race", two));
+            Document original = sold("sale-race", sale("sale-race", shift, "WATER 1 10000"));
+            Map<String, Object> one = giveBack("sale-race", shift, original, 0, 1, 10_000, null);
+            Map<String, Object> two = giveBack("sale-race", shift, original, 0, 1, 10_000, null);
+            List<Response> answers = this.<Response>atOnce(1, () -> send("sale-race", one), () -> send("sale-race", two));
             assertEquals(List.of(201, 422), answers.stream().map(Response::statusCode).sorted().toList());
             answers.stream().filter(a -> a.statusCode() == 422).forEach(a -> a.then().body("details.code", contains("pos.return.too-many-pieces")));
         }
-        assertEquals("100 433333", inStock("pos-race", "WATER", "W1"));
+        assertEquals("100 433333", inStock("sale-race", "WATER", "W1"));
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-reval/store-manager")
+    @TestSecurity(user = AN, roles = "/tenants/sale-unstocked/store-manager")
+    void whatIsNoLongerStockedDoesNotKeepTheOtherGoodsOut() {
+        cafe("sale-unstocked");
+        TenantContext.run("sale-unstocked", () -> {
+            item("JUICE", "BOTTLE", true, 15_000, null);
+            stock.post("Test", "JUICE", clock.today(), List.of(received("JUICE", "W1", "1", "BOTTLE", "8000")));
+        });
+        String shift = shift("sale-unstocked", "K1", AN);
+        Document original = sold("sale-unstocked", sale("sale-unstocked", shift, "JUICE 1 15000", "WATER 2 10000"));
+        TenantContext.run("sale-unstocked", () -> store.update("Item", "JUICE", Map.of("stocked", false)));   // the last one is sold
+        Map<String, Object> r = giveBack("sale-unstocked", shift, original, 0, 1, 35_000, true);
+        r.put("lines", List.of(Map.of("item", "JUICE", "original_line", original.rows("lines").get(0).id(), "quantity", 1, "restock", true),
+                Map.of("item", "WATER", "original_line", original.rows("lines").get(1).id(), "quantity", 2)));
+        sold("sale-unstocked", r);
+        Document cost = cost("sale-unstocked", r);
+        assertEquals("Incomplete", cost.getString("stock_check"));
+        assertEquals(List.of("JUICE NotStocked 1 BOTTLE"), gaps(cost));
+        assertEquals(List.of("WATER 2 8667 152"), rows(cost));
+        assertEquals("100 433333", inStock("sale-unstocked", "WATER", "W1"));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-reval/store-manager")
     void aReturnIntoAShortageWritesDownTheRevaluation() {
-        cafe("pos-reval");
-        String shift = shift("pos-reval", "K1", AN);
-        Map<String, Balance> before = balances("pos-reval", "W1");
-        Document original = sold("pos-reval", sale("pos-reval", shift, "WATER 90 10000"));   // at 4333 and a third
-        sold("pos-reval", sale("pos-reval", shift, "WATER 40 10000"));   // 30 short, taken at the last rate
-        TenantContext.run("pos-reval", () -> stock.post("Test", "DEARER", clock.today(), List.of(received("WATER", "W1", "10", "BOTTLE", "9000"))));
-        Balance dearer = TenantContext.call("pos-reval", () -> stock.balance("WATER", "W1"));
-        Map<String, Object> r = giveBack("pos-reval", shift, original, 0, 45, 450_000, null);
-        sold("pos-reval", r);
-        List<String> rows = rows(cost("pos-reval", r));
-        assertEquals("WATER 45 195000 152", rows.getFirst());
-        Balance after = TenantContext.call("pos-reval", () -> stock.balance("WATER", "W1"));
-        BigDecimal written = cost("pos-reval", r).rows("rows").stream().map(x -> new BigDecimal(x.getString("value"))).reduce(BigDecimal.ZERO, BigDecimal::add);
+        cafe("sale-reval");
+        String shift = shift("sale-reval", "K1", AN);
+        Map<String, Balance> before = balances("sale-reval", "W1");
+        Document original = sold("sale-reval", sale("sale-reval", shift, "WATER 90 10000"));   // at 4333 and a third
+        TenantContext.run("sale-reval", () -> stock.post("Test", "DEARER", clock.today(), List.of(received("WATER", "W1", "10", "BOTTLE", "9000"))));
+        sold("sale-reval", sale("sale-reval", shift, "WATER 40 10000"));   // 20 short, taken at 9000
+        assertEquals("-20 -180000", inStock("sale-reval", "WATER", "W1"));
+        Balance dearer = TenantContext.call("sale-reval", () -> stock.balance("WATER", "W1"));
+        Map<String, Object> r = giveBack("sale-reval", shift, original, 0, 45, 450_000, null);
+        sold("sale-reval", r);
+        // 20 of the 45 settle the shortage, and cost 86667 instead of 180000
+        assertEquals(List.of("WATER 45 195000 152", "revaluation WATER 0 93333 152"), rows(cost("sale-reval", r)));
+        Balance after = TenantContext.call("sale-reval", () -> stock.balance("WATER", "W1"));
+        BigDecimal written = cost("sale-reval", r).rows("rows").stream().map(x -> new BigDecimal(x.getString("value"))).reduce(BigDecimal.ZERO, BigDecimal::add);
         assertEquals(plain(after.value().subtract(dearer.value())), plain(written));
-        assertEquals(before.keySet(), balances("pos-reval", "W1").keySet());
+        assertEquals(before.keySet(), balances("sale-reval", "W1").keySet());
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-norefund/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-norefund/cashier")
     void aCashierCannotTakeGoodsBack() {
-        cafe("pos-norefund");
-        String shift = shift("pos-norefund", "K1", AN);
-        Document original = sold("pos-norefund", sale("pos-norefund", shift, "WATER 1 10000"));
-        Map<String, Object> r = giveBack("pos-norefund", shift, original, 0, 1, 10_000, null);
-        send("pos-norefund", r).then().statusCode(403).body("code", equalTo("pos.return.not-allowed"));
-        in("pos-norefund").body(text(r)).post("/api/doc/PosSale").then().statusCode(403);   // nor write a draft
-        mcp("pos-norefund", "create_document", "{\"doctype\":\"PosSale\",\"data\":" + text(r) + "}").body("result.isError", equalTo(true))
+        cafe("sale-norefund");
+        String shift = shift("sale-norefund", "K1", AN);
+        Document original = sold("sale-norefund", sale("sale-norefund", shift, "WATER 1 10000"));
+        Map<String, Object> r = giveBack("sale-norefund", shift, original, 0, 1, 10_000, null);
+        send("sale-norefund", r).then().statusCode(403).body("code", equalTo("pos.return.not-allowed"));
+        in("sale-norefund").body(text(r)).post("/api/doc/PosSale").then().statusCode(403);   // nor write a draft
+        mcp("sale-norefund", "create_document", "{\"doctype\":\"PosSale\",\"data\":" + text(r) + "}").body("result.isError", equalTo(true))
                 .body("result.structuredContent.code", equalTo("pos.return.not-allowed"));
         // One that somebody else drafted is not theirs to see, and submitting it is refused in the hook as well
-        in("pos-norefund").post("/api/doc/PosSale/" + original.name() + "/cancel").then().statusCode(403);
-        assertEquals("99 429000", inStock("pos-norefund", "WATER", "W1"));
+        in("sale-norefund").post("/api/doc/PosSale/" + original.name() + "/cancel").then().statusCode(403);
+        assertEquals("99 429000", inStock("sale-norefund", "WATER", "W1"));
     }
 
     // --- Who sees what ---
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-own/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-own/cashier")
     void aCashierReadsTheirOwnSalesAndNoCosts() {
-        cafe("pos-own");
-        String own = shift("pos-own", "K1", AN);
-        String theirs = shift("pos-own", "K2", BINH);
-        Map<String, Object> mine = sale("pos-own", own, "LATTE 1 45000");
-        sold("pos-own", mine);
-        Map<String, Object> other = sale("pos-own", theirs, "LATTE 1 45000");
-        TenantContext.run("pos-own", () -> store.submit("PosSale", store.insert("PosSale", other, BINH).name()));
-        in("pos-own").get("/api/doc/PosSale").then().statusCode(200).body("name", contains(mine.get("receipt_id")));
-        in("pos-own").get("/api/doc/PosSale/" + other.get("receipt_id")).then().statusCode(404);
-        in("pos-own").get("/api/doc/PosShift").then().statusCode(200).body("name", contains(own));
-        in("pos-own").get("/api/doc/PosShift/" + theirs).then().statusCode(404);
-        in("pos-own").get("/api/doc/PosSaleCost").then().statusCode(403);
-        in("pos-own").get("/api/doc/PosSaleCost/" + mine.get("receipt_number")).then().statusCode(403);
-        in("pos-own").body("{}").post("/api/doc/PosSaleCost").then().statusCode(403);
-        in("pos-own").get("/api/stock/balances").then().statusCode(403);
+        cafe("sale-own");
+        String own = shift("sale-own", "K1", AN);
+        String theirs = shift("sale-own", "K2", BINH);
+        Map<String, Object> mine = sale("sale-own", own, "LATTE 1 45000");
+        sold("sale-own", mine);
+        Map<String, Object> other = sale("sale-own", theirs, "LATTE 1 45000");
+        TenantContext.run("sale-own", () -> store.submit("PosSale", store.insert("PosSale", other, BINH).name()));
+        in("sale-own").get("/api/doc/PosSale").then().statusCode(200).body("name", contains(mine.get("receipt_id")));
+        in("sale-own").get("/api/doc/PosSale/" + other.get("receipt_id")).then().statusCode(404);
+        in("sale-own").get("/api/doc/PosShift").then().statusCode(200).body("name", contains(own));
+        in("sale-own").get("/api/doc/PosShift/" + theirs).then().statusCode(404);
+        in("sale-own").get("/api/doc/PosSaleCost").then().statusCode(403);
+        in("sale-own").get("/api/doc/PosSaleCost/" + mine.get("receipt_number")).then().statusCode(403);
+        in("sale-own").body("{}").post("/api/doc/PosSaleCost").then().statusCode(403);
+        in("sale-own").get("/api/stock/balances").then().statusCode(403);
 
-        mcp("pos-own", "search_documents", "{\"doctype\":\"PosSale\"}").body("result.structuredContent.items", hasSize(1));
-        mcp("pos-own", "get_document", "{\"doctype\":\"PosSale\",\"name\":\"" + other.get("receipt_id") + "\"}").body("result.isError", equalTo(true));
+        mcp("sale-own", "search_documents", "{\"doctype\":\"PosSale\"}").body("result.structuredContent.items", hasSize(1));
+        mcp("sale-own", "get_document", "{\"doctype\":\"PosSale\",\"name\":\"" + other.get("receipt_id") + "\"}").body("result.isError", equalTo(true));
         for (String call : List.of("search_documents {\"doctype\":\"PosSaleCost\"}", "get_document {\"doctype\":\"PosSaleCost\",\"name\":\"" + mine.get("receipt_number") + "\"}")) {
-            mcp("pos-own", call.split(" ")[0], call.split(" ")[1]).body("result.isError", equalTo(true)).body("result.structuredContent.code", equalTo("permission.read"));
+            mcp("sale-own", call.split(" ")[0], call.split(" ")[1]).body("result.isError", equalTo(true)).body("result.structuredContent.code", equalTo("permission.read"));
         }
-        mcp("pos-own", "list_doctypes", "{}").body("result.structuredContent.items.name", hasItem("PosSale")).body("result.structuredContent.items.name", not(hasItem("PosSaleCost")));
+        mcp("sale-own", "list_doctypes", "{}").body("result.structuredContent.items.name", hasItem("PosSale")).body("result.structuredContent.items.name", not(hasItem("PosSaleCost")));
     }
 
     @Test
-    @TestSecurity(user = "u-books", roles = "/tenants/pos-books/accountant")
+    @TestSecurity(user = "u-books", roles = "/tenants/sale-books/accountant")
     void anAccountantReadsEverythingAndWritesNothing() {
-        cafe("pos-books");
-        String shift = shift("pos-books", "K1", AN);
-        Map<String, Object> sale = sale("pos-books", shift, "LATTE 1 45000");
-        TenantContext.run("pos-books", () -> store.submit("PosSale", store.insert("PosSale", sale, AN).name()));
+        cafe("sale-books");
+        String shift = shift("sale-books", "K1", AN);
+        Map<String, Object> sale = sale("sale-books", shift, "LATTE 1 45000");
+        TenantContext.run("sale-books", () -> store.submit("PosSale", store.insert("PosSale", sale, AN).name()));
         for (String doctype : List.of("PosRegister", "PosShift", "PosSale", "PosSaleCost")) {
-            in("pos-books").get("/api/doc/" + doctype).then().statusCode(200).body("size()", equalTo(doctype.equals("PosRegister") ? 3 : 1));
-            in("pos-books").body("{}").post("/api/doc/" + doctype).then().statusCode(403);
+            in("sale-books").get("/api/doc/" + doctype).then().statusCode(200).body("size()", equalTo(doctype.equals("PosRegister") ? 3 : 1));
+            in("sale-books").body("{}").post("/api/doc/" + doctype).then().statusCode(403);
         }
-        in("pos-books").queryParam("stock_check", "Refused").get("/api/doc/PosSaleCost").then().statusCode(200).body("size()", equalTo(0));
+        in("sale-books").queryParam("stock_check", "Refused").get("/api/doc/PosSaleCost").then().statusCode(200).body("size()", equalTo(0));
     }
 
     @Test
-    @TestSecurity(user = "u-bot", roles = "/tenants/pos-bot/release-bot")
+    @TestSecurity(user = "u-bot", roles = "/tenants/sale-bot/release-bot")
     void theReleaseBotWritesNothing() {
-        cafe("pos-bot");
+        cafe("sale-bot");
         for (String doctype : List.of("PosRegister", "PosShift", "PosSale", "PosSaleCost")) {
-            in("pos-bot").body("{}").post("/api/doc/" + doctype).then().statusCode(403);
-            mcp("pos-bot", "create_document", "{\"doctype\":\"" + doctype + "\",\"data\":{}}").body("result.isError", equalTo(true))
+            in("sale-bot").body("{}").post("/api/doc/" + doctype).then().statusCode(403);
+            mcp("sale-bot", "create_document", "{\"doctype\":\"" + doctype + "\",\"data\":{}}").body("result.isError", equalTo(true))
                     .body("result.structuredContent.code", equalTo("permission.create"));
         }
     }
 
     @Test
-    @TestSecurity(user = AN, roles = {"/tenants/pos-ta/store-manager", "/tenants/pos-tb/store-manager"})
+    @TestSecurity(user = AN, roles = {"/tenants/sale-ta/store-manager", "/tenants/sale-tb/store-manager"})
     void anotherTenantSeesNothing() {
-        cafe("pos-ta");
-        cafe("pos-tb");
-        String shiftA = shift("pos-ta", "K1", AN);
-        Map<String, Object> sale = sale("pos-ta", shiftA, "WATER 1 10000");
-        Document original = sold("pos-ta", sale);
-        for (String doctype : List.of("PosShift", "PosSale", "PosSaleCost")) in("pos-tb").get("/api/doc/" + doctype).then().statusCode(200).body("size()", equalTo(0));
-        in("pos-tb").get("/api/doc/PosSale/" + original.name()).then().statusCode(404);
-        in("pos-tb").get("/api/doc/PosSaleCost/" + sale.get("receipt_number")).then().statusCode(404);
-        int rows = TenantContext.call("pos-tb", () -> tx.inTenantTx(conn -> {
+        cafe("sale-ta");
+        cafe("sale-tb");
+        String shiftA = shift("sale-ta", "K1", AN);
+        Map<String, Object> sale = sale("sale-ta", shiftA, "WATER 1 10000");
+        Document original = sold("sale-ta", sale);
+        for (String doctype : List.of("PosShift", "PosSale", "PosSaleCost")) in("sale-tb").get("/api/doc/" + doctype).then().statusCode(200).body("size()", equalTo(0));
+        in("sale-tb").get("/api/doc/PosSale/" + original.name()).then().statusCode(404);
+        in("sale-tb").get("/api/doc/PosSaleCost/" + sale.get("receipt_number")).then().statusCode(404);
+        int rows = TenantContext.call("sale-tb", () -> tx.inTenantTx(conn -> {
             try (var rs = conn.createStatement().executeQuery("SELECT count(*) FROM astra_doc WHERE doctype IN ('PosShift', 'PosSale', 'PosSaleCost')")) {
                 rs.next();
                 return rs.getInt(1);
             }
         }));
         assertEquals(0, rows);
-        String shiftB = shift("pos-tb", "K1", AN);   // the same register, number and receipt are free there
-        refused("pos-tb", giveBack("pos-tb", shiftB, original, 0, 1, 10_000, null), "pos.return.not-a-sale original");
+        String shiftB = shift("sale-tb", "K1", AN);   // the same register, number and receipt are free there
+        refused("sale-tb", giveBack("sale-tb", shiftB, original, 0, 1, 10_000, null), "pos.return.not-a-sale original");
         sale.put("shift", shiftB);
-        sold("pos-tb", sale);
-        assertEquals("99 429000", inStock("pos-ta", "WATER", "W1"));
-        assertEquals("99 429000", inStock("pos-tb", "WATER", "W1"));
+        sold("sale-tb", sale);
+        assertEquals("99 429000", inStock("sale-ta", "WATER", "W1"));
+        assertEquals("99 429000", inStock("sale-tb", "WATER", "W1"));
     }
 
     // --- Many at once ---
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-two/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-two/cashier")
     void twoRegistersSellTheSameItemsAtOnce() throws Exception {
-        cafe("pos-two");
-        Map<String, Balance> before = balances("pos-two", "W1");
-        String one = shift("pos-two", "K1", AN);
-        String two = shift("pos-two", "K2", AN);
+        cafe("sale-two");
+        Map<String, Balance> before = balances("sale-two", "W1");
+        String one = shift("sale-two", "K1", AN);
+        String two = shift("sale-two", "K2", AN);
         List<Callable<Integer>> work = new ArrayList<>();
         for (int i = 0; i < 15; i++) {   // the same items, listed in opposite orders
-            Map<String, Object> a = sale("pos-two", one, "WATER 1 10000", "LATTE 1 45000");
-            Map<String, Object> b = sale("pos-two", two, "LATTE 1 45000", "WATER 1 10000");
-            work.add(() -> send("pos-two", a).statusCode());
-            work.add(() -> send("pos-two", b).statusCode());
+            Map<String, Object> a = sale("sale-two", one, "WATER 1 10000", "LATTE 1 45000");
+            Map<String, Object> b = sale("sale-two", two, "LATTE 1 45000", "WATER 1 10000");
+            work.add(() -> send("sale-two", a).statusCode());
+            work.add(() -> send("sale-two", b).statusCode());
         }
         try (ExecutorService pool = Executors.newFixedThreadPool(10)) {
             for (Future<Integer> f : pool.invokeAll(work)) assertEquals(201, f.get());
         }
-        assertTrue(inStock("pos-two", "WATER", "W1").startsWith("70 "));
-        assertTrue(inStock("pos-two", "MILK", "W1").startsWith("94 "));
-        assertCostsEqualStock("pos-two", "W1", "152", before);
+        assertTrue(inStock("sale-two", "WATER", "W1").startsWith("70 "));
+        assertTrue(inStock("sale-two", "MILK", "W1").startsWith("94 "));
+        assertCostsEqualStock("sale-two", "W1", "152", before);
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-close/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-account/cashier")
+    void aSaleWaitsForAChangeOfItsInventoryAccount() throws Exception {
+        cafe("sale-account");
+        TenantContext.run("sale-account", () -> {
+            store.insert("Warehouse", Map.of("code", "W3", "title", "Holds nothing, so its account can still change"), "fixture");
+            register("K4", "S1", "W3");
+        });
+        String shift = shift("sale-account", "K4", AN);
+        Map<String, Object> sale = sale("sale-account", shift, "WATER 1 10000");
+        CountDownLatch changed = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<?> accountant = pool.submit(() -> TenantContext.run("sale-account", () -> tx.inTenantTx(conn -> {
+                store.update("InventoryAccounts", "inventory-accounts", Map.of("warehouses",
+                        List.of(Map.of("warehouse", "W2", "inventory_account", "156"), Map.of("warehouse", "W3", "inventory_account", "156"))));
+                changed.countDown();
+                assertTrue(commit.await(30, TimeUnit.SECONDS));
+                return null;
+            })));
+            try {
+                assertTrue(changed.await(30, TimeUnit.SECONDS));
+                Future<Response> waiting = pool.submit(() -> send("sale-account", sale));
+                assertThrows(TimeoutException.class, () -> waiting.get(1, TimeUnit.SECONDS));
+                commit.countDown();
+                accountant.get(30, TimeUnit.SECONDS);
+                waiting.get(30, TimeUnit.SECONDS).then().statusCode(201);
+            } finally {
+                commit.countDown();
+            }
+        }
+        assertEquals(List.of("WATER -1 0 156"), rows(cost("sale-account", sale)));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-close/cashier")
     void aShiftThatClosesWaitsForItsSalesAndRefusesTheNext() throws Exception {
-        cafe("pos-close");
-        String shift = shift("pos-close", "K1", AN);
+        cafe("sale-close");
+        String shift = shift("sale-close", "K1", AN);
         AtomicInteger accepted = new AtomicInteger();
         CountDownLatch some = new CountDownLatch(10);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
             List<Future<Response>> refusals = IntStream.range(0, 2).mapToObj(t -> pool.submit(() -> {
                 for (int i = 0; i < 1000; i++) {
-                    Response r = send("pos-close", sale("pos-close", shift, "WATER 1 10000"));
+                    Response r = send("sale-close", sale("sale-close", shift, "WATER 1 10000"));
                     if (r.statusCode() != 201) return r;
                     accepted.incrementAndGet();
                     some.countDown();
@@ -938,7 +1126,7 @@ class PosSaleTest {
                 throw new AssertionError("the shift never closed");
             })).toList();
             assertTrue(some.await(60, TimeUnit.SECONDS));
-            int counted = TenantContext.call("pos-close", () -> tx.inTenantTx(conn -> {   // in the order that closing has to take
+            int counted = TenantContext.call("sale-close", () -> tx.inTenantTx(conn -> {   // in the order that closing has to take
                 store.lock("InventoryAccounts", "inventory-accounts", LockMode.SHARED);
                 close(shift);
                 int found = store.find("PosSale", Map.of("shift", shift, "docstatus", "1"), 5000).size();
@@ -947,31 +1135,31 @@ class PosSaleTest {
             }));
             for (Future<Response> f : refusals) f.get(60, TimeUnit.SECONDS).then().statusCode(422).body("details.code", contains("pos.shift.closed"));
             assertEquals(accepted.get(), counted);
-            assertEquals(100 - counted + "", inStock("pos-close", "WATER", "W1").split(" ")[0]);
+            assertEquals(100 - counted + "", inStock("sale-close", "WATER", "W1").split(" ")[0]);
         }
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-mix/store-manager")
+    @TestSecurity(user = AN, roles = "/tenants/sale-mix/store-manager")
     void salesReturnsStockDocumentsAndSettingsAtOnceNeverDeadlock() throws Exception {
-        cafe("pos-mix");
-        String shift = shift("pos-mix", "K1", AN);
-        List<Document> originals = IntStream.range(0, 10).mapToObj(i -> sold("pos-mix", sale("pos-mix", shift, "WATER 2 10000", "LATTE 2 45000"))).toList();
+        cafe("sale-mix");
+        String shift = shift("sale-mix", "K1", AN);
+        List<Document> originals = IntStream.range(0, 10).mapToObj(i -> sold("sale-mix", sale("sale-mix", shift, "WATER 2 10000", "LATTE 2 45000"))).toList();
         List<Callable<String>> work = new ArrayList<>();
         for (int i = 0; i < 20; i++) {
-            Map<String, Object> s = sale("pos-mix", shift, "LATTE 1 45000", "WATER 1 10000");
-            work.add(() -> String.valueOf(send("pos-mix", s).statusCode()));
-            Map<String, Object> r = giveBack("pos-mix", shift, originals.get(i % 10), i < 10 ? 0 : 1, 1, i < 10 ? 10_000 : 45_000, true);
-            work.add(() -> String.valueOf(send("pos-mix", r).statusCode()));
+            Map<String, Object> s = sale("sale-mix", shift, "LATTE 1 45000", "WATER 1 10000");
+            work.add(() -> String.valueOf(send("sale-mix", s).statusCode()));
+            Map<String, Object> r = giveBack("sale-mix", shift, originals.get(i % 10), i < 10 ? 0 : 1, 1, i < 10 ? 10_000 : 45_000, true);
+            work.add(() -> String.valueOf(send("sale-mix", r).statusCode()));
             int n = i;
-            work.add(() -> TenantContext.call("pos-mix", () -> {
+            work.add(() -> TenantContext.call("sale-mix", () -> {
                 Map<String, Object> entry = Map.of("purpose", n % 2 == 0 ? "Receipt" : "Issue", "warehouse", "W1", "items", List.of(
                         n % 2 == 0 ? Map.of("item", "WATER", "qty", 3, "unit", "BOTTLE", "unit_cost", 5000 + n) : Map.of("item", "WATER", "qty", 1, "unit", "BOTTLE"),
                         n % 2 == 0 ? Map.of("item", "MILK", "qty", 1, "unit", "L", "unit_cost", 31_000) : Map.of("item", "MILK", "qty", 1, "unit", "L")));
                 store.submit("StockEntry", store.insert("StockEntry", entry, "fixture").name());
                 return "201";
             }));
-            if (i % 5 == 0) work.add(() -> TenantContext.call("pos-mix", () -> {
+            if (i % 5 == 0) work.add(() -> TenantContext.call("sale-mix", () -> {
                 for (int attempt = 0; ; attempt++) {
                     try {
                         store.update("InventoryAccounts", "inventory-accounts", Map.of("issue_expense", n % 2 == 0 ? "642" : "632"));
@@ -988,12 +1176,12 @@ class PosSaleTest {
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-agree/store-manager")
+    @TestSecurity(user = AN, roles = "/tenants/sale-agree/store-manager")
     void stockAndCostsAgreeAfterAMixOfSalesAndReturns() {
-        cafe("pos-agree");
-        Map<String, Map<String, Balance>> before = Map.of("W1", balances("pos-agree", "W1"), "W2", balances("pos-agree", "W2"));
-        String one = shift("pos-agree", "K1", AN);
-        String two = shift("pos-agree", "K3", AN);
+        cafe("sale-agree");
+        Map<String, Map<String, Balance>> before = Map.of("W1", balances("sale-agree", "W1"), "W2", balances("sale-agree", "W2"));
+        String one = shift("sale-agree", "K1", AN);
+        String two = shift("sale-agree", "K3", AN);
         Random random = new Random(42);
         Map<Document, int[]> left = new LinkedHashMap<>();   // pieces not given back yet
         Map<Document, long[]> paid = new LinkedHashMap<>();
@@ -1004,29 +1192,29 @@ class PosSaleTest {
             if (original == null || random.nextInt(3) > 0 || left.get(original)[index] == 0) {
                 int lattes = 1 + random.nextInt(7);
                 int waters = 1 + random.nextInt(20);
-                Map<String, Object> s = sale("pos-agree", shift, "LATTE " + lattes + " 45000 " + (random.nextBoolean() ? "SIZE:M,EXTRA:SHOT" : "SUGAR:NONE"), "WATER " + waters + " 10001");
-                Document sold = sold("pos-agree", s);
+                Map<String, Object> s = sale("sale-agree", shift, "LATTE " + lattes + " 45000 " + (random.nextBoolean() ? "SIZE:M,EXTRA:SHOT" : "SUGAR:NONE"), "WATER " + waters + " 10001");
+                Document sold = sold("sale-agree", s);
                 left.put(sold, new int[] {lattes, waters});
                 paid.put(sold, new long[2]);
                 continue;
             }
             int quantity = 1 + random.nextInt(left.get(original)[index]);
-            Map<String, Object> r = giveBack("pos-agree", shift, original, index, quantity, quantity * (index == 0 ? 45_000L : 10_001L), random.nextInt(4) == 0 ? null : (Boolean) true);
-            sold("pos-agree", r);
+            Map<String, Object> r = giveBack("sale-agree", shift, original, index, quantity, quantity * (index == 0 ? 45_000L : 10_001L), random.nextInt(4) == 0 ? null : (Boolean) true);
+            sold("sale-agree", r);
             left.get(original)[index] -= quantity;
         }
-        assertCostsEqualStock("pos-agree", "W1", "152", before.get("W1"));
-        assertCostsEqualStock("pos-agree", "W2", "156", before.get("W2"));
+        assertCostsEqualStock("sale-agree", "W1", "152", before.get("W1"));
+        assertCostsEqualStock("sale-agree", "W2", "156", before.get("W2"));
 
         // Everything given back at once, all of it restocked: the original's cost is reversed exactly
-        Document whole = sold("pos-agree", sale("pos-agree", one, "LATTE 7 45000"));
+        Document whole = sold("sale-agree", sale("sale-agree", one, "LATTE 7 45000"));
         Map<String, BigDecimal> net = new TreeMap<>();
         for (int quantity : new int[] {2, 4, 1}) {
-            Map<String, Object> r = giveBack("pos-agree", one, whole, 0, quantity, quantity * 45_000L, true);
-            sold("pos-agree", r);
-            sum(cost("pos-agree", r), net);
+            Map<String, Object> r = giveBack("sale-agree", one, whole, 0, quantity, quantity * 45_000L, true);
+            sold("sale-agree", r);
+            sum(cost("sale-agree", r), net);
         }
-        sum(cost("pos-agree", Map.of("receipt_number", whole.getString("receipt_number"))), net);
+        sum(cost("sale-agree", Map.of("receipt_number", whole.getString("receipt_number"))), net);
         net.forEach((key, amount) -> assertEquals(0, amount.signum(), key + " " + amount));
     }
 
@@ -1039,16 +1227,16 @@ class PosSaleTest {
     }
 
     @Test
-    @TestSecurity(user = AN, roles = "/tenants/pos-speed/cashier")
+    @TestSecurity(user = AN, roles = "/tenants/sale-speed/cashier")
     void aSaleOfTenLinesIsQuick() {
-        cafe("pos-speed");
-        String shift = shift("pos-speed", "K1", AN);
+        cafe("sale-speed");
+        String shift = shift("sale-speed", "K1", AN);
         String[] lines = IntStream.range(0, 10).mapToObj(i -> i % 2 == 0 ? "LATTE 1 55000 SIZE:L" : "WATER 1 10000").toArray(String[]::new);
         List<Long> micros = new ArrayList<>();
         for (int i = 0; i < 120; i++) {
-            Map<String, Object> sale = sale("pos-speed", shift, lines);
+            Map<String, Object> sale = sale("sale-speed", shift, lines);
             long start = System.nanoTime();
-            send("pos-speed", sale).then().statusCode(201);
+            send("sale-speed", sale).then().statusCode(201);
             if (i >= 20) micros.add((System.nanoTime() - start) / 1000);
         }
         micros.sort(null);

@@ -6,7 +6,7 @@ import io.astra.spi.i18n.Message;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -23,9 +23,9 @@ final class SaleForm {
 
     /** Lower case only: the same identifier in capitals would be another document. */
     private static final Pattern UUID_V7 = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
-    /** One spelling for each number: filled up to four digits, and no zeros in front of longer ones. */
-    private static final Pattern COUNTER = Pattern.compile("(?!0000)[0-9]{4}|[1-9][0-9]{4,8}");
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyMMdd");
+    /** A device that lost its clock may say 1970, but no year that times cannot be calculated with. */
+    private static final int FIRST_YEAR = 1900;
+    private static final int LAST_YEAR = 9999;
 
     private SaleForm() { }
 
@@ -50,12 +50,15 @@ final class SaleForm {
         String id = sale.getString("receipt_id");
         if (id == null || !UUID_V7.matcher(id).matches()) errors.add(Message.of("pos.sale.receipt-id-invalid", "field", "receipt_id"));
         else if (sale.name() != null && !sale.name().equals(id)) errors.add(Message.of("pos.sale.receipt-id-fixed", "field", "receipt_id"));
-        String start = shift.getString("register") + "-" + DAY.format(LocalDate.parse(shift.getString("business_date"))) + "-";
-        String number = sale.getString("receipt_number");
-        if (number == null || !number.startsWith(start) || !COUNTER.matcher(number.substring(start.length())).matches()) {
+        String start = ReceiptNumber.start(shift.getString("register"), LocalDate.parse(shift.getString("business_date")));
+        if (ReceiptNumber.counter(sale.getString("receipt_number"), start).isEmpty()) {
             errors.add(Message.of("pos.sale.receipt-number-invalid", "field", "receipt_number", "example", start + "0001"));
         }
         if (Pos.blank(sale.get("device_time"))) errors.add(Message.of("doctype.field.required", "field", "device_time"));
+        else {
+            int year = OffsetDateTime.parse(sale.getString("device_time")).getYear();
+            if (year < FIRST_YEAR || year > LAST_YEAR) errors.add(Message.of("pos.sale.device-time-invalid", "field", "device_time"));
+        }
     }
 
     private static void checkQuantities(Document sale, List<Message> errors) {
