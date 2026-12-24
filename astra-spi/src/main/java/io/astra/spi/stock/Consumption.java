@@ -51,7 +51,8 @@ public interface Consumption {
      *
      * <p>The order in which changes are listed does not matter. First the shares are applied to the drink's own quantity
      * of an ingredient, then the quantities taken away, down to nothing at the least. Whatever is added comes on top and
-     * is never reduced: "no sugar" with a topping that contains sugar leaves the sugar of the topping.
+     * is never reduced: "no sugar" with a topping that contains sugar leaves the sugar of the topping. So a quantity taken
+     * away does not undo one that was added; a customer who changes their mind has the addition dropped from the list.
      *
      * @param qty   for {@link #by}, else null
      * @param unit  for {@link #by}: the unit {@code qty} is in

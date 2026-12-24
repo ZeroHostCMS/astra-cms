@@ -229,6 +229,13 @@ class RecipeExpanderTest {
     }
 
     @Test
+    void theNewestOfTwoRecipesForOneSizeCounts() {
+        recipe("LATTE", "L", "1", row("MILK", "300", "ML", "0"));   // listed first, as the store lists the newest
+        recipe("LATTE", "l", "1", row("MILK", "200", "ML", "0"));
+        assertEquals("0.300000 L", uses(line("LATTE", "L", "1")).get("MILK"));
+    }
+
+    @Test
     void neverTakesLessThanNothing() {
         assertEquals(Map.of("MILK", "0.200000 L"), uses(line("LATTE", null, "1", change("COFFEE", "-500", "G"))));
         assertEquals(Map.of("MILK", "0.200000 L", "COFFEE", "0.018000 KG"), uses(line("LATTE", null, "1", change("SUGAR", "-5", "G"))));

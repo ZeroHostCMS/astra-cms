@@ -54,7 +54,8 @@ public class RecipeExpander implements Consumption {
         Optional<Document> recipe(String item, String size) {
             Map<String, Document> bySize = recipes.computeIfAbsent(item, i -> {
                 Map<String, Document> found = new HashMap<>();
-                Recipes.active(docs, i).forEach(r -> found.put(Recipes.sizeKey(r.getString("size")), r));
+                // newest first, so of two sizes that differ only in spelling the latest recipe counts
+                Recipes.active(docs, i).forEach(r -> found.putIfAbsent(Recipes.sizeKey(r.getString("size")), r));
                 return found;
             });
             Document own = bySize.get(Recipes.sizeKey(size));
