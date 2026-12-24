@@ -4,6 +4,7 @@ import io.agroal.api.AgroalDataSource;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.spi.kv.Counters;
 import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.time.BusinessClock;
 import io.quarkus.agroal.DataSource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
@@ -16,7 +17,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.Duration;
-import java.time.LocalDate;
 import java.util.Map;
 
 import static io.restassured.RestAssured.given;
@@ -37,6 +37,7 @@ class SeataTest {
             + "\"receiver_address\":\"x\",\"zone\":\"Domestic\",\"service\":\"Express\",\"weight_kg\":2.2,\"cod_amount\":500000}";
 
     @Inject DocumentStore store;
+    @Inject BusinessClock clock;
     @Inject Counters counters;
     @Inject @DataSource("bms") AgroalDataSource bms;
 
@@ -70,7 +71,7 @@ class SeataTest {
     }
 
     private long slots(String tenant, String which) {
-        return TenantContext.call(tenant, () -> counters.get("pickup:" + LocalDate.now() + ":" + which));
+        return TenantContext.call(tenant, () -> counters.get("pickup:" + clock.today() + ":" + which));
     }
 
     @Test
@@ -117,7 +118,7 @@ class SeataTest {
     @TestSecurity(user = "u-admin", roles = "/tenants/st-undo/admin")
     void aLaterRefusalUndoesTheCommittedAtBranch() throws Exception {
         tenant("st-undo", 1_000_000);
-        TenantContext.run("st-undo", () -> counters.add("pickup:" + LocalDate.now() + ":booked", 200, Duration.ofHours(1)));
+        TenantContext.run("st-undo", () -> counters.add("pickup:" + clock.today() + ":booked", 200, Duration.ofHours(1)));
         String order = draft("st-undo");
         in("st-undo").post("/api/doc/CustomerOrder/" + order + "/submit").then().statusCode(422)
                 .body("errors[0]", containsString("no pickup slot left"));

@@ -1,13 +1,14 @@
 package io.astra.server;
 
 import io.astra.doctype.store.DocumentStore;
+import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.time.BusinessClock;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.security.TestSecurity;
 import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
-import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 
 import static io.restassured.RestAssured.given;
@@ -35,6 +36,7 @@ class ExpressFlowTest {
     }
 
     @Inject DocumentStore store;
+    @Inject BusinessClock clock;
 
     private String newTenant(String t) {
         ExpressFixtures.tenant(store, t);
@@ -49,7 +51,7 @@ class ExpressFlowTest {
     @TestSecurity(user = "u-admin", roles = "/tenants/ex-price/admin")
     void draftOrderIsPricedNamedByDateAndValidated() {
         String t = newTenant("ex-price");
-        String today = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
+        String today = TenantContext.call(t, clock::today).format(DateTimeFormatter.BASIC_ISO_DATE);
         as(t).body(ORDER).post("/api/doc/CustomerOrder").then().statusCode(201)
                 .body("name", equalTo("ORD-" + today + "-0000001"))
                 .body("docstatus", equalTo(0))
