@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Shared ERP master data"
-status: pending
+status: completed
 priority: P1
 effort: ""
 dependencies: [1]
@@ -53,8 +53,8 @@ A new `astra-apps/erp-core` app owns the master data every business app shares.
 
 ## Verification
 
-- [ ] Existing courier, HRM, STMS and Seata tests pass with no assertion changed.
-- [ ] A database seeded before the move serves its customers and accounts after it.
-- [ ] A cashier gets 403 on `Customer` and `Account`.
-- [ ] With `read: own`, lists and pages contain only the caller's documents, and another person's document gives 404 in REST and not found in MCP.
-- [ ] `erp-core` imports only `io.astra.spi.*`.
+- [x] Existing courier, HRM, STMS and Seata tests pass with no assertion changed.
+- [x] A database seeded before the move serves its customers and accounts after it.
+- [x] A cashier gets 403 on `Customer` and `Account`.
+- [x] With `read: own`, lists and pages contain only the caller's documents, and another person's document gives 404 in REST and not found in MCP.
+- [x] `erp-core` imports only `io.astra.spi.*`.

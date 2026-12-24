@@ -55,7 +55,7 @@ SaaS sign-up, plans and billing (the next plan); managers limited to one store; 
 | # | Phase | Status |
 |---|-------|--------|
 | 1 | [Child tables](./phase-01-child-tables.md) | Completed |
-| 2 | [Shared ERP master data](./phase-02-erp-core-master-data.md) | Pending |
+| 2 | [Shared ERP master data](./phase-02-erp-core-master-data.md) | Completed |
 | 3 | [Stock ledger](./phase-03-stock-ledger.md) | Pending |
 | 4 | [Recipes and stock documents](./phase-04-recipes-and-stock-documents.md) | Pending |
 | 5 | [Atomic, retry-safe submit](./phase-05-atomic-idempotent-submit.md) | Pending |
