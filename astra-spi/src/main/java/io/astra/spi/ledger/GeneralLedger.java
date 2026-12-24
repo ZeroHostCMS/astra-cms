@@ -49,12 +49,16 @@ public interface GeneralLedger {
     /**
      * Posts a balanced voucher (total debit = total credit); zero-amount lines are skipped. All entries are in one
      * currency; another one than the base currency is converted at the rate of {@code postingDate}.
+     *
+     * @param postingDate from ten years before to one year after the business date of today
      */
     void post(String voucherType, String voucherNo, LocalDate postingDate, List<Entry> entries, String remarks);
 
     /**
      * Posts a voucher in {@code currency} at an agreed rate: how many units of the base currency one unit of
      * {@code currency} is worth, or null for the tenant's rate of {@code postingDate}.
+     *
+     * @param postingDate from ten years before to one year after the business date of today
      */
     void post(String voucherType, String voucherNo, LocalDate postingDate, Currency currency, BigDecimal exchangeRate,
               List<Entry> entries, String remarks);

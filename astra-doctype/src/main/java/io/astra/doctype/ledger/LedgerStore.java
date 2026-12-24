@@ -26,7 +26,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
-import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Currency;
@@ -35,7 +34,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
@@ -58,7 +56,8 @@ public class LedgerStore implements GeneralLedger {
     @ConfigProperty(name = "astra.ledger.account-doctype", defaultValue = "Account")
     String accountDoctype;
 
-    private final Set<YearMonth> partitions = ConcurrentHashMap.newKeySet();
+    private static final int YEARS_BACK = 10;    // as in the stock ledger: each month in use has its own partition, so a mistyped year must not make one
+    private static final int YEARS_AHEAD = 1;
 
     @Override
     public void post(String voucherType, String voucherNo, LocalDate postingDate, List<Entry> entries, String remarks) {
@@ -86,6 +85,7 @@ public class LedgerStore implements GeneralLedger {
             throw DocValidationException.of("ledger.voucher.unbalanced", "voucher", voucherNo, "debit", debit, "credit", credit);
         }
         tx.inTenantTx(conn -> {
+            requireDate(postingDate);
             Currency base = settings.lockBaseCurrency(conn);
             Currency own = currency == null ? base : currency;
             List<Entry> rounded = balanced(given.stream().map(e -> each(e, own, v -> Money.rounded(v, own).amount())).toList(), given, own);
@@ -253,15 +253,22 @@ public class LedgerStore implements GeneralLedger {
                         + "WHERE i.inhparent = 'astra_ledger'::regclass ORDER BY c.relname", List.of()));
     }
 
-    /** Creates monthly partitions ahead of time; called at startup and lazily before a posting. */
+    /**
+     * Creates the monthly partition of a date; called at startup and before every posting writes. Which months exist is not
+     * remembered: a partition disappears again when the transaction that created it rolls back.
+     */
     public void ensurePartition(Connection conn, LocalDate date) throws SQLException {
-        YearMonth month = YearMonth.from(date);
-        if (partitions.contains(month)) return;
         try (PreparedStatement ps = conn.prepareStatement("SELECT astra_ledger_ensure_partition(?)")) {
             ps.setDate(1, Date.valueOf(date));
             ps.execute();
         }
-        partitions.add(month);
+    }
+
+    private void requireDate(LocalDate date) {
+        LocalDate today = clock.today();
+        LocalDate from = today.minusYears(YEARS_BACK);
+        LocalDate to = today.plusYears(YEARS_AHEAD);
+        if (date.isBefore(from) || date.isAfter(to)) throw DocValidationException.of("ledger.date.out-of-range", "date", date, "from", from, "to", to);
     }
 
     private void insert(Connection conn, String voucherType, String voucherNo, LocalDate date, List<Line> lines,
