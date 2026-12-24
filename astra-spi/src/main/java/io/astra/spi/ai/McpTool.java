@@ -19,7 +19,7 @@ public interface McpTool {
     /** JSON Schema of the arguments object. */
     Map<String, Object> inputSchema();
 
-    /** DocTypes the tool reads; the caller needs read permission on all of them. */
+    /** DocTypes the tool reads; the caller needs full read permission on all of them, reading only their own is not enough. */
     List<String> reads();
 
     /**

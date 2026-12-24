@@ -74,6 +74,16 @@ fields:
 
 A write replaces the whole list; send the `version` you read in `If-Match`, and the write is refused if someone saved in between. The kernel gives each row a `row_id`; a row sent back with it keeps its read-only cells. A child DocType has no documents, permissions or naming of its own, and cannot hold `Table` or `Attach` fields, nor `projected` or `translatable` ones. Hooks read rows with `Document.rows("lines")`.
 
+A permission rule can also limit reading to the user's own documents today. `read` is `true`, `false` or `own`; the server refuses to start on any other value:
+
+```yaml
+permissions:
+  - { role: cashier, read: own, create: true, write: true }   # only documents this user created
+  - { role: manager, read: true }                             # every document
+```
+
+Rules add up, so a user with both roles reads everything. With `own` alone, lists and MCP searches hold only the user's documents, and reading, updating, submitting, cancelling or amending another person's answers 404, exactly like a name that does not exist. What cannot be filtered by owner needs `read: true`: replicas, the ledger, and the DocTypes an app's MCP tool names in `reads()`. In `GET /api/iam/me`, `read` is true for `own` as well, and `readScope` says `all`, `own` or `none`. Hooks and background jobs are not limited. Two checks still answer about documents the user cannot read: creating one under a name that is taken, and a `Link` to a name that does not exist.
+
 ## 2. Storage strategy: zero-DDL by default, ledgers where it matters
 
 Frappe creates one table per DocType and runs DDL when you add a Custom Field. Astra never runs DDL for a form change in production, and still gives accounting-grade storage where ERP needs it.

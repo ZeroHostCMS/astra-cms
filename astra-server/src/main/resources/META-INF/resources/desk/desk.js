@@ -299,10 +299,10 @@ function renderRoles() {
   if (banner) banner.textContent = state.tenant + ' · ' + (state.me.username || '') + ' (' + roles.join(', ') + ')';
 }
 
-/** Effective permissions of the signed-in user on one DocType in the current tenant. */
+/** Effective permissions of the signed-in user on one DocType in the current tenant; readScope 'own' reads only their own documents. */
 function can(doctype) {
   const t = state.me && state.me.tenants.find((x) => x.tenant === state.tenant);
-  return (t && t.permissions[doctype]) || { read: false, create: false, write: 'none', submit: false, cancel: false };
+  return (t && t.permissions[doctype]) || { read: false, readScope: 'none', create: false, write: 'none', submit: false, cancel: false };
 }
 
 function renderSidebar() {
@@ -316,10 +316,10 @@ function renderSidebar() {
       h('h4', null, MODULE_LABEL[m] || m),
       ...pages.filter((d) => d.module === m)
         .map((d) => h('a', { href: '#/list/' + enc(d.name), 'data-route': d.name }, label(d.name))),
-      m === 'stms' && can('DispatchPlan').read ? h('a', { href: '#/dispatch', 'data-route': 'dispatch' }, 'Điều phối (Copilot)') : null,
+      m === 'stms' && can('DispatchPlan').readScope === 'all' ? h('a', { href: '#/dispatch', 'data-route': 'dispatch' }, 'Điều phối (Copilot)') : null,
     ]),
     h('h4', null, 'Platform'),
-    can('Account').read ? h('a', { href: '#/ledger', 'data-route': 'ledger' }, 'General ledger') : null,
+    can('Account').readScope === 'all' ? h('a', { href: '#/ledger', 'data-route': 'ledger' }, 'General ledger') : null,
     h('a', { href: '#/sync', 'data-route': 'sync' }, 'Replication (CDC)'),
     h('a', { href: '#/apps', 'data-route': 'apps' }, 'Installed apps'),
     h('a', { href: '#/meta', 'data-route': 'meta' }, 'DocType metadata')].filter(Boolean));
@@ -457,7 +457,7 @@ async function formView(doctype, name) {
 
 /** Appends the voucher's ledger lines under a form, when the user may read the ledger and there are any. */
 async function ledgerCard(voucherNo) {
-  if (!voucherNo || !can('Account').read) return;
+  if (!voucherNo || can('Account').readScope !== 'all') return;
   const res = await api('GET', '/api/ledger/entries?voucher_no=' + enc(voucherNo));
   if (!res.ok || !res.data.length) return;
   main().append(h('div', { class: 'card' }, h('h3', null, 'Ledger entries ', h('span', { class: 'badge accent' }, 'append-only')),

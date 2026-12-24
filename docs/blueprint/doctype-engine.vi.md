@@ -74,6 +74,16 @@ fields:
 
 Mỗi lần ghi thay toàn bộ danh sách; gửi `version` đã đọc trong `If-Match` thì lần ghi bị từ chối nếu có người vừa lưu trước đó. Kernel cấp cho mỗi dòng một `row_id`; dòng gửi lại kèm mã này giữ nguyên các ô chỉ đọc. DocType con không có tài liệu, quyền hay cách đặt tên riêng, và không chứa trường `Table`, `Attach`, `projected` hay `translatable`. Hook đọc các dòng bằng `Document.rows("lines")`.
 
+Quy tắc quyền hôm nay cũng giới hạn được việc đọc trong các tài liệu của chính người dùng. `read` là `true`, `false` hoặc `own`; server không khởi động nếu gặp giá trị khác:
+
+```yaml
+permissions:
+  - { role: cashier, read: own, create: true, write: true }   # chỉ tài liệu do người này tạo
+  - { role: manager, read: true }                             # mọi tài liệu
+```
+
+Các quy tắc cộng dồn, nên người có cả hai vai trò đọc được tất cả. Nếu chỉ có `own`, danh sách và tìm kiếm qua MCP chỉ gồm tài liệu của người đó; đọc, sửa, duyệt, hủy hoặc sửa đổi tài liệu của người khác đều trả về 404, giống hệt một tên không tồn tại. Những gì không lọc được theo chủ sở hữu cần `read: true`: bản sao, sổ cái, và các DocType mà tool MCP của app khai trong `reads()`. Trong `GET /api/iam/me`, `read` cũng là true với `own`, còn `readScope` cho biết `all`, `own` hoặc `none`. Hook và tác vụ nền không bị giới hạn. Hai phép kiểm tra vẫn cho biết về tài liệu mà người dùng không đọc được: tạo tài liệu với tên đã có, và `Link` tới một tên không tồn tại.
+
 ## 2. Chiến lược lưu trữ: zero-DDL mặc định, ledger ở nơi cần thiết
 
 Frappe tạo một bảng cho mỗi DocType và chạy DDL khi bạn thêm Custom Field. Astra không bao giờ chạy DDL cho một thay đổi form trong production, nhưng vẫn cung cấp lưu trữ cấp kế toán ở những chỗ ERP cần.
