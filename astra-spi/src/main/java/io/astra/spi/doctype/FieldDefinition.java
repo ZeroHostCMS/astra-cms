@@ -9,6 +9,7 @@ import java.util.Set;
 
 /**
  * One field of a DocType. {@code options} holds the Select choices or the target DocType for Link/Table.
+ * A Table field names exactly one DocType of {@code kind: child}, whose fields say what a row holds.
  * {@code projected} marks fields the storage layer should expose as indexed relational columns.
  * {@code pii} marks personal data (PDPL/GDPR): it is masked wherever data leaves for an AI model.
  *
@@ -57,6 +58,10 @@ public record FieldDefinition(
         }
         if (currency != null && currencyField != null) {
             throw new InvalidArgumentException(Message.of("doctype.field.currency-twice", "field", name));
+        }
+        if (type == FieldType.TABLE) {
+            if (options == null || options.size() != 1) throw new InvalidArgumentException(Message.of("doctype.table.options", "field", name));
+            if (projected || pii || defaultValue != null) throw new InvalidArgumentException(Message.of("doctype.table.attributes", "field", name));
         }
         if (currency != null) Money.currency(currency);   // refuses a code that ISO 4217 does not know
         projected = projected || materialised;

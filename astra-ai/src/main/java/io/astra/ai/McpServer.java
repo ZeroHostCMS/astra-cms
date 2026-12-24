@@ -195,29 +195,35 @@ public class McpServer {
             m.put("module", def.module());
             m.put("kind", def.kind());
             m.put("submittable", def.submittable());
-            m.put("fields", def.fields().stream().map(f -> {
-                Map<String, Object> fm = new LinkedHashMap<>();
-                fm.put("name", f.name());
-                fm.put("type", f.type().name().toLowerCase());
-                fm.put("label", def.fieldLabel(f.name(), language));
-                if (f.required()) fm.put("required", true);
-                if (!f.options().isEmpty()) fm.put("options", f.options());
-                if (f.type() == FieldType.SELECT) {
-                    Map<String, String> labels = new LinkedHashMap<>();
-                    f.options().forEach(v -> labels.put(v, def.optionLabel(f.name(), v, language)));
-                    fm.put("optionLabels", labels);
-                }
-                if (f.translatable()) fm.put("translatable", true);
-                if (f.type() == FieldType.CURRENCY) {
-                    fm.put(f.currencyField() != null ? "currencyField" : "currency", f.currencyField() != null ? f.currencyField()
-                            : f.currency() != null ? f.currency() : profile.baseCurrency().getCurrencyCode());
-                }
-                if (f.pii()) fm.put("pii", true);
-                return fm;
-            }).toList());
+            m.put("fields", fields(def, language));
             out.add(m);
         }
         return out;
+    }
+
+    /** Fields as an agent needs them to read or write a document. */
+    private List<Map<String, Object>> fields(DocTypeDefinition def, Locale language) {
+        return def.fields().stream().map(f -> {
+            Map<String, Object> fm = new LinkedHashMap<>();
+            fm.put("name", f.name());
+            fm.put("type", f.type().name().toLowerCase());
+            fm.put("label", def.fieldLabel(f.name(), language));
+            if (f.required()) fm.put("required", true);
+            if (!f.options().isEmpty()) fm.put("options", f.options());
+            if (f.type() == FieldType.SELECT) {
+                Map<String, String> labels = new LinkedHashMap<>();
+                f.options().forEach(v -> labels.put(v, def.optionLabel(f.name(), v, language)));
+                fm.put("optionLabels", labels);
+            }
+            if (f.translatable()) fm.put("translatable", true);
+            if (f.type() == FieldType.CURRENCY) {
+                fm.put(f.currencyField() != null ? "currencyField" : "currency", f.currencyField() != null ? f.currencyField()
+                        : f.currency() != null ? f.currency() : profile.baseCurrency().getCurrencyCode());
+            }
+            if (f.pii()) fm.put("pii", true);
+            if (f.type() == FieldType.TABLE) fm.put("rows", fields(doctypes.effective(f.options().getFirst()), language));   // what each row holds
+            return fm;
+        }).toList();
     }
 
     private Object search(Map<String, Object> args) {

@@ -52,7 +52,9 @@ public class DocTypeOverlays {
         Optional<Map<String, Object>> overlay = get(doctype);
         if (overlay.isPresent()) {
             try {
-                def = Overlays.apply(base, (String) overlay.get().get("yaml"), defaultLocale(doctype));
+                DocTypeDefinition changed = Overlays.apply(base, (String) overlay.get().get("yaml"), defaultLocale(doctype));
+                registry.checkRelations(changed, name -> registry.find(name).orElse(null));
+                def = changed;
             } catch (IllegalArgumentException e) {
                 // Stored overlays are validated on write; one that no longer fits a newer app version is skipped.
                 LOG.warnf("Overlay of %s for tenant %s ignored: %s", doctype, tenant.get(), e.getMessage());
@@ -109,7 +111,7 @@ public class DocTypeOverlays {
     public Map<String, Object> put(String doctype, String yaml, String user) {
         DocTypeDefinition base = registry.require(doctype);
         try {
-            Overlays.apply(base, yaml, defaultLocale(doctype));
+            registry.checkRelations(Overlays.apply(base, yaml, defaultLocale(doctype)), name -> registry.find(name).isPresent() ? effective(name) : null);
         } catch (IllegalArgumentException e) {
             throw new DocValidationException(Message.of(e));
         }

@@ -60,6 +60,20 @@ api:
 
 Đã chạy hôm nay, ngoài ví dụ trên: kiểu trường `CurrencyCode`, các thuộc tính `translatable` (mỗi ngôn ngữ một văn bản), `currency` và `currency-field` (số tiền thuộc tiền tệ nào), và khối `translations` chứa nhãn theo ngôn ngữ. Xem [Ngôn ngữ, múi giờ và tiền tệ](../internationalisation.vi.md).
 
+Bảng con cũng đã chạy. DocType của các dòng khai `kind: child` và chỉ gồm các trường; tài liệu trỏ tới nó bằng một trường `Table`:
+
+```yaml
+name: OrderLine
+kind: child
+fields:
+  - { name: item,   type: Link,     options: Item, required: true }
+  - { name: qty,    type: Float,    required: true }
+  - { name: price,  type: Currency, currency-field: currency }   # trường của dòng, nếu không có thì của tài liệu
+  - { name: amount, type: Currency, currency-field: currency, read-only: true }
+```
+
+Mỗi lần ghi thay toàn bộ danh sách; gửi `version` đã đọc trong `If-Match` thì lần ghi bị từ chối nếu có người vừa lưu trước đó. Kernel cấp cho mỗi dòng một `row_id`; dòng gửi lại kèm mã này giữ nguyên các ô chỉ đọc. DocType con không có tài liệu, quyền hay cách đặt tên riêng, và không chứa trường `Table`, `Attach`, `projected` hay `translatable`. Hook đọc các dòng bằng `Document.rows("lines")`.
+
 ## 2. Chiến lược lưu trữ: zero-DDL mặc định, ledger ở nơi cần thiết
 
 Frappe tạo một bảng cho mỗi DocType và chạy DDL khi bạn thêm Custom Field. Astra không bao giờ chạy DDL cho một thay đổi form trong production, nhưng vẫn cung cấp lưu trữ cấp kế toán ở những chỗ ERP cần.

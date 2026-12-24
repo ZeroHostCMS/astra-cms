@@ -228,6 +228,7 @@ public class DocumentStore implements DocumentService {
         ContentTranslations.fillDefaults(input);
         DocumentValidator.rejectReadOnly(def, input.data());
         Datetimes.normalise(def, input.data(), clock::zone);
+        ChildRows.accept(def, input.data(), null, overlays::effective, clock::zone, profile::baseCurrency);
         Document doc = new Document(doctype, input.data()).owner(owner);
         ContentTranslations.merge(doc, input.texts());
         return inTenantTx(conn -> persistNew(conn, def, doc));
@@ -256,10 +257,12 @@ public class DocumentStore implements DocumentService {
             DocumentValidator.rejectReadOnly(def, input.data());
             Datetimes.normalise(def, input.data(), clock::zone);
             requireDraft(doc);
+            ChildRows.accept(def, input.data(), doc, overlays::effective, clock::zone, profile::baseCurrency);
             input.data().forEach(doc::set);
             ContentTranslations.merge(doc, input.texts());
-            DocumentValidator.applyDefaultsAndValidate(def, doc, profile::baseCurrency);
+            DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency);
             hooks.beforeSave(doc);
+            ChildRows.identify(def, doc.data());
             validateLinks(conn, def, doc);
             Document saved = write(conn, doc, doc.docstatus());
             hooks.afterSave(saved);
@@ -282,7 +285,8 @@ public class DocumentStore implements DocumentService {
             requireDraft(doc);
             requireCaller(doc, Action.SUBMIT);
             hooks.onSubmit(doc);
-            DocumentValidator.applyDefaultsAndValidate(def, doc, profile::baseCurrency);
+            ChildRows.identify(def, doc.data());
+            DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency);
             validateLinks(conn, def, doc);
             return Optional.of(write(conn, doc, 1));
         }));
@@ -302,6 +306,7 @@ public class DocumentStore implements DocumentService {
             if (doc.docstatus() != 1) throw DocValidationException.of("doc.cancel.not-submitted");
             requireCaller(doc, Action.CANCEL);
             hooks.onCancel(doc);
+            ChildRows.identify(def, doc.data());
             return Optional.of(write(conn, doc, 2));
         }));
     }
@@ -314,13 +319,15 @@ public class DocumentStore implements DocumentService {
                 throw DocValidationException.of("doctype.field.not-system", "field", f, "doctype", doctype);
             }
         }
+        Map<String, Object> written = new LinkedHashMap<>(fields);
+        ChildRows.identify(def, written);
         String table = DocTables.of(def);
         Optional<java.time.OffsetDateTime> notBefore = createdNotBefore(def, name);
         return inTenantTx(conn -> {
             try (PreparedStatement ps = conn.prepareStatement(
                     "UPDATE " + table + " SET data = data || ?::jsonb, modified_at = now(), version = version + 1 "
                             + "WHERE doctype = ? AND name = ? AND version = ?" + (notBefore.isPresent() ? " AND created_at >= ?" : "") + " RETURNING *")) {
-                ps.setString(1, toJson(fields));
+                ps.setString(1, toJson(written));
                 ps.setString(2, doctype);
                 ps.setString(3, name);
                 ps.setInt(4, version);
@@ -362,6 +369,7 @@ public class DocumentStore implements DocumentService {
             // Read-only fields belong to the kernel and hooks; the new revision recomputes them.
             Map<String, Object> copy = new LinkedHashMap<>(cancelled.data());
             def.fields().stream().filter(FieldDefinition::readOnly).forEach(f -> copy.remove(f.name()));
+            ChildRows.forgetComputed(def, copy, overlays::effective);
             Document draft = new Document(doctype, copy).owner(owner)
                     .name(amendedName(cancelled)).amendedFrom(name);
             def.fields().stream().filter(FieldDefinition::readOnly).forEach(f -> ContentTranslations.forget(draft, f.name()));
@@ -370,9 +378,11 @@ public class DocumentStore implements DocumentService {
     }
 
     private Document persistNew(Connection conn, DocTypeDefinition def, Document doc) throws SQLException {
+        if (def.child()) throw DocValidationException.of("doctype.child.no-documents", "doctype", def.name());
         withCurrencies(doc);
-        DocumentValidator.applyDefaultsAndValidate(def, doc, profile::baseCurrency);
+        DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency);
         hooks.beforeSave(doc);
+        ChildRows.identify(def, doc.data());
         validateLinks(conn, def, doc);
         String table = DocTables.of(def);
         boolean chosenName = doc.name() != null || def.naming().byField();   // not from a series or random
@@ -473,76 +483,75 @@ public class DocumentStore implements DocumentService {
         else permissions.require(doc.doctype(), roles, action);
     }
 
+    /** One use of a Link: where it is, for the error, and what it must find. */
+    private record LinkUse(String field, Target target) { }
+
+    private record Target(String doctype, String name) { }
+
     /**
-     * Every non-empty Link field must name an existing document of its target DocType in this tenant.
-     * All Links of the document are checked with one statement (one round trip, however many Links).
+     * Every non-empty Link field, of the document and of its rows, must name an existing document of its target DocType
+     * in this tenant. All are checked with one statement (one round trip, however many Links), each target once.
      */
     private void validateLinks(Connection conn, DocTypeDefinition def, Document doc) throws SQLException {
-        List<FieldDefinition> links = new ArrayList<>();
-        List<String> targets = new ArrayList<>();
-        for (FieldDefinition f : def.fields()) {
-            if (f.type() != FieldType.LINK || f.options().isEmpty()) continue;
-            String target = doc.getString(f.name());
-            if (target == null || target.isBlank()) continue;
-            links.add(f);
-            targets.add(target);
+        List<LinkUse> uses = new ArrayList<>();
+        collectLinks(def, doc.data(), "", uses);
+        for (FieldDefinition table : def.tables()) {
+            DocTypeDefinition child = overlays.effective(table.options().getFirst());
+            int i = 0;
+            for (Document.Row row : doc.rows(table.name())) collectLinks(child, row.data(), ChildRows.at(table, i++), uses);
         }
-        if (links.isEmpty()) return;
+        if (uses.isEmpty()) return;
         // Targets may live in different tables (a Waybill in astra_doc_txn links an order there and a hub in
         // astra_doc): one SELECT per table, joined with UNION ALL, still one round trip.
-        Map<String, List<Integer>> byTable = new LinkedHashMap<>();
-        for (int i = 0; i < links.size(); i++) {
-            String target = links.get(i).options().getFirst();
-            String table;
+        Map<String, List<Target>> byTable = new LinkedHashMap<>();
+        Map<Target, java.time.OffsetDateTime> notBefore = new java.util.HashMap<>();
+        for (Target target : uses.stream().map(LinkUse::target).distinct().toList()) {
+            String table = DocTables.SHARED;   // an unknown target DocType has no documents: reported as not found
             try {
-                table = DocTables.of(overlays.effective(target));
-            } catch (RuntimeException unknownDocType) {
-                table = DocTables.SHARED;   // an unknown target DocType has no documents: reported as not found
-            }
-            byTable.computeIfAbsent(table, k -> new ArrayList<>()).add(i);
-        }
-        List<Optional<java.time.OffsetDateTime>> notBefore = new ArrayList<>();
-        for (int i = 0; i < links.size(); i++) {
-            Optional<java.time.OffsetDateTime> nb = Optional.empty();
-            try {
-                nb = createdNotBefore(overlays.effective(links.get(i).options().getFirst()), targets.get(i));
+                DocTypeDefinition to = overlays.effective(target.doctype());
+                table = DocTables.of(to);
+                createdNotBefore(to, target.name()).ifPresent(t -> notBefore.put(target, t));
             } catch (RuntimeException unknownDocType) {
                 // reported as not found below
             }
-            notBefore.add(nb);
+            byTable.computeIfAbsent(table, k -> new ArrayList<>()).add(target);
         }
         StringBuilder sql = new StringBuilder();
-        for (Map.Entry<String, List<Integer>> e : byTable.entrySet()) {
+        for (Map.Entry<String, List<Target>> e : byTable.entrySet()) {
             if (!sql.isEmpty()) sql.append(" UNION ALL ");
             sql.append("SELECT doctype, name FROM ").append(e.getKey()).append(" WHERE ");
             int k = 0;
-            for (int i : e.getValue()) {
+            for (Target target : e.getValue()) {
                 sql.append(k++ == 0 ? "" : " OR ").append("(doctype = ? AND name = ?")
-                        .append(notBefore.get(i).isPresent() ? " AND created_at >= ?)" : ")");
+                        .append(notBefore.containsKey(target) ? " AND created_at >= ?)" : ")");
             }
         }
-        Set<String> found = new java.util.HashSet<>();
+        Set<Target> found = new java.util.HashSet<>();
         try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
             int p = 1;
-            for (List<Integer> idx : byTable.values()) {
-                for (int i : idx) {
-                    ps.setString(p++, links.get(i).options().getFirst());
-                    ps.setString(p++, targets.get(i));
-                    if (notBefore.get(i).isPresent()) ps.setObject(p++, notBefore.get(i).get());
+            for (List<Target> targets : byTable.values()) {
+                for (Target target : targets) {
+                    ps.setString(p++, target.doctype());
+                    ps.setString(p++, target.name());
+                    if (notBefore.containsKey(target)) ps.setObject(p++, notBefore.get(target));
                 }
             }
             try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) found.add(rs.getString(1) + '\u0000' + rs.getString(2));
+                while (rs.next()) found.add(new Target(rs.getString(1), rs.getString(2)));
             }
         }
-        List<Message> errors = new ArrayList<>();
-        for (int i = 0; i < links.size(); i++) {
-            String target = links.get(i).options().getFirst();
-            if (!found.contains(target + '\u0000' + targets.get(i))) {
-                errors.add(Message.of("doc.link.not-found", "field", links.get(i).name(), "doctype", target, "target", targets.get(i)));
-            }
-        }
+        List<Message> errors = uses.stream().filter(u -> !found.contains(u.target()))
+                .map(u -> Message.of("doc.link.not-found", "field", u.field(), "doctype", u.target().doctype(), "target", u.target().name())).toList();
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
+    }
+
+    private static void collectLinks(DocTypeDefinition def, Map<String, Object> data, String at, List<LinkUse> into) {
+        for (FieldDefinition f : def.fields()) {
+            if (f.type() != FieldType.LINK || f.options().isEmpty()) continue;
+            Object target = data.get(f.name());
+            if (target == null || target.toString().isBlank()) continue;
+            into.add(new LinkUse(at + f.name(), new Target(f.options().getFirst(), target.toString())));
+        }
     }
 
     /** Fails with a validation error when the DocType has no submit lifecycle. */
@@ -608,7 +617,12 @@ public class DocumentStore implements DocumentService {
 
     /** Lets hooks read amounts as money: the DocType says where a field's currency comes from. */
     private Document withCurrencies(Document doc) {
-        return doc.currencies(field -> overlays.effective(doc.doctype()).currencyOf(field, doc.data(), profile::baseCurrency));
+        return doc.currencies(field -> overlays.effective(doc.doctype()).currencyOf(field, doc.data(), profile::baseCurrency))
+                .rowCurrencies((table, row, field) -> {
+                    DocTypeDefinition child = overlays.effective(overlays.effective(doc.doctype()).field(table).orElseThrow().options().getFirst());
+                    String code = child.field(field).map(FieldDefinition::currencyField).orElse(null);
+                    return child.currencyOf(field, code == null || child.field(code).isPresent() ? row : doc.data(), profile::baseCurrency);
+                });
     }
 
     private <T> T inTenantTx(TenantTransactions.SqlWork<T> work) {

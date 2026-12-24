@@ -1,0 +1,23 @@
+# Test-only: the rows of a TestSheet.
+name: TestSheetLine
+module: test
+kind: child
+
+fields:
+  - { name: customer,   type: Link,     options: Customer }
+  - { name: qty,        type: Float,    required: true }
+  - { name: size,       type: Select,   options: [S, M, L], default: M }
+  - { name: price,      type: Currency, currency-field: currency, default: 0 }   # the sheet's currency
+  - { name: fee,        type: Currency, currency-field: fee_currency }           # its own
+  - { name: fee_currency, type: CurrencyCode }
+  - { name: phone,      type: Data,     pii: true }
+  - { name: ready_at,   type: Datetime }
+  - { name: amount,     type: Currency, currency-field: currency, read-only: true }
+  - { name: checked_at, type: Datetime, read-only: true }
+  - { name: ticket,     type: Data,     read-only: true }   # the hook writes it once
+  - { name: settled_in, type: CurrencyCode, read-only: true }
+
+translations:
+  vi:
+    label: Dòng thử
+    fields: { qty: Số lượng }

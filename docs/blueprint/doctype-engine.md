@@ -60,6 +60,20 @@ api:
 
 Running today, beyond the sample above: field type `CurrencyCode`, the attributes `translatable` (one text per language), `currency` and `currency-field` (which currency an amount is in), and a `translations` block with labels per language. See [Languages, time zones and currencies](../internationalisation.md).
 
+Child tables also run today. The rows' DocType declares `kind: child` and only its fields; the document names it in a `Table` field:
+
+```yaml
+name: OrderLine
+kind: child
+fields:
+  - { name: item,   type: Link,     options: Item, required: true }
+  - { name: qty,    type: Float,    required: true }
+  - { name: price,  type: Currency, currency-field: currency }   # a field of the row, else of the document
+  - { name: amount, type: Currency, currency-field: currency, read-only: true }
+```
+
+A write replaces the whole list; send the `version` you read in `If-Match`, and the write is refused if someone saved in between. The kernel gives each row a `row_id`; a row sent back with it keeps its read-only cells. A child DocType has no documents, permissions or naming of its own, and cannot hold `Table` or `Attach` fields, nor `projected` or `translatable` ones. Hooks read rows with `Document.rows("lines")`.
+
 ## 2. Storage strategy: zero-DDL by default, ledgers where it matters
 
 Frappe creates one table per DocType and runs DDL when you add a Custom Field. Astra never runs DDL for a form change in production, and still gives accounting-grade storage where ERP needs it.

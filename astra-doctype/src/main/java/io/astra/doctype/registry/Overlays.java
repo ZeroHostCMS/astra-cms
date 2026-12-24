@@ -5,6 +5,7 @@ import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.DocTypeDefinition.FieldTranslation;
 import io.astra.spi.doctype.DocTypeDefinition.Translation;
 import io.astra.spi.doctype.FieldDefinition;
+import io.astra.spi.doctype.FieldType;
 
 import io.astra.spi.i18n.InvalidArgumentException;
 import io.astra.spi.i18n.Message;
@@ -61,6 +62,10 @@ public final class Overlays {
                 if (!MODIFIABLE.contains(k)) throw new InvalidArgumentException(Message.of("overlay.property.fixed", "property", k));
             });
             FieldDefinition f = fields.get(i);
+            // Stored rows were checked against the DocType the app chose.
+            if (f.type() == FieldType.TABLE && (m.has("options") || m.has("default"))) {
+                throw new InvalidArgumentException(Message.of("overlay.property.fixed", "property", m.has("options") ? "options" : "default"));
+            }
             // The apps' own labels are English: keep them for English readers of a tenant that speaks something else.
             if (m.hasNonNull("label")) labels.put(name, new FieldTranslation(m.get("label").asText(), null));
             fields.set(i, new FieldDefinition(f.name(), f.type(),
@@ -82,6 +87,10 @@ public final class Overlays {
             if (indexOf(fields, f.name()) >= 0) throw new InvalidArgumentException(Message.of("overlay.field.exists", "field", f.name(), "doctype", base.name()));
             if (f.projected() || f.readOnly()) {
                 throw new InvalidArgumentException(Message.of("overlay.field.restricted", "field", f.name()));
+            }
+            // A row's own currency field wins over the document's: adding one would change what stored amounts mean.
+            if (base.child() && base.fields().stream().anyMatch(c -> f.name().equals(c.currencyField()))) {
+                throw new InvalidArgumentException(Message.of("overlay.field.currency", "field", f.name(), "doctype", base.name()));
             }
             fields.add(f);
         }

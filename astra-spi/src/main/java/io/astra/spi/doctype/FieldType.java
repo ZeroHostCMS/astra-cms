@@ -13,7 +13,7 @@ public enum FieldType {
     DATETIME,
     SELECT,     // one of options
     LINK,       // reference to another DocType by name
-    TABLE,      // child table (list of child documents)
+    TABLE,      // rows of a DocType declared kind: child, stored inside the document
     JSON,       // free-form object
     ATTACH      // a file, base64-encoded (for example a tenant's WebAssembly module)
 }

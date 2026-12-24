@@ -5,6 +5,7 @@ import io.astra.doctype.permission.DocPermissions.Action;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.kernel.tenant.TenantRequest;
 import io.astra.kernel.tenant.TenantScope;
+import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
@@ -99,16 +100,32 @@ public class DocResource {
         return scoped(() -> created(store.insert(doctype, body, tenant.userId(), language)));
     }
 
+    /**
+     * Changes the fields in the body. {@code If-Match} names the {@code version} the caller read, and the update is
+     * refused when somebody has saved since. Send it with a Table field: its rows replace the stored ones, those
+     * another person added included.
+     */
     @PUT
     @Path("/{name}")
     public Map<String, Object> update(@PathParam("doctype") String doctype, @PathParam("name") String name,
                                       @HeaderParam(HttpHeaders.CONTENT_LANGUAGE) String language,
+                                      @HeaderParam(HttpHeaders.IF_MATCH) String read,
                                       Map<String, Object> patch) {
         // The permission check (if-owner rules need the stored document) runs inside the update's transaction.
         return scoped(() -> store.update(doctype, name, patch, language,
-                        existing -> permissions.requireWrite(doctype, tenant.roles(), tenant.userId(), existing))
+                        existing -> {
+                            permissions.requireWrite(doctype, tenant.roles(), tenant.userId(), existing);
+                            requireVersion(existing, read);
+                        })
                 .map(this::toJson)
                 .orElseThrow(() -> notFound(doctype, name)));
+    }
+
+    private static void requireVersion(Document existing, String read) {
+        if (read == null || read.isBlank() || read.trim().equals("*")) return;
+        if (!read.trim().replace("\"", "").equals(String.valueOf(existing.version()))) {
+            throw DocValidationException.of("doc.concurrent-modification", "doctype", existing.doctype(), "name", existing.name());
+        }
     }
 
     @POST

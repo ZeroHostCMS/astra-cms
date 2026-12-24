@@ -1,11 +1,13 @@
 package io.astra.spi.doc;
 
+import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.money.Money;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Currency;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -30,6 +32,7 @@ public final class Document {
     private String amendedFrom;
     private final Map<String, Object> data;
     private Function<String, Currency> currencies;
+    private RowCurrencies rowCurrencies;
 
     public Document(String doctype, Map<String, Object> data) {
         this.doctype = doctype;
@@ -69,6 +72,59 @@ public final class Document {
 
     /** Set by the kernel: how to find a field's currency in this document. */
     public Document currencies(Function<String, Currency> currencies) { this.currencies = currencies; return this; }
+
+    /** Finds the currency of a Currency field of a row: in the row, or in the document it belongs to. */
+    @FunctionalInterface
+    public interface RowCurrencies {
+        Currency of(String table, Map<String, Object> row, String field);
+    }
+
+    /** Set by the kernel, like {@link #currencies(Function)}. */
+    public Document rowCurrencies(RowCurrencies rowCurrencies) { this.rowCurrencies = rowCurrencies; return this; }
+
+    /**
+     * The rows of a Table field, in order; empty when there are none. Rows are live: what a hook sets in one is saved
+     * with the document. To add or remove rows, {@link #set} the field to a new list of maps.
+     */
+    public List<Row> rows(String table) {
+        if (!(data.get(table) instanceof List<?> list)) return List.of();
+        return list.stream().map(r -> new Row(table, asRow(r))).toList();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asRow(Object row) { return (Map<String, Object>) row; }
+
+    /** One row of a Table field. */
+    public final class Row {
+
+        private final String table;
+        private final Map<String, Object> cells;
+
+        private Row(String table, Map<String, Object> cells) {
+            this.table = table;
+            this.cells = cells;
+        }
+
+        /** The row's identifier within the document; null for a row a hook has just added. */
+        public String id() { return getString(DocTypeDefinition.ROW_ID); }
+
+        public Map<String, Object> data() { return cells; }
+        public Object get(String field) { return cells.get(field); }
+        public String getString(String field) { Object v = cells.get(field); return v == null ? null : v.toString(); }
+        public Row set(String field, Object value) { cells.put(field, value); return this; }
+
+        /** As {@link Document#money}, for a Currency field of the row. */
+        public Money money(String field) {
+            Object v = cells.get(field);
+            if (v == null || v.toString().isBlank()) return null;
+            return Money.rounded(new BigDecimal(v.toString()), currencyOf(field));
+        }
+
+        public Currency currencyOf(String field) {
+            if (rowCurrencies == null) throw new IllegalStateException("this " + doctype + " was not loaded by the kernel; its currencies are unknown");
+            return rowCurrencies.of(table, cells, field);
+        }
+    }
 
     /** The text of a translatable field in {@code locale}, when somebody wrote one; {@link #get} has the default language's. */
     public Optional<String> translation(Locale locale, String field) {
