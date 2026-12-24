@@ -1,0 +1,41 @@
+name: Item
+module: erp
+kind: master
+naming: { field: code }
+
+# What a shop sells, stocks, or both. Cashiers read items, so what an item costs is never kept here.
+fields:
+  - { name: code,           type: Data,     required: true, in-list: true, label: Item code }
+  - { name: title,          type: Data,     required: true, in-list: true, translatable: true, label: Item name }
+  - { name: group,          type: Link,     options: ItemGroup, required: true, in-list: true, projected: true, label: Group }
+  - { name: stock_unit,     type: Link,     options: UoM, required: true, in-list: true, label: Stock unit }
+  - { name: stocked,        type: Check,    default: false, in-list: true, projected: true, label: Kept in stock }   # milk is, a latte is not
+  - { name: sellable,       type: Check,    default: false, in-list: true, projected: true, label: On sale }         # needs sale_price and tax_category
+  - { name: sale_price,     type: Currency, in-list: true, label: Sale price }     # in the tenant's base currency
+  - { name: tax_category,   type: Link,     options: TaxCategory, label: Tax category }
+  - { name: image,          type: Attach,   label: Image }
+  - { name: active,         type: Check,    default: true, in-list: true, projected: true, label: Active }
+  - { name: purchase_units, type: Table,    options: ItemPurchaseUnit, label: Purchase units }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: store-manager, read: true, create: true, write: true }
+  - { role: accountant,    read: true }
+  - { role: cashier,       read: true }
+  - { role: release-bot,   read: true }   # the AI's token: reads the menu, writes nothing
+
+translations:
+  vi:
+    label: Mặt hàng
+    fields:
+      code: Mã mặt hàng
+      title: Tên mặt hàng
+      group: Nhóm
+      stock_unit: Đơn vị tồn kho
+      stocked: Có theo dõi tồn kho
+      sellable: Có bán
+      sale_price: Giá bán
+      tax_category: Loại thuế
+      image: Hình ảnh
+      active: Đang dùng
+      purchase_units: Các đơn vị mua

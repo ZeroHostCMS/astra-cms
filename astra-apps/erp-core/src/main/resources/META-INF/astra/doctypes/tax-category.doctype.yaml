@@ -1,0 +1,25 @@
+name: TaxCategory
+module: erp
+kind: master
+naming: { field: code }
+
+# VAT rates are the tenant's data: the law changes them, sometimes for a few months only.
+fields:
+  - { name: code,          type: Data,  required: true, in-list: true, label: Tax category code }
+  - { name: receipt_label, type: Data,  required: true, in-list: true, translatable: true, label: Label on receipts }
+  - { name: rate_percent,  type: Float, required: true, in-list: true, label: Rate (%) }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: store-manager, read: true, create: true, write: true }
+  - { role: accountant,    read: true, write: true }
+  - { role: cashier,       read: true }
+  - { role: release-bot,   read: true }   # the AI's token: reads the menu, writes nothing
+
+translations:
+  vi:
+    label: Loại thuế
+    fields:
+      code: Mã loại thuế
+      receipt_label: Nhãn trên hóa đơn
+      rate_percent: Thuế suất (%)
