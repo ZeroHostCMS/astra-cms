@@ -221,9 +221,9 @@ class StockDocumentsTest {
     void theSuppliersLineIsPostedToTheDong() {
         cafe("doc-exact");
         TenantContext.run("doc-exact", () -> {
-            // 1000000 ÷ 12 has no end, and 7 cartons at the rounded rate would be 7000000.0000028 at best
+            // 1000000 ÷ 12 has no end
             assertEquals(List.of("84 7000000"), cells(enter(entry("Receipt", "W1", "MILK 7 CARTON 1000000")), "stock_qty", "value"));
-            // 700000 sleeves of 50: at 0.000067 a piece the line would lose 5 of its 2333 đồng per thousand
+            // 700000 sleeves of 50: 35 million pieces at the rounded rate of 0.066667 would come to 2333345
             assertEquals(List.of("35000000 2333333"), cells(enter(entry("Receipt", "W1", "CUPS 700000 SLEEVE 3.333333")), "stock_qty", "value"));
             // A price with fractions, as on an invoice without VAT: 3 × 8333.3333 is 25000
             assertEquals(List.of("3 25000"), cells(enter(entry("Receipt", "W1", "BEANS 3 KG 8333.3333")), "stock_qty", "value"));
