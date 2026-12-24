@@ -80,6 +80,11 @@
       </dependency>
       <dependency>
         <groupId>io.astra</groupId>
+        <artifactId>astra-app-erp-stock</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.astra</groupId>
         <artifactId>astra-app-express</artifactId>
         <version>${project.version}</version>
       </dependency>
