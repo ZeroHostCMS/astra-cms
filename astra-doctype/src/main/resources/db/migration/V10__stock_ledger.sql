@@ -12,7 +12,7 @@ CREATE TABLE astra_stock_ledger (
     qty           numeric(18, 6) NOT NULL,   -- above zero into the warehouse, below zero out of it
     rate          numeric(28, 6),            -- value of one stock unit, rounded for reading; value is what counts
     value         numeric(18, 4) NOT NULL,   -- in whole units of what the base currency can pay
-    purchase      boolean        NOT NULL DEFAULT false,   -- a receipt whose own rate tells what the item costs now
+    purchase      boolean        NOT NULL DEFAULT false,   -- a receipt whose own rate, above zero, tells what the item costs now
     balance_qty   numeric(18, 6) NOT NULL,   -- of the item in the warehouse after this row
     balance_value numeric(18, 4) NOT NULL,
     voucher_type  text           NOT NULL,
@@ -89,6 +89,8 @@ CREATE TRIGGER astra_stock_voucher_row_no_truncate
 -- part of the ledger without its protection, and ATTACH, unlike CREATE TABLE ... PARTITION OF, lets everybody else read
 -- and post while this transaction is open. ATTACH adds the parent's indexes and row triggers. The advisory lock makes a
 -- second transaction that needs a new month wait for the first instead of failing on a table that exists by then.
+-- Months must stay attached: a table with a month's name counts as that month, so after somebody detaches one, postings
+-- dated in it fail until it is attached again or renamed.
 CREATE FUNCTION astra_stock_ledger_ensure_partition(d date) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE
     first_day date := date_trunc('month', d)::date;

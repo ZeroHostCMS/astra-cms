@@ -134,7 +134,9 @@ public class StockLedgerStore implements StockLedger {
                         : m.value() != null ? balance.payable(m.value()) : costs.get(m.costOf());
                 BigDecimal rate = m.rate() != null ? m.rate().setScale(StockValue.RATE_SCALE) : StockValue.rateOf(cost, qty);
                 BigDecimal revaluation = balance.revaluationOnReceipt(qty, cost);
-                boolean purchase = m.rate() != null;
+                // Free goods say nothing about what the item costs: a rate of zero would make shortages free and switch the check
+                // of reversals off.
+                boolean purchase = m.rate() != null && m.rate().signum() > 0;
                 // What comes back or from another warehouse has a price of its own past; it only helps when nothing else is known.
                 if (purchase || balance.lastRate() == null && rate.signum() > 0) balance.lastRate(rate);
                 rows.add(move(balance, new Posted(m.row(), m.item(), m.warehouse(), Kind.MOVEMENT, qty, rate, cost), purchase));

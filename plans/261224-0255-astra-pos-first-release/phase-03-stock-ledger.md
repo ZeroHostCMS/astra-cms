@@ -32,7 +32,7 @@ Follow `LedgerStore`: engine in `astra-doctype`, contract in `astra-spi`, no acc
 **Rules**
 
 - Moving average. Every value is rounded to the decimals of the tenant's base currency (none for VND) when it is posted to stock, so both ledgers carry exactly the same amounts. The remainder stays with the goods left. Rates keep six decimals.
-- Only purchases set the last known rate. A return or a transfer sets it only when none is known and its own rate is above zero.
+- Only purchases at a rate above zero set the last known rate; free goods do not. A return or a transfer sets it only when none is known and its own rate is above zero.
 - After a reversal the value is corrected to quantity times last known rate when goods are left and their value is zero, has the opposite sign, or gives an average more than 2 times or less than half that rate. The correction is returned as a `Revaluation`. An average that was already that far off before the reversal, and that the reversal did not move by the same factor, is left alone.
 - A document posts stock first, then the general ledger. A cancel reverses stock, then the general ledger, and then posts the `Revaluation` rows that the stock reversal returned.
 - A posting date lies between 10 years before and 1 year after the business date.

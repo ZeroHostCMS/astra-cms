@@ -13,6 +13,16 @@ dependencies: [3]
 
 A shop can receive goods, count stock and say what each drink is made of.
 
+## Before this phase
+
+The general ledger (`astra_ledger`) needs its own change first, because stock documents will post to it all day:
+
+- Creating a month still takes an `ACCESS EXCLUSIVE` lock on the whole table and blocks every tenant until the transaction commits.
+- `LedgerStore.ensurePartition` remembers a partition even when the transaction that created it rolled back. Later rows of that month then land in the default partition, and creating the month fails from then on.
+- The application role can `TRUNCATE` the table, for all tenants at once.
+
+The remedy is the one used for the stock ledger in `V10__stock_ledger.sql`: build the month as a finished table and attach it, have no default partition, remember nothing, and refuse `TRUNCATE`. In addition, rows already in the default partition must be moved to their months. Back up the database before that migration.
+
 ## Design
 
 New app `astra-apps/erp-stock`.

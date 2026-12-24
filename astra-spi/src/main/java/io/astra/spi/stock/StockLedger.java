@@ -24,7 +24,8 @@ import java.util.Objects;
  *       with the goods in stock, and whoever issues the last of them takes all the value that is left.</li>
  *   <li>An issue of more than there is empties the stock at its value; the rest is costed at the last known rate, or at
  *       zero when none is known. The balance is then below zero in quantity and value.</li>
- *   <li>The last known rate is that of the latest purchase ({@link Movement#received}). Goods returned or transferred
+ *   <li>The last known rate is that of the latest purchase ({@link Movement#received}) at a rate above zero; free
+ *       goods say nothing about what the item costs. Goods returned or transferred
  *       in bring a cost from the past, so they tell a rate only while no purchase has: the first one that cost
  *       anything counts. Reversed receipts do not count.</li>
  *   <li>A receipt into such a balance settles the shortage first. What was short was costed at a guess, and the
@@ -81,7 +82,7 @@ public interface StockLedger {
             }
         }
 
-        /** Goods bought: in at a cost per stock unit, which becomes the last known rate. */
+        /** Goods bought: in at a cost per stock unit, which becomes the last known rate unless it is zero. */
         public static Movement received(String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal rate) {
             return new Movement(row, item, warehouse, qty, unit, Objects.requireNonNull(rate, "rate"), null, null);
         }

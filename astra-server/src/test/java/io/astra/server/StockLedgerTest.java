@@ -392,6 +392,49 @@ class StockLedgerTest {
     }
 
     @Test
+    void freeGoodsDoNotMakeTheItemFree() {
+        cafe("stk-free");
+        TenantContext.run("stk-free", () -> {
+            post("A", in("10", "30000"));
+            post("B", in("1", "0"));
+            assertBalance("11.000000", "300000.0000", "30000.000000");
+            // The 11 in stock cost their 300000, the 2 that are missing 30000 each
+            assertEquals(List.of("MOVEMENT -13.000000 27692.307692 -360000.0000"), shown(post("S", out("13"))));
+            assertBalance("-2.000000", "-60000.0000", "30000.000000");
+
+            // 9 at 20000, 11 at 40000 and a free one: 620000 for 21. 11 sold take 324761.9 of it, and without the first
+            // receipt 1 is left, with 115238
+            post("C", Movement.received("1", "BEANS", "W1", n("9"), "KG", n("20000")));
+            post("D", Movement.received("1", "BEANS", "W1", n("11"), "KG", n("40000")));
+            post("E", Movement.received("1", "BEANS", "W1", n("1"), "KG", n("0")));
+            assertEquals("-324762.0000", post("T", Movement.issued("1", "BEANS", "W1", n("11"), "KG")).getFirst().value().toPlainString());
+            assertEquals(List.of("REVERSAL -9.000000 20000.000000 -180000.0000", "REVALUATION 0.000000 - -75238.0000"), shown(stock.reverse("Test", "C")));
+            assertBalance("BEANS", "W1", "1.000000", "40000.0000", "40000.000000");
+
+            // With 10 sold for 295238, 2 are left with 144762: 72381 each is less than twice 40000, so it stands
+            post("F", Movement.received("1", "BEANS", "W2", n("9"), "KG", n("20000")));
+            post("G", Movement.received("1", "BEANS", "W2", n("11"), "KG", n("40000")));
+            post("H", Movement.receivedFor("1", "BEANS", "W2", n("1"), "KG", n("0")));   // free by its total value
+            assertEquals("-295238.0000", post("U", Movement.issued("1", "BEANS", "W2", n("10"), "KG")).getFirst().value().toPlainString());
+            assertEquals(List.of("REVERSAL -9.000000 20000.000000 -180000.0000"), shown(stock.reverse("Test", "F")));
+            assertBalance("BEANS", "W2", "2.000000", "144762.0000", "40000.000000");
+
+            // Only free goods: no rate is known, before and after one of them is taken back
+            post("I", Movement.received("1", "MILK", "W2", n("1"), "L", n("0")));
+            post("J", Movement.receivedFor("1", "MILK", "W2", n("1"), "L", n("0")));
+            assertBalance("MILK", "W2", "2.000000", "0.0000", "-");
+            stock.reverse("Test", "I");
+            assertBalance("MILK", "W2", "1.000000", "0.0000", "-");
+        });
+        assertLedgerAddsUp("stk-free");
+        TenantContext.run("stk-free", () -> {
+            stock.reverse("Test", "D");   // the latest purchase goes and leaves none: C went before it
+            assertNull(stock.balance("BEANS", "W1").lastRate());
+        });
+        assertLedgerAddsUp("stk-free");
+    }
+
+    @Test
     void aTinyQuantityOfGreatValueCanLeave() {
         cafe("stk-tiny");
         TenantContext.run("stk-tiny", () -> {
@@ -467,9 +510,13 @@ class StockLedgerTest {
                         String warehouse = first ? "W1" : "W2";
                         BigDecimal qty = BigDecimal.valueOf(random.nextInt(1, 9_000_000), 6);
                         places.add(List.of(item, warehouse));
+                        boolean free = random.nextInt(4) == 0;
                         switch (random.nextInt(7)) {
-                            case 0, 1 -> movements.add(Movement.received("" + row, item, warehouse, qty, unit, BigDecimal.valueOf(random.nextInt(50_000_000), 3)));
-                            case 2 -> movements.add(Movement.receivedFor("" + row, item, warehouse, qty, unit, BigDecimal.valueOf(random.nextInt(100_000))));
+                            case 0, 1 -> {
+                                movements.add(Movement.received("" + row, item, warehouse, qty, unit, free ? BigDecimal.ZERO : BigDecimal.valueOf(random.nextInt(50_000_000), 3)));
+                                if (free) seen.add("free receipt");
+                            }
+                            case 2 -> movements.add(Movement.receivedFor("" + row, item, warehouse, qty, unit, free ? BigDecimal.ZERO : BigDecimal.valueOf(random.nextInt(100_000))));
                             case 3 -> {
                                 String other = first ? "W2" : "W1";
                                 places.add(List.of(item, other));
@@ -489,7 +536,7 @@ class StockLedgerTest {
                 for (Map<String, Object> b : allBalances()) inStock = inStock.add((BigDecimal) b.get("value"));
                 assertEquals(0, inStock.compareTo(books.balance(INVENTORY, null)), "after " + voucher + ": " + inStock + " in stock, " + books.balance(INVENTORY, null) + " in the books");
             }
-            assertEquals(Set.of("transfer", "shortage settled", "reversal", "corrected reversal"), seen);
+            assertEquals(Set.of("transfer", "free receipt", "shortage settled", "reversal", "corrected reversal"), seen);
         });
         assertLedgerAddsUp("stk-books");
     }
