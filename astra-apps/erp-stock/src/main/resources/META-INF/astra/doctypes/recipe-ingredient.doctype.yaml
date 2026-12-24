@@ -1,0 +1,19 @@
+name: RecipeIngredient
+module: stock
+kind: child
+
+# Waste is added to the quantity: 200 ml of milk with 5 % waste takes 210 ml from stock.
+fields:
+  - { name: item,          type: Link,  options: Item, required: true, label: Ingredient }
+  - { name: quantity,      type: Float, required: true, label: Quantity }
+  - { name: unit,          type: Link,  options: UoM, required: true, label: Unit }   # the item's stock unit or one it lists
+  - { name: waste_percent, type: Float, default: 0, label: "Waste (%, added to the quantity)" }
+
+translations:
+  vi:
+    label: Nguyên liệu của công thức
+    fields:
+      item: Nguyên liệu
+      quantity: Định lượng
+      unit: Đơn vị
+      waste_percent: Hao hụt (%, cộng thêm vào định lượng)

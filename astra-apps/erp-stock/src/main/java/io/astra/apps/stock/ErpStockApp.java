@@ -17,6 +17,8 @@ public class ErpStockApp implements AstraApp {
 
     @Override
     public List<String> doctypeResources() {
-        return List.of();
+        return List.of(
+                "META-INF/astra/doctypes/recipe.doctype.yaml",
+                "META-INF/astra/doctypes/recipe-ingredient.doctype.yaml");
     }
 }
