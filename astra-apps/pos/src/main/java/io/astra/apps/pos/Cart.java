@@ -9,18 +9,19 @@ import java.util.List;
  * @param store the code of the store that sells
  * @param at    when it was rung up, on the wall clock of the shop: promotions run by weekday and hour
  */
-record Cart(String store, LocalDateTime at, List<Line> lines) {
+public record Cart(String store, LocalDateTime at, List<Line> lines) {
 
-    Cart { lines = List.copyOf(lines); }
+    public Cart { lines = List.copyOf(lines); }
 
     /**
      * @param row     identifies the line within its receipt
      * @param item    the code of an item on sale
      * @param qty     whole pieces, above zero
-     * @param options the codes of the chosen modifier options, sizes included
+     * @param options the chosen modifier options, sizes included, each written as {@code <group>:<option>} like in the price
+     *                book, for example {@code SIZE:L}; the codes themselves consist of letters, digits, {@code -} and {@code _}
      */
-    record Line(String row, String item, int qty, List<String> options) {
+    public record Line(String row, String item, int qty, List<String> options) {
 
-        Line { options = List.copyOf(options); }
+        public Line { options = List.copyOf(options); }
     }
 }
