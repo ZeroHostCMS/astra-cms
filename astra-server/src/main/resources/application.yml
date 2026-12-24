@@ -121,6 +121,8 @@ astra:
         - META-INF/astra/doctypes/item-unit.doctype.yaml
         - META-INF/astra/doctypes/item.doctype.yaml
         - META-INF/astra/doctypes/pricing-rule.doctype.yaml
+        - META-INF/astra/doctypes/recipe-ingredient.doctype.yaml
+        - META-INF/astra/doctypes/recipe.doctype.yaml
         - META-INF/astra/doctypes/stock-count.doctype.yaml
         - META-INF/astra/doctypes/stock-count-line.doctype.yaml
         - META-INF/astra/doctypes/stock-entry.doctype.yaml
@@ -147,6 +149,8 @@ astra:
       every: "off"                         # tests run the rollout job by hand
     jobs:
       every: "off"                         # and the tenant jobs
+    ledger:
+      check-every: "off"                   # and the check of the ledger's partitions
   quarkus:
     redis:
       devservices:

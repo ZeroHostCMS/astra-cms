@@ -19,6 +19,8 @@ public class ErpStockApp implements AstraApp {
     public List<String> doctypeResources() {
         return List.of(
                 "META-INF/astra/doctypes/inventory-accounts.doctype.yaml",
+                "META-INF/astra/doctypes/recipe.doctype.yaml",
+                "META-INF/astra/doctypes/recipe-ingredient.doctype.yaml",
                 "META-INF/astra/doctypes/stock-count.doctype.yaml",
                 "META-INF/astra/doctypes/stock-count-line.doctype.yaml",
                 "META-INF/astra/doctypes/stock-entry.doctype.yaml",
