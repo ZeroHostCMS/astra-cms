@@ -127,6 +127,7 @@ astra:
         - META-INF/astra/doctypes/stock-count-line.doctype.yaml
         - META-INF/astra/doctypes/stock-entry.doctype.yaml
         - META-INF/astra/doctypes/stock-entry-line.doctype.yaml
+        - META-INF/astra/doctypes/stock-reason.doctype.yaml
         - META-INF/astra/doctypes/store.doctype.yaml
         - META-INF/astra/doctypes/support-ticket.doctype.yaml
         - META-INF/astra/doctypes/tax-category.doctype.yaml

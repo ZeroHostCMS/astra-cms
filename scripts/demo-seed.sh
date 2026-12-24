@@ -206,11 +206,16 @@ seed_hrm_hanoi() {
 stock_accounts() {
   local a
   for a in '152|Nguyên liệu, vật liệu|Asset' '156|Hàng hóa|Asset' '632|Giá vốn hàng bán|Expense' '1111|Tiền Việt Nam|Asset' \
-           '1381|Tài sản thiếu chờ xử lý|Asset' '3381|Tài sản thừa chờ giải quyết|Liability'; do
+           '1381|Tài sản thiếu chờ xử lý|Asset' '3381|Tài sản thừa chờ giải quyết|Liability' '331|Phải trả cho người bán|Liability'; do
     IFS='|' read -r num name type <<<"$a"
     call "$1" POST /api/doc/Account "{\"account_number\":\"$num\",\"account_name\":\"$name\",\"root_type\":\"$type\"}" >/dev/null
   done
   call "$1" POST /api/doc/InventoryAccounts '{"inventory_account":"152","cost_of_goods_sold":"632","receipt_counterpart":"1111","issue_expense":"642","count_shortage":"1381","count_surplus":"3381"}' >/dev/null
+  for a in 'Trả tiền mặt|Receipt|1111' 'Nợ nhà cung cấp|Receipt|331' 'Hàng hỏng, hết hạn|Issue|642' 'Bữa ăn nhân viên|Issue|642'; do
+    IFS='|' read -r name type num <<<"$a"
+    call "$1" POST /api/doc/StockReason "{\"title\":\"$name\",\"purpose\":\"$type\",\"account\":\"$num\"}" >/dev/null
+  done
+  echo "  $1: four stock reasons, a proposal as well"
   echo "  $1: inventory accounts 152 (or 156), 632, 1111, 642, 1381, 3381: a proposal, to be confirmed by an accountant"
 }
 

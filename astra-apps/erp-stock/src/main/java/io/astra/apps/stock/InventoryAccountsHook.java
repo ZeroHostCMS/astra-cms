@@ -6,10 +6,12 @@ import io.astra.spi.doc.DocumentService;
 import io.astra.spi.doc.DocumentService.LockMode;
 import io.astra.spi.hook.DocLifecycleHook;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.ledger.GeneralLedger;
 import io.astra.spi.stock.StockLedger;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -20,8 +22,8 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * An inventory account equals the value of the stock in its warehouses. That holds only while nothing else posts to it,
- * and while a warehouse keeps its account as long as it holds stock.
+ * An inventory account equals the value of the stock in its warehouses. That holds only when it starts at zero, while
+ * nothing else posts to it, and while a warehouse keeps its account as long as it holds stock.
  */
 @ApplicationScoped
 public class InventoryAccountsHook implements DocLifecycleHook {
@@ -31,6 +33,7 @@ public class InventoryAccountsHook implements DocLifecycleHook {
 
     @Inject DocumentService docs;
     @Inject StockLedger stock;
+    @Inject GeneralLedger ledger;
 
     @Override
     public String doctype() { return InventoryAccounts.DOCTYPE; }
@@ -67,21 +70,49 @@ public class InventoryAccountsHook implements DocLifecycleHook {
                 errors.add(Message.of("stock.accounts.not-an-asset", "field", field, "account", name));
             }
         });
-        if (settings.name() != null) checkStock(settings, errors);
+        if (errors.isEmpty()) checkLedgers(settings, inventory, errors);
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
     }
 
     /**
-     * A warehouse that holds stock keeps its account, or the value would stay on the old one. Documents that post hold
-     * the settings shared until they commit, so once this has them alone every balance is final and no new one can start.
+     * Compares with what is posted. Documents that move stock hold the settings shared until they commit, so once this has
+     * them alone, every balance they make is final and no new one can start.
+     *
+     * @param inventory field → inventory account
      */
-    private void checkStock(Document settings, List<Message> errors) {
+    private void checkLedgers(Document settings, Map<String, String> inventory, List<Message> errors) {
         InventoryAccounts next = InventoryAccounts.of(settings);
-        InventoryAccounts stored = docs.get(InventoryAccounts.DOCTYPE, InventoryAccounts.NAME).map(InventoryAccounts::of).orElseThrow();
-        if (stored.inventory().equals(next.inventory()) && stored.byWarehouse().equals(next.byWarehouse())) return;   // hold up nobody
-        docs.lock(InventoryAccounts.DOCTYPE, InventoryAccounts.NAME, LockMode.EXCLUSIVE);
-        // Read again: if somebody changed the settings meanwhile, saving this older version fails, whatever is found here.
-        InventoryAccounts before = docs.get(InventoryAccounts.DOCTYPE, InventoryAccounts.NAME).map(InventoryAccounts::of).orElseThrow();
+        InventoryAccounts before = null;   // there are none yet
+        if (settings.name() != null) {
+            InventoryAccounts stored = stored();
+            if (stored.inventory().equals(next.inventory()) && stored.byWarehouse().equals(next.byWarehouse())) return;   // hold up nobody
+            docs.lock(InventoryAccounts.DOCTYPE, InventoryAccounts.NAME, LockMode.EXCLUSIVE);
+            before = stored();   // again: if somebody changed the settings meanwhile, saving this older version fails, whatever is found here
+        }
+        checkAdopted(before, inventory, errors);
+        if (before != null) checkStock(before, next, errors);
+    }
+
+    private InventoryAccounts stored() {
+        return docs.get(InventoryAccounts.DOCTYPE, InventoryAccounts.NAME).map(InventoryAccounts::of).orElseThrow();
+    }
+
+    /** What an account holds when it becomes an inventory account is no stock, and what a reason would post to it is none either. */
+    private void checkAdopted(InventoryAccounts before, Map<String, String> inventory, List<Message> errors) {
+        Set<String> seen = new HashSet<>();
+        inventory.forEach((field, account) -> {
+            if (before != null && before.holdsStock(account) || !seen.add(account)) return;
+            BigDecimal balance = ledger.balance(account, null);
+            if (balance.signum() != 0) {
+                errors.add(Message.of("stock.accounts.balance", "field", field, "account", account, "balance", balance));
+            }
+            docs.find(StockReasonHook.DOCTYPE, Map.of("account", account), 1).forEach(reason ->
+                    errors.add(Message.of("stock.accounts.named-by-reason", "field", field, "account", account, "reason", reason.name())));
+        });
+    }
+
+    /** A warehouse that holds stock keeps its account, or the value would stay on the old one. */
+    private void checkStock(InventoryAccounts before, InventoryAccounts next, List<Message> errors) {
         for (String warehouse : stock.warehousesInStock()) {
             if (Objects.equals(before.of(warehouse), next.of(warehouse))) continue;
             boolean own = next.byWarehouse().containsKey(warehouse) || before.byWarehouse().containsKey(warehouse);

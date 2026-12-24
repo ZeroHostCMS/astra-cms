@@ -25,6 +25,7 @@ public class ErpStockApp implements AstraApp {
                 "META-INF/astra/doctypes/stock-count-line.doctype.yaml",
                 "META-INF/astra/doctypes/stock-entry.doctype.yaml",
                 "META-INF/astra/doctypes/stock-entry-line.doctype.yaml",
+                "META-INF/astra/doctypes/stock-reason.doctype.yaml",
                 "META-INF/astra/doctypes/warehouse-account.doctype.yaml");
     }
 }

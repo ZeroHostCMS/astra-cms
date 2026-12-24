@@ -25,6 +25,7 @@ import java.util.Currency;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
@@ -57,12 +58,9 @@ class StockDocuments {
 
     // --- Reading ---
 
-    /** Fills in today where no posting date was given, and refuses what is no date. */
+    /** Refuses what is no date. An empty one stays empty: a draft that waits is dated when it is submitted. */
     void checkDate(Document doc, List<Message> errors) {
-        if (blank(doc.get("posting_date"))) {
-            doc.set("posting_date", clock.today().toString());
-            return;
-        }
+        if (blank(doc.get("posting_date"))) return;
         try {
             date(doc);
         } catch (DateTimeParseException e) {
@@ -70,7 +68,17 @@ class StockDocuments {
         }
     }
 
-    static LocalDate date(Document doc) { return LocalDate.parse(doc.getString("posting_date")); }
+    private static LocalDate date(Document doc) { return LocalDate.parse(doc.getString("posting_date")); }
+
+    /** The date to post on, written down where none was given: the tenant's today. */
+    LocalDate dateToPost(Document doc) { return blank(doc.get("posting_date")) ? today(doc) : date(doc); }
+
+    /** Dates the document today. */
+    LocalDate today(Document doc) {
+        LocalDate today = clock.today();
+        doc.set("posting_date", today.toString());
+        return today;
+    }
 
     /**
      * The rows of {@code items} in stock units. Reports every row that cannot be read, so without a new error there is one
@@ -136,10 +144,13 @@ class StockDocuments {
     // --- Posting ---
 
     /** The accounts to post to, which cannot change any more until this transaction ends. */
-    InventoryAccounts accounts() {
-        if (docs.get(InventoryAccounts.DOCTYPE, InventoryAccounts.NAME).isEmpty()) throw DocValidationException.of("stock.accounts.missing");
+    InventoryAccounts accounts() { return accountsIfSet().orElseThrow(() -> DocValidationException.of("stock.accounts.missing")); }
+
+    /** As {@link #accounts}; empty when the tenant has not set them yet. */
+    Optional<InventoryAccounts> accountsIfSet() {
+        if (docs.get(InventoryAccounts.DOCTYPE, InventoryAccounts.NAME).isEmpty()) return Optional.empty();
         docs.lock(InventoryAccounts.DOCTYPE, InventoryAccounts.NAME, LockMode.SHARED);
-        return docs.get(InventoryAccounts.DOCTYPE, InventoryAccounts.NAME).map(InventoryAccounts::of).orElseThrow();   // what it says now, after waiting
+        return docs.get(InventoryAccounts.DOCTYPE, InventoryAccounts.NAME).map(InventoryAccounts::of);   // what it says now, after waiting
     }
 
     /** One voucher of the general ledger: every change of value once on an inventory account and once opposite it. */
@@ -169,10 +180,20 @@ class StockDocuments {
      * to. A second posting of the same voucher follows with what is only known now: corrections of the stock's value, and,
      * for a warehouse that was given another inventory account meanwhile, the value that came back to it on the old one.
      *
-     * @param posted the inventory account of each warehouse when the document was submitted
+     * <p>Refused when an account opposite the inventory has become an inventory account: its mirror entry would be value
+     * without stock.
+     *
+     * @param posted   the inventory account of each warehouse when the document was submitted
+     * @param opposite the read-only fields with the other accounts it posted to
      */
-    void cancel(Document doc, Map<String, String> posted) {
+    void cancel(Document doc, Map<String, String> posted, List<String> opposite) {
         InventoryAccounts accounts = accounts();
+        List<Message> errors = new ArrayList<>();
+        for (String field : opposite) {
+            String account = doc.getString(field);
+            if (!blank(account) && accounts.holdsStock(account)) errors.add(Message.of("stock.document.cancel-into-inventory", "field", field, "account", account, "voucher", doc.name()));
+        }
+        if (!errors.isEmpty()) throw DocValidationException.of(errors);
         List<Posted> rows = stock.reverse(doc.doctype(), doc.name());
         ledger.reverse(doc.doctype(), doc.name());
         Voucher voucher = new Voucher();

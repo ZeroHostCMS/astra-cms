@@ -6,9 +6,11 @@ import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.store.TenantTransactions;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
+import io.astra.spi.ledger.GeneralLedger.Entry;
 import io.astra.spi.stock.StockLedger.Balance;
 import io.astra.spi.stock.StockLedger.Movement;
 import io.astra.spi.tenant.TenantContext;
+import io.quarkus.test.junit.QuarkusMock;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.security.TestSecurity;
 import io.restassured.response.ValidatableResponse;
@@ -17,7 +19,10 @@ import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -33,6 +38,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -77,8 +83,26 @@ class StockDocumentsTest {
             for (String warehouse : List.of("W1", "W2", "W3")) store.insert("Warehouse", Map.of("code", warehouse, "title", warehouse), "fixture");
             Map.of("152", "Asset", "156", "Asset", "1111", "Asset", "331", "Liability", "1381", "Asset", "3381", "Liability", "632", "Expense", "642", "Expense", "811", "Expense")
                     .forEach((number, type) -> store.insert("Account", Map.of("account_number", number, "account_name", number, "root_type", type), "fixture"));
+            store.insert("Account", Map.of("account_number", "157", "account_name", "157", "root_type", "Asset"), "fixture");
+            store.insert("Account", Map.of("account_number", "511", "account_name", "511", "root_type", "Income"), "fixture");
             store.insert("InventoryAccounts", accounts(at("W3", "156")), "fixture");
+            reason("Owed to supplier", "Receipt", "331");
+            reason("Staff meals", "Issue", "811");
         });
+    }
+
+    private Document reason(String title, String purpose, String account) {
+        return store.insert("StockReason", Map.of("title", title, "purpose", purpose, "account", account), "fixture");
+    }
+
+    private Document settings(Map<String, Object> patch) { return store.update("InventoryAccounts", "inventory-accounts", patch).orElseThrow(); }
+
+    /** Brings an account to zero, as an accountant would by a voucher of their own. */
+    private void clear(String account) {
+        BigDecimal balance = books.balance(account, null);
+        books.post("Test", "CLEAR-" + account, LocalDate.now(), List.of(Entry.credit(account, null, balance.max(BigDecimal.ZERO)), Entry.debit(account, null, balance.negate().max(BigDecimal.ZERO)),
+                Entry.debit("1111", null, balance.max(BigDecimal.ZERO)), Entry.credit("1111", null, balance.negate().max(BigDecimal.ZERO))), null);
+        assertEquals("0", plain(books.balance(account, null)));
     }
 
     @SafeVarargs
@@ -96,7 +120,6 @@ class StockDocumentsTest {
 
     private static Map<String, Object> entry(String purpose, String warehouse, String... lines) {
         Map<String, Object> data = new LinkedHashMap<>(Map.of("purpose", purpose, "warehouse", warehouse, "items", Arrays.stream(lines).map(StockDocumentsTest::line).toList()));
-        if (purpose.equals("Issue")) data.put("reason", "Waste");
         return data;
     }
 
@@ -257,16 +280,19 @@ class StockDocumentsTest {
     // --- Issue and transfer ---
 
     @Test
-    void anIssueGoesToTheChosenExpense() {
+    void anIssueGoesToTheAccountOfItsReason() {
         cafe("doc-issue");
         TenantContext.run("doc-issue", () -> {
             enter(entry("Receipt", "W3", "MILK 1 CARTON 360000"));
             Map<String, Object> data = entry("Issue", "W3", "MILK 500 ML", "MILK 1 L");
-            data.put("expense_account", "811");
+            data.put("reason", "Staff meals");
             Document issue = enter(data);
             assertEquals(List.of("0.5 15000", "1 30000"), cells(issue, "stock_qty", "value"));
             assertEquals(List.of("156 -45000", "811 45000"), posted(issue));   // W3 has an account of its own
             assertStock("MILK", "W3", "10.5 315000");
+            Map<String, Object> onCredit = entry("Receipt", "W3", "MILK 1 L 30000");
+            onCredit.put("reason", "Owed to supplier");
+            assertEquals(List.of("156 30000", "331 -30000"), posted(enter(onCredit)));
         });
     }
 
@@ -314,21 +340,27 @@ class StockDocumentsTest {
         TenantContext.run("doc-fields", () -> {
             String another = "stock.entry.field-of-another-purpose ";
             Map<String, Object> receipt = entry("Receipt", "W1", "MILK 1 L 5");
-            receipt.putAll(Map.of("target_warehouse", "W2", "reason", "x", "expense_account", "642"));
-            assertEquals(List.of(another + "expense_account", another + "reason", another + "target_warehouse"), refusals(() -> store.insert("StockEntry", receipt, "u")));
+            String reason = "stock.entry.reason-of-another-purpose reason";
+            receipt.putAll(Map.of("target_warehouse", "W2", "reason", "Staff meals"));
+            assertEquals(List.of(another + "target_warehouse", reason), refusals(() -> store.insert("StockEntry", receipt, "u")));
 
             Map<String, Object> issue = entry("Issue", "W1", "MILK 1 L 5");
-            issue.putAll(Map.of("target_warehouse", "W2", "supplier_name", "x", "reference_number", "x", "counterpart_account", "1111"));
-            assertEquals(List.of(another + "counterpart_account", another + "reference_number", another + "supplier_name", another + "target_warehouse", another + "items[0].unit_cost"),
+            issue.putAll(Map.of("target_warehouse", "W2", "supplier_name", "x", "reference_number", "x", "reason", "Owed to supplier"));
+            assertEquals(List.of(another + "reference_number", another + "supplier_name", another + "target_warehouse", reason, another + "items[0].unit_cost"),
                     refusals(() -> store.insert("StockEntry", issue, "u")));
 
             Map<String, Object> transfer = transfer("W1", "W2", "MILK 1 L 5");
-            transfer.putAll(Map.of("supplier_name", "x", "reason", "x"));
-            assertEquals(List.of(another + "reason", another + "supplier_name", another + "items[0].unit_cost"), refusals(() -> store.insert("StockEntry", transfer, "u")));
+            transfer.putAll(Map.of("supplier_name", "x", "reason", "Staff meals"));
+            assertEquals(List.of(another + "supplier_name", reason, another + "items[0].unit_cost"), refusals(() -> store.insert("StockEntry", transfer, "u")));
 
-            Map<String, Object> unexplained = entry("Issue", "W1", "MILK 1 L");
-            unexplained.remove("reason");
-            assertEquals(List.of("doctype.field.required reason"), refusals(() -> store.insert("StockEntry", unexplained, "u")));
+            for (String field : List.of("counterpart_account", "expense_account")) {   // accounts come from the reason
+                Map<String, Object> data = entry("Issue", "W1", "MILK 1 L");
+                data.put(field, "642");
+                assertEquals(List.of("doctype.field.read-only " + field), refusals(() -> store.insert("StockEntry", data, "u")));
+            }
+            Map<String, Object> unknown = entry("Issue", "W1", "MILK 1 L");
+            unknown.put("reason", "x");
+            assertEquals(List.of("doc.link.not-found reason"), refusals(() -> store.insert("StockEntry", unknown, "u")));
             assertEquals(List.of("doctype.field.required items[0].unit_cost"), refusals(() -> store.insert("StockEntry", entry("Receipt", "W1", "MILK 1 L"), "u")));
             assertEquals(List.of("doctype.field.required target_warehouse"), refusals(() -> store.insert("StockEntry", entry("Transfer", "W1", "MILK 1 L"), "u")));
             assertEquals(List.of("stock.entry.same-warehouse target_warehouse"), refusals(() -> store.insert("StockEntry", transfer("W1", "W1", "MILK 1 L"), "u")));
@@ -375,8 +407,23 @@ class StockDocumentsTest {
             assertStock("MILK", "W1", "20 600000");
             assertStock("BEANS", "W1", "3 600000");
             assertBooksEqualStock("the cancelled count");
-            assertEquals(List.of("stock.count.item-repeated items[1].item"), refusals(() -> store.insert("StockCount", count("W1", "MILK 1 L", "MILK 1 CARTON"), "u")));
+            assertEquals(List.of("stock.count.item-repeated items[1].item"), refusals(() -> store.insert("StockCount", count("W1", "MILK 1 L", "MILK 1 L"), "u")));
             assertEquals(List.of("stock.document.count-invalid items[0].counted_qty"), refusals(() -> store.insert("StockCount", count("W1", "MILK -1 L"), "u")));
+        });
+    }
+
+    @Test
+    void oneItemIsCountedInSeveralUnits() {
+        cafe("doc-mixed");
+        TenantContext.run("doc-mixed", () -> {
+            enter(entry("Receipt", "W1", "MILK 30 L 30000", "BEANS 1 KG 5"));
+            Map<String, Object> data = count("W1", "MILK 2 CARTON", "BEANS 1 KG", "MILK 3 L", "MILK 500 ML");
+            assertEquals(List.of("30 -2.5 -", "1 0 -", "- - -", "- - -"), cells(store.insert("StockCount", data, "u"), "expected_qty", "difference", "value"));
+            Document doc = count(data);
+            assertEquals(List.of("30 -2.5 -75000", "1 0 0", "- - -", "- - -"), cells(doc, "expected_qty", "difference", "value"));
+            assertStock("MILK", "W1", "27.5 825000");
+            cancel(doc);
+            assertStock("MILK", "W1", "30 900000");
         });
     }
 
@@ -447,11 +494,139 @@ class StockDocumentsTest {
 
             // The value would leave the inventory account through the same account it came in by
             for (String inventory : List.of("152", "156")) {
-                Map<String, Object> data = entry("Receipt", "W1", "MILK 1 L 5");
-                data.put("counterpart_account", inventory);
-                assertEquals(List.of("stock.accounts.inventory-elsewhere counterpart_account"), refusals(() -> enter(data)));
+                assertEquals(List.of("stock.accounts.inventory-elsewhere account"), refusals(() -> reason("Bad", "Receipt", inventory)));
             }
-            assertStock("MILK", "W1", "0 0");
+            reason("Consignment", "Receipt", "157");
+            assertEquals(List.of("stock.accounts.named-by-reason warehouses[1].inventory_account"),
+                    refusals(() -> settings(Map.of("warehouses", List.of(at("W3", "156"), at("W2", "157"))))));
+        });
+    }
+
+    @Test
+    void aReasonNamesAnAccountThatFitsItsPurpose() {
+        cafe("doc-reasons");
+        TenantContext.run("doc-reasons", () -> {
+            assertEquals(List.of("stock.reason.receipt-account account"), refusals(() -> reason("Sold", "Receipt", "511")));
+            assertEquals(List.of("stock.reason.receipt-account account"), refusals(() -> reason("Used", "Receipt", "642")));
+            assertEquals(List.of("stock.reason.issue-account account"), refusals(() -> reason("Given", "Issue", "1111")));
+            assertEquals(List.of("stock.reason.title-fixed title"), refusals(() -> store.update("StockReason", "Staff meals", Map.of("title", "Meals"))));
+            assertEquals(List.of("stock.reason.issue-account account"), refusals(() -> store.update("StockReason", "Staff meals", Map.of("account", "331"))));
+            // The draft names a reason that serves another purpose when it is submitted
+            Map<String, Object> data = entry("Issue", "W1", "MILK 1 L");
+            data.put("reason", "Staff meals");
+            String draft = store.insert("StockEntry", data, "u").name();
+            store.update("StockReason", "Staff meals", Map.of("purpose", "Receipt", "account", "331")).orElseThrow();
+            assertEquals(List.of("stock.entry.reason-of-another-purpose reason"), refusals(() -> store.submit("StockEntry", draft)));
+        });
+    }
+
+    @Test
+    void anAccountWithABalanceDoesNotBecomeAnInventoryAccount() {
+        cafe("doc-adopt");
+        TenantContext.run("doc-adopt", () -> {
+            enter(entry("Receipt", "W1", "MILK 2 L 30000"));
+            count(count("W1", "MILK 0 L"));   // 1381 holds 60000 that are no stock
+            Map<String, Object> adoption = Map.of("count_shortage", "811", "warehouses", List.of(at("W3", "156"), at("W2", "1381")));
+            assertEquals(List.of("stock.accounts.balance warehouses[1].inventory_account"), refusals(() -> settings(adoption)));
+            clear("1381");
+            settings(adoption);
+            enter(entry("Receipt", "W2", "MILK 1 L 30000"));
+            assertEquals("30000", plain(books.balance("1381", null)));
+        });
+        TenantContext.run("doc-adopt-first", () -> {   // the first settings of a tenant are no exception
+            for (String account : List.of("152", "632", "642", "1111", "1381", "3381")) store.insert("Account", Map.of("account_number", account, "account_name", account, "root_type", "Asset"), "u");
+            books.post("Test", "OPEN", LocalDate.now(), List.of(Entry.debit("152", null, new BigDecimal(5)), Entry.credit("1111", null, new BigDecimal(5))), null);
+            assertEquals(List.of("stock.accounts.balance inventory_account"), refusals(() -> store.insert("InventoryAccounts", accounts(), "u")));
+        });
+    }
+
+    @Test
+    void whatPostedOppositeAnAccountThatHoldsStockNowIsNotCancelled() {
+        cafe("doc-opposite");
+        TenantContext.run("doc-opposite", () -> {
+            settings(Map.of("receipt_counterpart", "157", "issue_expense", "157"));
+            Document receipt = enter(entry("Receipt", "W1", "MILK 2 L 30000"));
+            Document issue = enter(entry("Issue", "W1", "MILK 2 L"));   // 157 is at zero again
+            settings(Map.of("receipt_counterpart", "1111", "issue_expense", "642", "warehouses", List.of(at("W3", "156"), at("W2", "157"))));
+            assertEquals(List.of("stock.document.cancel-into-inventory expense_account"), refusals(() -> cancel(issue)));
+            assertEquals(List.of("stock.document.cancel-into-inventory counterpart_account"), refusals(() -> cancel(receipt)));
+            settings(Map.of("warehouses", List.of(at("W3", "156"))));
+            cancel(issue);   // possible again once the account holds no stock
+            assertStock("MILK", "W1", "2 60000");
+            assertBooksEqualStock("the cancelled issue");
+        });
+        cafe("doc-opposite-count");
+        TenantContext.run("doc-opposite-count", () -> {
+            enter(entry("Receipt", "W1", "MILK 2 L 30000", "BEANS 1 KG 100000"));
+            Document less = count(count("W1", "MILK 1 L"));
+            settings(Map.of("count_surplus", "157"));
+            Document more = count(count("W1", "BEANS 2 KG"));
+            settings(Map.of("cost_of_goods_sold", "811"));
+            enter(entry("Issue", "W2", "MILK 1 L"));
+            Document revalued = enter(entry("Receipt", "W2", "MILK 2 L 30000"));
+            assertEquals("811", revalued.getString("revaluation_account"));
+            assertNull(less.getString("revaluation_account"));
+            store.update("Account", "811", Map.of("root_type", "Asset")).orElseThrow();
+            for (String account : List.of("1381", "157", "811")) clear(account);
+            settings(Map.of("count_shortage", "642", "count_surplus", "3381", "cost_of_goods_sold", "632"));
+            store.update("StockReason", "Staff meals", Map.of("account", "642")).orElseThrow();
+            for (String account : List.of("1381", "157", "811")) {
+                settings(Map.of("warehouses", List.of(at("W3", account))));
+                List<String> refused = List.of("stock.document.cancel-into-inventory "
+                        + switch (account) { case "1381" -> "shortage_account"; case "157" -> "surplus_account"; default -> "revaluation_account"; });
+                assertEquals(refused, refusals(() -> cancel(account.equals("1381") ? less : account.equals("157") ? more : revalued)));
+            }
+        });
+    }
+
+    @Test
+    void anAccountIsNotAdoptedWhileSomethingPostsToIt() throws Exception {
+        cafe("doc-adopting");
+        TenantContext.run("doc-adopting", () -> settings(Map.of("issue_expense", "157")));
+        TenantContext.run("doc-adopting", () -> enter(entry("Receipt", "W1", "MILK 9 L 30000")));
+        Callable<String> issue = () -> enter(entry("Issue", "W1", "MILK 1 L")).getString("expense_account");
+        Callable<String> adopt = () -> { settings(Map.of("issue_expense", "642", "warehouses", List.of(at("W3", "156"), at("W2", "157")))); return "adopted"; };
+        Callable<String> name = () -> reason("Consignment", "Receipt", "157").name();
+        assertEquals(List.of("157", "stock.accounts.balance"), overlapping("doc-adopting", issue, adopt));
+        TenantContext.run("doc-adopting", () -> clear("157"));
+        assertEquals(List.of("Consignment", "stock.accounts.named-by-reason"), overlapping("doc-adopting", name, adopt));
+        TenantContext.run("doc-adopting", () -> store.update("StockReason", "Consignment", Map.of("account", "331")));
+        assertEquals(List.of("adopted", "642"), overlapping("doc-adopting", adopt, issue));
+        TenantContext.run("doc-adopting", () -> { settings(Map.of("warehouses", List.of(at("W3", "156")))); });
+        assertEquals(List.of("adopted", "stock.accounts.inventory-elsewhere"), overlapping("doc-adopting", adopt, () -> store.update("StockReason", "Consignment", Map.of("account", "157")).orElseThrow().name()));
+        TenantContext.run("doc-adopting", () -> assertEquals("0", plain(books.balance("157", null))));
+    }
+
+    // --- Dates ---
+
+    private static void now(String instant) { QuarkusMock.installMockForType(Clock.fixed(Instant.parse(instant), ZoneOffset.UTC), Clock.class); }
+
+    @Test
+    void aDraftIsDatedTheDayItIsSubmitted() {
+        now("2027-01-31T10:00:00Z");
+        cafe("doc-later");
+        String[] drafts = TenantContext.call("doc-later", () -> {
+            store.insert("TenantSettings", Map.of("time_zone", "Asia/Ho_Chi_Minh"), "fixture");
+            Map<String, Object> dated = entry("Receipt", "W1", "MILK 1 L 30000");
+            dated.put("posting_date", "2027-01-30");
+            return new String[] {store.insert("StockEntry", entry("Receipt", "W1", "MILK 2 L 30000"), "u").name(), store.insert("StockCount", count("W1", "MILK 1 L"), "u").name(),
+                    store.insert("StockEntry", dated, "u").name()};
+        });
+        now("2027-01-31T17:30:00Z");   // half past midnight in Vietnam
+        TenantContext.run("doc-later", () -> {
+            assertNull(store.get("StockEntry", drafts[0]).orElseThrow().getString("posting_date"));
+            assertNull(store.get("StockCount", drafts[1]).orElseThrow().getString("posting_date"));
+            assertEquals("2027-02-01", store.submit("StockEntry", drafts[0]).orElseThrow().getString("posting_date"));
+            assertEquals("2027-02-01", store.submit("StockCount", drafts[1]).orElseThrow().getString("posting_date"));
+            assertEquals("2027-01-30", store.submit("StockEntry", drafts[2]).orElseThrow().getString("posting_date"));
+            for (int i = 0; i < 3; i++) {
+                String day = i == 2 ? "2027-01-30" : "2027-02-01";
+                assertEquals(Set.of(day), stock.entries(drafts[i], null, null, 9).stream().map(e -> e.get("posting_date").toString()).collect(Collectors.toSet()));
+                assertEquals(Set.of(day), books.entries(drafts[i], null, 9).stream().map(e -> e.get("posting_date").toString()).collect(Collectors.toSet()));
+            }
+            Map<String, Object> backdated = new HashMap<>(count("W1", "MILK 1 L"));
+            backdated.put("posting_date", "2027-01-31");
+            assertEquals(List.of("doctype.field.read-only posting_date"), refusals(() -> store.insert("StockCount", backdated, "u")));
         });
     }
 
@@ -568,6 +743,69 @@ class StockDocumentsTest {
         });
     }
 
+    /** Whatever overlaps, both ledgers end up equal, and nobody is ended by a deadlock: that would fail its task here. */
+    @Test
+    void documentsInParallelKeepBothLedgersEqual() throws Exception {
+        cafe("doc-parallel");
+        List<Document> open = TenantContext.call("doc-parallel", () -> {
+            List<Document> made = new ArrayList<>();
+            for (int i = 0; i < 30; i++) made.add(enter(entry("Receipt", "W" + (i % 3 + 1), "MILK " + (i + 1) + " L 3000" + i % 10, "BEANS 2 KG 20000" + i % 10)));
+            return made;
+        });
+        Random random = new Random(7);
+        List<Callable<String>> work = new ArrayList<>();
+        for (Document doc : open) work.add(() -> { cancel(doc); return "cancel"; });
+        for (int i = 0; i < 120; i++) {
+            String from = "W" + random.nextInt(1, 4);
+            String to = from.equals("W1") ? "W3" : "W1";
+            List<String> items = new ArrayList<>(List.of("MILK " + random.nextInt(1, 30) + " L", "BEANS 0." + random.nextInt(1, 999) + " KG"));
+            if (random.nextBoolean()) java.util.Collections.reverse(items);
+            String[] rows = items.toArray(String[]::new);
+            boolean undo = random.nextInt(3) == 0;
+            boolean atOnce = random.nextBoolean();   // draft and submit in one transaction, which holds the number series too
+            String doctype = i % 4 == 3 ? "StockCount" : "StockEntry";
+            Map<String, Object> data = switch (i % 4) {
+                case 0 -> entry("Receipt", from, Arrays.stream(rows).map(r -> r + " 12345").toArray(String[]::new));
+                case 1 -> entry("Issue", from, rows);
+                case 2 -> transfer(from, to, rows);
+                default -> count(from, rows);
+            };
+            work.add(() -> {
+                Document doc = atOnce ? store.create(doctype, data, "u", null, true, null, d -> true).document() : submit(doctype, data);
+                if (undo) cancel(doc);
+                return doctype;
+            });
+        }
+        java.util.Collections.shuffle(work, random);
+        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            Semaphore connections = new Semaphore(16);   // the pool has 20
+            List<Future<String>> running = new ArrayList<>();
+            for (Callable<String> w : work) {
+                running.add(threads.submit(() -> {
+                    connections.acquire();
+                    try {
+                        return TenantContext.call("doc-parallel", () -> {
+                            try {
+                                return w.call();
+                            } catch (Exception e) {
+                                throw new IllegalStateException(e);
+                            }
+                        });
+                    } finally {
+                        connections.release();
+                    }
+                }));
+            }
+            for (Future<String> f : running) f.get(5, TimeUnit.MINUTES);
+        }
+        TenantContext.run("doc-parallel", () -> {
+            assertBooksEqualStock("everything");
+            List<Map<String, Object>> stored = stock.balancePage(null, null, null, 100).rows();
+            stock.rebuildBalances();
+            assertEquals(stored, stock.balancePage(null, null, null, 100).rows());
+        });
+    }
+
     @Test
     void fiveHundredRowsAreOneCount() {
         cafe("doc-large");
@@ -619,8 +857,13 @@ class StockDocumentsTest {
         TenantContext.run("doc-manager", () -> assertStock("MILK", "W1", "0 0"));
         in("doc-manager").get("/api/doc/InventoryAccounts").then().statusCode(403);
         // A refusal in the reader's language, with the purposes named in it
-        in("doc-manager").header("Accept-Language", "vi").body(RECEIPT.replace("\"items\"", "\"reason\":\"x\",\"items\"")).post("/api/doc/StockEntry").then().statusCode(422)
-                .body("errors[0]", equalTo("trường 'reason' dành cho phiếu xuất kho, không dùng cho phiếu nhập kho; hãy để trống"));
+        in("doc-manager").header("Accept-Language", "vi").body(RECEIPT.replace("\"items\"", "\"reason\":\"Staff meals\",\"items\"")).post("/api/doc/StockEntry").then().statusCode(422)
+                .body("errors[0]", equalTo("trường 'reason': lý do Staff meals dành cho phiếu xuất kho, không dùng cho phiếu nhập kho"));
+        in("doc-manager").get("/api/doc/StockReason/Staff meals").then().statusCode(200);
+        in("doc-manager").body("{\"title\":\"Mine\",\"purpose\":\"Issue\",\"account\":\"642\"}").post("/api/doc/StockReason").then().statusCode(403);
+        in("doc-manager").body("{\"account\":\"642\"}").put("/api/doc/StockReason/Staff meals").then().statusCode(403);
+        in("doc-manager").body(RECEIPT.replace("\"items\"", "\"counterpart_account\":\"511\",\"items\"")).post("/api/doc/StockEntry").then().statusCode(422)
+                .body("details[0].code", equalTo("doctype.field.read-only"));
     }
 
     @Test
@@ -634,13 +877,15 @@ class StockDocumentsTest {
         in("doc-accountant").body(COUNT).post("/api/doc/StockCount").then().statusCode(403);
         in("doc-accountant").post("/api/doc/StockEntry/" + name + "/cancel").then().statusCode(403);
         in("doc-accountant").body("{\"issue_expense\":\"811\"}").put("/api/doc/InventoryAccounts/inventory-accounts").then().statusCode(200);
+        in("doc-accountant").body("{\"title\":\"Waste\",\"purpose\":\"Issue\",\"account\":\"642\"}").post("/api/doc/StockReason").then().statusCode(201);
+        in("doc-accountant").body("{\"account\":\"811\"}").put("/api/doc/StockReason/Waste").then().statusCode(200);
     }
 
     private void assertSeesNothing(String tenant) {
         cafe(tenant);
         String entry = TenantContext.call(tenant, () -> enter(entry("Receipt", "W1", "MILK 1 L 98765")).name());
         String count = TenantContext.call(tenant, () -> count(count("W1", "MILK 0 L")).name());
-        Map<String, String> documents = new HashMap<>(Map.of("StockEntry", entry, "StockCount", count, "InventoryAccounts", "inventory-accounts"));
+        Map<String, String> documents = new HashMap<>(Map.of("StockEntry", entry, "StockCount", count, "InventoryAccounts", "inventory-accounts", "StockReason", "Staff meals"));
         documents.forEach((doctype, name) -> {
             in(tenant).get("/api/doc/" + doctype).then().statusCode(403);
             in(tenant).get("/api/doc/" + doctype + "/" + name).then().statusCode(403);

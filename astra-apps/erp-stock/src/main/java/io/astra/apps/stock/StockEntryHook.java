@@ -4,6 +4,7 @@ import io.astra.apps.stock.StockDocuments.Line;
 import io.astra.apps.stock.StockDocuments.Voucher;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
+import io.astra.spi.doc.DocumentService;
 import io.astra.spi.hook.DocLifecycleHook;
 import io.astra.spi.i18n.Message;
 import io.astra.spi.money.Money;
@@ -15,6 +16,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Currency;
 import java.util.HashMap;
@@ -34,9 +36,9 @@ public class StockEntryHook implements DocLifecycleHook {
     private static final List<String> PURPOSES = List.of("Receipt", "Issue", "Transfer");
 
     /** The purpose a field belongs to; the others belong to all. */
-    private static final Map<String, String> PURPOSE_OF = Map.of("supplier_name", "Receipt", "reference_number", "Receipt",
-            "counterpart_account", "Receipt", "reason", "Issue", "expense_account", "Issue", "target_warehouse", "Transfer");
+    private static final Map<String, String> PURPOSE_OF = Map.of("supplier_name", "Receipt", "reference_number", "Receipt", "target_warehouse", "Transfer");
 
+    @Inject DocumentService docs;
     @Inject StockDocuments documents;
     @Inject StockLedger stock;
 
@@ -63,6 +65,7 @@ public class StockEntryHook implements DocLifecycleHook {
             case "Issue" -> account(entry, "expense_account", accounts.issueExpense(), accounts);
             default -> null;
         };
+        LocalDate date = documents.dateToPost(entry);
 
         List<Movement> movements = new ArrayList<>();
         for (Line l : lines) {
@@ -78,10 +81,11 @@ public class StockEntryHook implements DocLifecycleHook {
         }
         Voucher voucher = new Voucher();
         Map<String, BigDecimal> values = new HashMap<>();
-        for (Posted p : stock.post(DOCTYPE, entry.name(), StockDocuments.date(entry), movements)) {
+        for (Posted p : stock.post(DOCTYPE, entry.name(), date, movements)) {
             String inventory = accounts.of(p.warehouse());
             if (p.kind() == Kind.REVALUATION) {
                 voucher.move(inventory, accounts.costOfGoodsSold(), p.value());
+                entry.set("revaluation_account", accounts.costOfGoodsSold());
                 continue;
             }
             values.putIfAbsent(p.row(), p.value().abs());
@@ -94,7 +98,8 @@ public class StockEntryHook implements DocLifecycleHook {
         }
         entry.set("inventory_account", accounts.of(warehouse));
         if (target != null) entry.set("target_inventory_account", accounts.of(target));
-        documents.post(entry, StockDocuments.date(entry), voucher, Message.of("stock.ledger." + purpose.toLowerCase(Locale.ROOT),
+        boolean explained = !StockDocuments.blank(entry.get("reason"));
+        documents.post(entry, date, voucher, Message.of("stock.ledger." + purpose.toLowerCase(Locale.ROOT) + (explained ? "-for" : ""),
                 "warehouse", warehouse, "target", target, "reason", entry.getString("reason")));
     }
 
@@ -103,14 +108,20 @@ public class StockEntryHook implements DocLifecycleHook {
         Map<String, String> posted = new HashMap<>();
         posted.put(entry.getString("warehouse"), entry.getString("inventory_account"));
         if (!StockDocuments.blank(entry.get("target_warehouse"))) posted.put(entry.getString("target_warehouse"), entry.getString("target_inventory_account"));
-        documents.cancel(entry, posted);
+        documents.cancel(entry, posted, List.of("counterpart_account", "expense_account", "revaluation_account"));
     }
 
-    /** The document's own account or the usual one, written down. An inventory account opposite itself would lose the value. */
-    private static String account(Document entry, String field, String usual, InventoryAccounts accounts) {
-        if (StockDocuments.blank(entry.get(field))) entry.set(field, usual);
-        String account = entry.getString(field);
-        if (accounts.holdsStock(account)) throw DocValidationException.of("stock.accounts.inventory-elsewhere", "field", field, "account", account);
+    /**
+     * The account of the document's reason or the usual one, written down. An inventory account opposite itself would lose
+     * the value. Saving a reason or the settings refuses that, unless both are saved for the first time at one moment.
+     */
+    private String account(Document entry, String field, String usual, InventoryAccounts accounts) {
+        Document reason = StockDocuments.blank(entry.get("reason")) ? null : docs.get(StockReasonHook.DOCTYPE, entry.getString("reason")).orElseThrow();
+        String account = reason == null ? usual : reason.getString("account");
+        if (accounts.holdsStock(account)) {
+            throw DocValidationException.of("stock.accounts.inventory-elsewhere", "field", reason == null ? field : "reason", "account", account);
+        }
+        entry.set(field, account);
         return account;
     }
 
@@ -127,7 +138,7 @@ public class StockEntryHook implements DocLifecycleHook {
         documents.checkDate(entry, errors);
         PURPOSE_OF.keySet().stream().sorted().forEach(field -> refuse(entry.get(field), field, PURPOSE_OF.get(field), purpose, errors));
         if (StockDocuments.blank(entry.get("warehouse"))) errors.add(Message.of("doctype.field.required", "field", "warehouse"));
-        if (purpose.equals("Issue") && StockDocuments.blank(entry.get("reason"))) errors.add(Message.of("doctype.field.required", "field", "reason"));
+        checkReason(entry, purpose, errors);
         if (purpose.equals("Transfer")) {
             String target = entry.getString("target_warehouse");
             if (StockDocuments.blank(target)) errors.add(Message.of("doctype.field.required", "field", "target_warehouse"));
@@ -148,6 +159,17 @@ public class StockEntryHook implements DocLifecycleHook {
         }
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
         return lines;
+    }
+
+    private void checkReason(Document entry, String purpose, List<Message> errors) {
+        if (StockDocuments.blank(entry.get("reason"))) return;
+        String name = entry.getString("reason");
+        docs.get(StockReasonHook.DOCTYPE, name).ifPresentOrElse(reason -> {
+            String belongsTo = reason.getString("purpose");
+            if (!purpose.equals(belongsTo)) {
+                errors.add(Message.of("stock.entry.reason-of-another-purpose", "field", "reason", "reason", name, "purpose", purposeName(purpose), "belongs", purposeName(belongsTo)));
+            }
+        }, () -> errors.add(Message.of("doc.link.not-found", "field", "reason", "doctype", StockReasonHook.DOCTYPE, "target", name)));
     }
 
     /** What belongs to another purpose is a mistake in one of the two fields: which one is not for us to guess. */

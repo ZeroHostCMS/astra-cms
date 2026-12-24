@@ -6,12 +6,13 @@ naming: { field: settings_id }     # always "inventory-accounts": one document p
 # Where documents that move stock post in the general ledger. Without this document none can be submitted.
 fields:
   - { name: settings_id,         type: Data,  read-only: true, default: inventory-accounts, label: Settings ID }
-  # An inventory account holds the value of the stock ledger and nothing else, so no other field may name it.
+  # An inventory account holds the value of the stock ledger and nothing else, so no other field and no
+  # StockReason may name it, and its balance must be zero when it becomes one.
   - { name: inventory_account,   type: Link,  options: Account, required: true, in-list: true, label: Inventory }
   - { name: warehouses,          type: Table, options: WarehouseAccount, label: Warehouses with another inventory account }
   - { name: cost_of_goods_sold,  type: Link,  options: Account, required: true, in-list: true, label: Cost of goods sold }   # also takes revaluations of stock
-  - { name: receipt_counterpart, type: Link,  options: Account, required: true, label: Paid from or owed to (goods received) }   # unless the document names another
-  - { name: issue_expense,       type: Link,  options: Account, required: true, label: Expense (goods issued) }                  # unless the document names another
+  - { name: receipt_counterpart, type: Link,  options: Account, required: true, label: Paid from or owed to (goods received) }   # unless the document has a reason
+  - { name: issue_expense,       type: Link,  options: Account, required: true, label: Expense (goods issued) }                  # unless the document has a reason
   - { name: count_shortage,      type: Link,  options: Account, required: true, label: Missing in a stock count }
   - { name: count_surplus,       type: Link,  options: Account, required: true, label: Found in a stock count }
 

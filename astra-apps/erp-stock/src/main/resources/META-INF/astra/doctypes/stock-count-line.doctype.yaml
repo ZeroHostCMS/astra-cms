@@ -3,7 +3,7 @@ module: stock
 kind: child
 
 # Expected quantity and difference are in the item's stock unit. On a draft they show the stock when it was last saved,
-# after submitting what was really posted.
+# after submitting what was really posted. An item counted in several units shows them once, on its first row.
 fields:
   - { name: item,         type: Link,     options: Item, required: true, label: Item }
   - { name: counted_qty,  type: Float,    required: true, label: Counted }

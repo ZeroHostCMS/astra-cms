@@ -3,7 +3,9 @@ package io.astra.apps.stock;
 import io.astra.spi.doc.Document;
 
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 /** What the tenant's InventoryAccounts document says, ready to post with. */
 record InventoryAccounts(String inventory, Map<String, String> byWarehouse, String costOfGoodsSold, String receiptCounterpart,
@@ -23,6 +25,13 @@ record InventoryAccounts(String inventory, Map<String, String> byWarehouse, Stri
 
     /** The account that holds the value of a warehouse's stock. */
     String of(String warehouse) { return byWarehouse.getOrDefault(warehouse, inventory); }
+
+    /** The inventory accounts, each once. */
+    Set<String> inventoryAccounts() {
+        Set<String> all = new LinkedHashSet<>(byWarehouse.values());
+        all.add(inventory);
+        return all;
+    }
 
     boolean holdsStock(String account) { return account.equals(inventory) || byWarehouse.containsValue(account); }
 }
