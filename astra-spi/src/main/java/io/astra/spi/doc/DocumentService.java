@@ -37,4 +37,28 @@ public interface DocumentService {
      * moving it from one status to the next cannot both win. Fields that are not declared read-only are refused.
      */
     Optional<Document> updateSystemFields(String doctype, String name, int version, Map<String, Object> fields);
+
+    /** How {@link #lock} holds a document: together with other {@code SHARED} holders, or alone. */
+    enum LockMode { SHARED, EXCLUSIVE }
+
+    /**
+     * Holds a document until the current transaction ends, waiting for transactions that hold it in a conflicting way.
+     * Any number of transactions may hold it {@code SHARED}, and as long as one does, nobody else can change the
+     * document or hold it {@code EXCLUSIVE}. An {@code EXCLUSIVE} holder is alone. For example, a hook that adds to a
+     * batch takes the batch {@code SHARED} and the one that closes it takes it {@code EXCLUSIVE}: every addition is then
+     * either complete before the closing hook reads the batch, or finds it closed.
+     *
+     * <p>Lock first and read the document afterwards: what was read before may have changed while waiting. Plain reads
+     * ({@link #get}, {@link #find}) never wait for a lock.
+     *
+     * <p>Take the strongest mode you will need at once. Two transactions that both hold a document {@code SHARED} and
+     * then both ask for {@code EXCLUSIVE}, or both change it, wait for each other; PostgreSQL ends one of them with an
+     * error and rolls it back. The same happens to transactions that lock several documents in different orders.
+     * {@code SHARED} holders do not queue behind a waiting {@code EXCLUSIVE} one, so an unbroken stream of them delays it.
+     *
+     * @throws IllegalStateException  outside a transaction, where the lock would end at once; a lifecycle hook always
+     *                                runs inside one
+     * @throws DocValidationException when the document does not exist in the current tenant
+     */
+    void lock(String doctype, String name, LockMode mode);
 }

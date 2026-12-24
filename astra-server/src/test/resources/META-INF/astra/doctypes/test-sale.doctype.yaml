@@ -1,0 +1,21 @@
+# Test-only: a submittable document that clients name themselves and may send twice.
+name: TestSale
+module: test
+kind: transaction
+submittable: true
+naming: { field: receipt }
+
+fields:
+  - { name: receipt, type: Data,  required: true }
+  - { name: title,   type: Data,  translatable: true }
+  - { name: amount,  type: Float, projected: materialised }
+  - { name: phone,   type: Data,  pii: true }
+  - { name: details, type: JSON }
+  - { name: stamp,   type: Data,  read-only: true }      # written by onSubmit
+
+permissions:
+  - { role: admin,   read: true, create: true, write: true, submit: true, cancel: true }
+  - { role: cashier, read: own,  create: true, submit: true }
+  - { role: clerk,   read: true, create: true }           # may not submit
+  - { role: robot,   create: true, submit: true }         # may not read
+  - { role: reader,  read: true }

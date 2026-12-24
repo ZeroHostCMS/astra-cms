@@ -55,6 +55,9 @@ public class DocResource {
     /** Value of the query parameter {@code locale} that asks for every language. */
     private static final String ALL = "all";
 
+    private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
+    private static final String IDEMPOTENT_REPLAY = "Idempotent-Replay";
+
     /**
      * Lists documents, newest first; every query parameter other than {@code limit}, {@code offset},
      * {@code after} and {@code locale=all} is a filter on a field or {@code docstatus}. Filters compare with the text
@@ -95,12 +98,46 @@ public class DocResource {
     /**
      * Translatable fields of the body are in the request's {@code Content-Language} (the tenant's default without one);
      * a {@code translations} object, language → field → text, writes several languages at once.
+     *
+     * <p>{@code ?submit=true} also submits the document, in the same transaction and under the same checks as the
+     * separate request. With an {@code Idempotency-Key}, a repeated request answers 200 and {@code Idempotent-Replay: true}
+     * with the document that the first one made, as it is now; the same key with another request is a 409. The answer to
+     * a repeat is a read, so a caller without read permission cannot send a key at all: refusing them before the key is
+     * looked up is the only answer that does not depend on whether it was used.
      */
     @POST
     public Response create(@PathParam("doctype") String doctype, @HeaderParam(HttpHeaders.CONTENT_LANGUAGE) String language,
-                           Map<String, Object> body) {
+                           @QueryParam("submit") String submit, @Context HttpHeaders headers, Map<String, Object> body) {
         permissions.require(doctype, tenant.roles(), Action.CREATE);
-        return scoped(() -> created(store.insert(doctype, body, tenant.userId(), language)));
+        return scoped(() -> {
+            boolean submitted = submitted(submit);
+            if (submitted) {
+                store.requireSubmittableOnCreate(doctype);
+                permissions.require(doctype, tenant.roles(), Action.SUBMIT);
+            }
+            String key = idempotencyKey(headers);
+            if (key != null) permissions.requireReadOwner(doctype, tenant.roles(), tenant.userId());
+            DocumentStore.Created result = store.create(doctype, body, tenant.userId(), language, submitted, key, d -> !hidden(d));
+            if (!result.replay()) return created(result.document());
+            return Response.ok(toJson(result.document())).header(IDEMPOTENT_REPLAY, true).build();
+        });
+    }
+
+    /** Refuses anything but true and false: a client that writes {@code submit=1} must not be left with a draft. An empty value counts as none. */
+    private static boolean submitted(String parameter) {
+        return switch (parameter) {
+            case null -> false;
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw DocValidationException.of("doc.submit.parameter");
+        };
+    }
+
+    private static String idempotencyKey(HttpHeaders headers) {
+        List<String> keys = headers.getRequestHeader(IDEMPOTENCY_KEY);
+        if (keys == null || keys.isEmpty()) return null;
+        if (keys.size() > 1) throw DocValidationException.of("doc.idempotency.key-repeated");
+        return keys.getFirst();
     }
 
     /**

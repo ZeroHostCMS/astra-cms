@@ -13,6 +13,7 @@ TENANTS="'saigon-express','hanoi-express','angkor-express'"
 # across resets (gaps are allowed), which needs no pod restart.
 SQL="BEGIN;
 DELETE FROM astra_doc WHERE tenant_id IN (${TENANTS});
+DELETE FROM astra_idempotency WHERE tenant_id IN (${TENANTS});   -- a key without its document would refuse its next use
 DELETE FROM astra_overlay WHERE tenant_id IN (${TENANTS});
 DO \$\$ BEGIN
   IF to_regclass('public.replica_waybill') IS NOT NULL THEN   -- CDC replicas: the worker never sees deletes
