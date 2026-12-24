@@ -7,7 +7,6 @@ import io.astra.spi.doctype.FieldDefinition;
 import io.astra.spi.doctype.FieldType;
 import io.astra.spi.i18n.Message;
 
-import java.math.BigDecimal;
 import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -18,7 +17,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -138,9 +136,6 @@ final class ChildRows {
     /** Whether a caller sent back what it read: 5 and 5.0 are one number, and an instant is the same in every zone. */
     private static boolean same(FieldDefinition f, Object given, Object stored) {
         if (given == null || stored == null) return given == stored;
-        if (given instanceof Number && stored instanceof Number) {
-            return new BigDecimal(given.toString()).compareTo(new BigDecimal(stored.toString())) == 0;
-        }
         if (f.type() == FieldType.DATETIME) {
             try {
                 return Datetimes.parse(given.toString(), ZoneOffset.UTC).toInstant().equals(Datetimes.parse(stored.toString(), ZoneOffset.UTC).toInstant());
@@ -148,6 +143,6 @@ final class ChildRows {
                 return given.equals(stored);
             }
         }
-        return Objects.equals(given, stored);
+        return TypedValues.unchanged(given, stored);
     }
 }

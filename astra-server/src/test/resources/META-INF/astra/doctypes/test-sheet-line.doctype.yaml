@@ -15,6 +15,7 @@ fields:
   - { name: amount,     type: Currency, currency-field: currency, read-only: true }
   - { name: checked_at, type: Datetime, read-only: true }
   - { name: ticket,     type: Data,     read-only: true }   # the hook writes it once
+  - { name: weighed,    type: Float,    read-only: true }
   - { name: settled_in, type: CurrencyCode, read-only: true }
 
 translations:

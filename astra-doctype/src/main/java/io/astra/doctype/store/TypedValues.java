@@ -73,9 +73,18 @@ public final class TypedValues {
                       Supplier<Map<String, Object>> before, List<Message> errors) {
         visit(def, data, children, (place, value, problem) -> {
             Map<String, Object> known = before.get();
-            if (known.containsKey(place) && Objects.equals(known.get(place), value)) return;
+            if (known.containsKey(place) && unchanged(value, known.get(place))) return;
             if (errors.stream().noneMatch(e -> Objects.equals(e.field(), problem.field()))) errors.add(problem);
         });
+    }
+
+    /**
+     * Whether a caller sent back what it read. Numbers are compared as doubles, because that is what a browser makes of
+     * them: it returns 123456789012345678 as 123456789012345680.
+     */
+    static boolean unchanged(Object given, Object stored) {
+        if (Objects.equals(given, stored)) return true;
+        return given instanceof Number a && stored instanceof Number b && Double.isFinite(a.doubleValue()) && a.doubleValue() == b.doubleValue();
     }
 
     /** A value to compare a field with by equality, spelled as stored values are; refuses one the field cannot hold. */

@@ -327,6 +327,36 @@ class FieldTypeTest {
     }
 
     @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-browser/admin")
+    void anOldLargeNumberMayComeBackAsABrowserWritesIt() throws Exception {
+        String name = older("ft-browser");
+        String first = (String) lines("ft-browser", name).get(0).get("row_id");
+        String second = (String) lines("ft-browser", name).get(1).get("row_id");
+        String rows = "{\"boxes\":%s,\"lines\":[{\"row_id\":\"" + first + "\",\"qty\":%s,\"weight\":%s},{\"row_id\":\"" + second + "\",\"qty\":%s}]}";
+        stored("ft-browser", name, rows.formatted("12345678901234567890123", "1e21", "123456789012345678", 2));
+        change("ft-browser", name, rows.formatted("1.2345678901234568e+22", "1e+21", "123456789012345680", 5)).statusCode(200).body("data.lines[1].qty", equalTo(5));
+        change("ft-browser", name, rows.formatted("1.2345678901234568e+22", "1e+21", "123456789012345700", 5)).statusCode(422)
+                .body("details.field", contains("lines[0].weight"));
+        change("ft-browser", name, rows.formatted("1.2345678901234568e+22", "2e+21", "123456789012345680", "1e+21")).statusCode(422)
+                .body("details.field", contains("lines[0].qty", "lines[1].qty"));
+        change("ft-browser", name, rows.formatted("1e400", "1e+21", "123456789012345680", 5)).statusCode(422).body("details.field", contains("boxes"));
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-cell/admin")
+    void aReadOnlyCellIsComparedAsANumberAndTakesNoInfinity() throws Exception {
+        String name = row("ft-cell", "1").statusCode(201).extract().path("name");
+        String cells = "{\"lines\":[{\"row_id\":\"" + lines("ft-cell", name).getFirst().get("row_id") + "\",\"qty\":%s,\"weighed\":%s}]}";
+        stored("ft-cell", name, cells.formatted(1, "123456789012345678"));
+        change("ft-cell", name, cells.formatted(2, "123456789012345680")).statusCode(200);
+        assertEquals("123456789012345678", TenantContext.call("ft-cell", () -> store.get("TestSheet", name).orElseThrow().rows("lines").getFirst().getString("weighed")));
+        for (String value : List.of("1e400", "-1e400", "7")) {
+            change("ft-cell", name, cells.formatted(3, value)).statusCode(422)
+                    .body("details.code", contains("doctype.field.read-only")).body("details.field", contains("lines[0].weighed"));
+        }
+    }
+
+    @Test
     @TestSecurity(user = "u-admin", roles = "/tenants/ft-oldlife/admin")
     void anOldWrongValueDoesNotStopTheLifecycle() throws Exception {
         String url = "/api/doc/TestSheet/" + older("ft-oldlife");
