@@ -47,9 +47,14 @@ public class TenantTransactions {
                 conn.commit();
                 recordCommitLsn(conn);
                 return result;
-            } catch (Exception e) {
-                conn.rollback();
+            } catch (Throwable e) {   // an Error too: closing a connection with open work would commit what was done so far
+                try {
+                    conn.rollback();
+                } catch (SQLException lost) {
+                    e.addSuppressed(lost);   // the database takes back the work of a lost connection by itself
+                }
                 if (e instanceof RuntimeException re) throw re;
+                if (e instanceof Error error) throw error;
                 throw new IllegalStateException(e);
             }
         } catch (SQLException e) {
