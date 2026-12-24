@@ -45,6 +45,14 @@ import java.util.Objects;
  * exactly once. Cancelling keeps that order: {@link #reverse} here, then reverse the voucher in the general ledger, then
  * post there the {@link Kind#REVALUATION} rows that {@code reverse} returned. Posted before, they would be reversed too.
  *
+ * <p><b>Accounts.</b> Whoever posts stock and its value takes three things, in this order: first the tenant's document
+ * {@code InventoryAccounts} named {@code inventory-accounts}, held with {@link io.astra.spi.doc.DocumentService#lock} as
+ * {@code SHARED} and read after that, then the stock here, then the general ledger. It says which account holds the value
+ * of a warehouse, and whoever changes it holds it {@code EXCLUSIVE}: a posting that did not hold it could put the value on
+ * an account that the warehouse has just left. The same goes for a reversal, and for any other posting that uses one of
+ * the accounts named there. Nothing but the value of stock is posted to an inventory account. Taken in another order, two
+ * transactions can deadlock.
+ *
  * <p>Movements are valued in the order they are posted. One with an earlier date than the last movement is recorded with
  * its date and does not change the cost of anything posted before it.
  *
