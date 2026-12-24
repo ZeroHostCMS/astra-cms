@@ -200,6 +200,20 @@ seed_hrm_hanoi() {
   hrm_employee $T NV002 "Vũ Thu Hằng"     Office  "Chăm sóc khách hàng" 2024-08-01 OFFICE  10000000
 }
 
+# ---------- Stock: where stock documents post (astra-apps/erp-stock) ----------
+# A proposal, not accounting advice: the tenant's accountant must confirm every account before real use. Ingredients are
+# kept on 152; add a row to "warehouses" for one that keeps goods for resale on 156. Needs account 642 of hrm_setup.
+stock_accounts() {
+  local a
+  for a in '152|Nguyên liệu, vật liệu|Asset' '156|Hàng hóa|Asset' '632|Giá vốn hàng bán|Expense' '1111|Tiền Việt Nam|Asset' \
+           '1381|Tài sản thiếu chờ xử lý|Asset' '3381|Tài sản thừa chờ giải quyết|Liability'; do
+    IFS='|' read -r num name type <<<"$a"
+    call "$1" POST /api/doc/Account "{\"account_number\":\"$num\",\"account_name\":\"$name\",\"root_type\":\"$type\"}" >/dev/null
+  done
+  call "$1" POST /api/doc/InventoryAccounts '{"inventory_account":"152","cost_of_goods_sold":"632","receipt_counterpart":"1111","issue_expense":"642","count_shortage":"1381","count_surplus":"3381"}' >/dev/null
+  echo "  $1: inventory accounts 152 (or 156), 632, 1111, 642, 1381, 3381: a proposal, to be confirmed by an accountant"
+}
+
 # STMS (vehicle routing): one fictional hub per tenant, three vehicles, twenty stops for STMS_DATE (default: today in
 # Vietnam). Every fifth stop must be served 09:00–11:00, three are VIP; 452 kg in total, so the plan stays feasible
 # when one vehicle breaks down (scripts/demo-stms.sh).
@@ -274,6 +288,9 @@ seed_hanoi
 seed_angkor
 seed_hrm_saigon
 seed_hrm_hanoi
+echo "Stock documents"
+stock_accounts saigon-express
+stock_accounts hanoi-express
 seed_stms
 echo
 echo "Done. Open ${BASE}/desk/  ·  compare tenants: ${BASE}/desk/compare.html"

@@ -17,6 +17,12 @@ public class ErpStockApp implements AstraApp {
 
     @Override
     public List<String> doctypeResources() {
-        return List.of();
+        return List.of(
+                "META-INF/astra/doctypes/inventory-accounts.doctype.yaml",
+                "META-INF/astra/doctypes/stock-count.doctype.yaml",
+                "META-INF/astra/doctypes/stock-count-line.doctype.yaml",
+                "META-INF/astra/doctypes/stock-entry.doctype.yaml",
+                "META-INF/astra/doctypes/stock-entry-line.doctype.yaml",
+                "META-INF/astra/doctypes/warehouse-account.doctype.yaml");
     }
 }
