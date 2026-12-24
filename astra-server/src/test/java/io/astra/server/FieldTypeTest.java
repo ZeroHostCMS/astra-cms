@@ -335,6 +335,11 @@ class FieldTypeTest {
         String rows = "{\"boxes\":%s,\"lines\":[{\"row_id\":\"" + first + "\",\"qty\":%s,\"weight\":%s},{\"row_id\":\"" + second + "\",\"qty\":%s}]}";
         stored("ft-browser", name, rows.formatted("12345678901234567890123", "1e21", "123456789012345678", 2));
         change("ft-browser", name, rows.formatted("1.2345678901234568e+22", "1e+21", "123456789012345680", 5)).statusCode(200).body("data.lines[1].qty", equalTo(5));
+        TenantContext.run("ft-browser", () -> {   // the digits the browser rounded away are still there
+            Document kept = store.get("TestSheet", name).orElseThrow();
+            assertEquals("12345678901234567890123", kept.getString("boxes"));
+            assertEquals("123456789012345678", kept.rows("lines").getFirst().getString("weight"));
+        });
         change("ft-browser", name, rows.formatted("1.2345678901234568e+22", "1e+21", "123456789012345700", 5)).statusCode(422)
                 .body("details.field", contains("lines[0].weight"));
         change("ft-browser", name, rows.formatted("1.2345678901234568e+22", "2e+21", "123456789012345680", "1e+21")).statusCode(422)

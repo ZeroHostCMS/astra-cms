@@ -54,7 +54,10 @@ public final class TypedValues {
      */
     static Map<String, Object> wrong(DocTypeDefinition def, Map<String, Object> data, Function<String, DocTypeDefinition> children) {
         Map<String, Object> out = new HashMap<>();
-        visit(def, data, children, (place, value, problem) -> out.put(place, value));
+        visit(def, data, children, (place, value, problem) -> {
+            out.put(place, value);
+            return value;
+        });
         return out;
     }
 
@@ -67,7 +70,8 @@ public final class TypedValues {
 
     /**
      * Reports wrong values in the fields of a document and in its rows, except those that are in {@code before} unchanged,
-     * and one problem for a field at most: {@code errors} may already say what else is wrong with it.
+     * and one problem for a field at most: {@code errors} may already say what else is wrong with it. An unchanged number
+     * is put back as it is stored, so that the digits a browser rounded away are not lost.
      *
      * @param before {@link #wrong} of the stored document; only asked for when something is wrong
      */
@@ -75,8 +79,9 @@ public final class TypedValues {
                       Supplier<Map<String, Object>> before, List<Message> errors) {
         visit(def, data, children, (place, value, problem) -> {
             Map<String, Object> known = before.get();
-            if (known.containsKey(place) && unchanged(value, known.get(place))) return;
+            if (known.containsKey(place) && unchanged(value, known.get(place))) return known.get(place);
             if (errors.stream().noneMatch(e -> Objects.equals(e.field(), problem.field()))) errors.add(problem);
+            return value;
         });
     }
 
@@ -132,7 +137,8 @@ public final class TypedValues {
 
     @FunctionalInterface
     private interface Finding {
-        void of(String place, Object value, Message problem);
+        /** Returns what the field is to hold: {@code value}, or another in its place. */
+        Object of(String place, Object value, Message problem);
     }
 
     private static void visit(DocTypeDefinition def, Map<String, Object> data, Function<String, DocTypeDefinition> children, Finding finding) {
@@ -156,8 +162,10 @@ public final class TypedValues {
         for (FieldDefinition f : def.fields()) {
             Object value = data.get(f.name());
             Message problem = problem(at + f.name(), f.type(), value);
-            if (problem != null) finding.of(place + f.name(), value, problem);
-            else if (f.type() == FieldType.INT && (value instanceof Double || value instanceof Float || value instanceof BigDecimal)) {
+            if (problem != null) {
+                Object kept = finding.of(place + f.name(), value, problem);
+                if (kept != value) data.put(f.name(), kept);
+            } else if (f.type() == FieldType.INT && (value instanceof Double || value instanceof Float || value instanceof BigDecimal)) {
                 data.put(f.name(), decimal(value.toString()).longValueExact());
             }
         }
