@@ -15,6 +15,9 @@ import java.util.List;
  * <p>The books are kept in the tenant's base currency. A voucher in another currency keeps its own amounts on every
  * entry next to the base ones and the rate between them. It balances in both: what rounding each entry leaves over is
  * added to the largest entry of the smaller side.
+ *
+ * <p>A document that moves stock as well posts to, or reverses in, the {@link io.astra.spi.stock.StockLedger} first and
+ * here after it. Two transactions that use the ledgers in opposite orders can deadlock.
  */
 public interface GeneralLedger {
 

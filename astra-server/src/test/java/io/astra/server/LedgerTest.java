@@ -1,6 +1,7 @@
 package io.astra.server;
 
 import io.agroal.api.AgroalDataSource;
+import io.astra.doctype.ledger.LedgerPartitions;
 import io.astra.doctype.ledger.LedgerStore;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.store.TenantTransactions;
@@ -9,6 +10,7 @@ import io.astra.spi.ledger.GeneralLedger;
 import io.astra.spi.ledger.GeneralLedger.Entry;
 import io.astra.spi.tenant.TenantContext;
 import io.astra.spi.time.BusinessClock;
+import io.quarkus.test.junit.QuarkusMock;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.security.TestSecurity;
 import io.restassured.specification.RequestSpecification;
@@ -20,7 +22,10 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -273,6 +278,63 @@ class LedgerTest {
             post("V2", today.plusYears(1));
             assertEquals(partitionName(today.minusYears(10)), partitionOf("V1"));
             assertEquals(partitionName(today.plusYears(1)), partitionOf("V2"));
+        });
+    }
+
+    /** The limits count from the tenant's day, which is one ahead of or behind the server's in part of every day. */
+    @Test
+    void theDateLimitsFollowTheTenantsOwnDay() {
+        limits("gl-hcm", "Asia/Ho_Chi_Minh", "2026-12-31T18:30:00Z", LocalDate.of(2027, 1, 1));
+        limits("gl-ny", "America/New_York", "2027-01-01T02:00:00Z", LocalDate.of(2026, 12, 31));
+    }
+
+    private void limits(String tenant, String zone, String now, LocalDate today) {
+        ExpressFixtures.tenant(store, tenant);
+        QuarkusMock.installMockForType(Clock.fixed(Instant.parse(now), ZoneOffset.UTC), Clock.class);
+        TenantContext.run(tenant, () -> {
+            store.insert("TenantSettings", Map.of("time_zone", zone), "fixture");
+            assertEquals(today, clock.today());
+            assertEquals("ledger.date.out-of-range", refusal(() -> post("V", today.minusYears(10).minusDays(1))));
+            assertEquals("ledger.date.out-of-range", refusal(() -> post("V", today.plusYears(1).plusDays(1))));
+            post("FIRST", today.minusYears(10));
+            post("LAST", today.plusYears(1));
+        });
+    }
+
+    /** What a pod of an older version can leave behind is repaired, without waiting long for whoever is posting. */
+    @Test
+    void aMonthWithoutItsTruncateTriggerGetsItOnceNobodyPosts() throws Exception {
+        ExpressFixtures.tenant(store, "gl-repair");
+        LocalDate month = LocalDate.now().minusYears(6);
+        TenantContext.run("gl-repair", () -> {
+            post("V1", month);
+            tx.inTenantTx(conn -> {
+                try (Statement st = conn.createStatement()) {
+                    return st.execute("DROP TRIGGER astra_ledger_no_truncate ON " + partitionName(month));
+                }
+            });
+            tx.inTenantTx(conn -> {
+                post("OPEN", month);
+                LedgerPartitions.protectMonths(dataSource);   // gives up, and the posting goes on
+                return null;
+            });
+            assertEquals(false, refusesTruncate(partitionName(month)));
+            tx.inTenantTx(conn -> {
+                LedgerPartitions.protectMonths(dataSource);
+                return null;
+            });
+            assertTrue(refusesTruncate(partitionName(month)));
+            assertEquals(2, books.entries("V1", null, 10).size());
+        });
+    }
+
+    private boolean refusesTruncate(String table) {
+        return tx.inTenantTx(conn -> {
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(
+                    "SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = '" + table + "'::regclass AND tgname = 'astra_ledger_no_truncate')")) {
+                rs.next();
+                return rs.getBoolean(1);
+            }
         });
     }
 

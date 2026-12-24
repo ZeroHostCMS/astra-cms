@@ -1,5 +1,6 @@
 package io.astra.server;
 
+import io.astra.doctype.ledger.LedgerPartitions;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.AfterAll;
@@ -19,6 +20,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -222,7 +228,7 @@ class LedgerMonthsMigrationTest {
 
         FlywayException refused = assertThrows(FlywayException.class, () -> migrate(AFTER));
 
-        assertTrue(refused.getMessage().contains("does not add up"), refused.getMessage());
+        assertTrue(refused.getMessage().contains("is not the same after moving it"), refused.getMessage());
         assertEquals(before, entries());
         assertEquals(tables, partitions());
         assertEquals(parent, protection("astra_ledger"));
@@ -232,5 +238,101 @@ class LedgerMonthsMigrationTest {
         as("", st -> st.execute("DROP TRIGGER swallow ON astra_ledger"));
         migrate(AFTER);
         assertEquals(before, entries());
+    }
+
+    /** The migration fails with these words, and the ledger is as it was. */
+    private static void refused(String... words) throws SQLException {
+        Map<String, List<String>> before = entries();
+        List<String> tables = partitions();
+        FlywayException refused = assertThrows(FlywayException.class, () -> migrate(AFTER));
+        for (String word : words) assertTrue(refused.getMessage().contains(word), refused.getMessage());
+        assertEquals(before, entries());
+        assertEquals(tables, partitions());
+        assertEquals("true true 1 3 astra_ledger_no_update_delete", protection("astra_ledger"));
+        assertEquals("true true 1 3 astra_ledger_no_update_delete", protection("astra_ledger_default"));
+    }
+
+    @Test
+    void aColumnTheMigrationDoesNotKnowStopsIt() throws SQLException {
+        migrate(BEFORE);
+        as("", st -> st.execute("ALTER TABLE astra_ledger ADD COLUMN cost_center text NOT NULL DEFAULT 'none'"));
+        post("mig-a", "2019-05-02", "PLAIN", "1");
+        as("mig-b", st -> st.executeUpdate("INSERT INTO astra_ledger (tenant_id, posting_date, account, debit, voucher_type, voucher_no, posted_by, cost_center) "
+                + "VALUES ('mig-b', '2019-05-02', '131', 1, 'JournalEntry', 'EXTRA', 'u', 'HCM')"));
+        refused("entry 3 of 2019-05-02 is not the same");
+    }
+
+    @Test
+    void whatCannotBecomeAMonthIsNamed() throws SQLException {
+        for (String day : List.of("infinity", "-infinity", "294276-12-05", "4714-11-25 BC")) {
+            flyway(AFTER).clean();
+            migrate(BEFORE);
+            post("mig-a", day, "X", "1");
+            refused("an entry dated " + day);
+        }
+        flyway(AFTER).clean();
+        migrate(BEFORE);
+        post("mig-a", "0044-03-15 BC", "X", "1");
+        post("mig-b", "0044-03-15", "X", "1");
+        refused("the month that starts on 0044-03-01 AD needs a table named astra_ledger_0044_03");
+
+        flyway(AFTER).clean();
+        migrate(BEFORE);
+        as("", st -> st.execute("SELECT astra_ledger_ensure_partition('2026-01-10')"));
+        as("", st -> st.execute("ALTER TABLE astra_ledger DETACH PARTITION astra_ledger_2026_01"));
+        post("mig-a", "2026-01-10", "X", "1");
+        refused("the month that starts on 2026-01-01 AD needs a table named astra_ledger_2026_01");
+    }
+
+    @Test
+    void moreMonthsThanPostgresCanLockNameTheSetting() throws SQLException {
+        migrate(BEFORE);
+        as("mig-a", st -> st.executeUpdate("INSERT INTO astra_ledger (tenant_id, posting_date, account, debit, voucher_type, voucher_no, posted_by) "
+                + "SELECT 'mig-a', (date '1000-01-01' + make_interval(months => m))::date, '131', 1, 'X', 'X', 'u' FROM generate_series(1, 3000) m"));
+        refused("Raise max_locks_per_transaction, now 64");
+    }
+
+    /** Waits until this many sessions queue for the ledger. */
+    private static void awaitQueue(int sessions) throws Exception {
+        for (int i = 0; i < 400; i++) {
+            if (catalog("SELECT count(*) FROM pg_locks WHERE relation = 'astra_ledger'::regclass AND NOT granted").equals(List.of("" + sessions))) return;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("there are not " + sessions + " sessions waiting for the ledger");
+    }
+
+    /** An old pod is inside the old function, past its check, while the migration is ahead of it in the queue. */
+    @Test
+    void aMonthThatAnOldPodFinishesAfterTheMigrationIsProtectedLater() throws Exception {
+        migrate(BEFORE);
+        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            CountDownLatch reading = new CountDownLatch(1);
+            CountDownLatch bothWait = new CountDownLatch(1);
+            Future<?> reader = threads.submit(() -> as("mig-b", st -> {
+                list(st, "SELECT id FROM astra_ledger");
+                reading.countDown();
+                try {
+                    return bothWait.await(30, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }));
+            assertTrue(reading.await(30, TimeUnit.SECONDS));
+            Future<?> migration = threads.submit(() -> migrate(AFTER));
+            awaitQueue(1);
+            Future<?> oldPod = threads.submit(() -> as("mig-a", st -> st.execute("SELECT astra_ledger_ensure_partition('2026-04-05')")));
+            awaitQueue(2);
+            bothWait.countDown();
+            for (Future<?> f : List.of(reader, migration, oldPod)) f.get(60, TimeUnit.SECONDS);
+        }
+        assertEquals("true true 1 3 astra_ledger_no_update_delete", protection("astra_ledger_2026_04"));
+        for (String tenant : TENANTS) post(tenant, "2026-04-05", "APRIL", "1");
+
+        LedgerPartitions.protectMonths(flyway(AFTER).getConfiguration().getDataSource());
+
+        assertEquals("true true 1 3 astra_ledger_no_truncate,astra_ledger_no_update_delete", protection("astra_ledger_2026_04"));
+        SQLException truncate = assertThrows(SQLException.class, () -> as("mig-a", st -> st.executeUpdate("TRUNCATE astra_ledger_2026_04")));
+        assertTrue(truncate.getMessage().contains("append-only"), truncate.getMessage());
+        assertEquals(List.of(2, 2), entries().values().stream().map(List::size).toList());
     }
 }

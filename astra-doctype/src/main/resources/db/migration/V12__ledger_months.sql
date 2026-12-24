@@ -4,17 +4,20 @@
 -- ledger also refuses TRUNCATE now, which knows no tenant.
 --
 -- BACK UP THE DATABASE FIRST. The rows of the default partition move to tables of their own and that partition is dropped.
--- No row changes its id, its time or its amounts. When the ledger does not add up to the same afterwards, or anything
--- else goes wrong, everything is rolled back and the kernel does not start.
+-- No row changes. When a moved row is not the same in every column, the ledger does not add up to the same per tenant, or
+-- anything else goes wrong, everything is rolled back and the kernel does not start.
 --
 -- Locks: ACCESS EXCLUSIVE on astra_ledger and all its partitions until the migration commits. It waits for open
 -- transactions that have used the ledger, a pg_dump included, and every posting and report of every tenant waits behind
--- it. With an empty default partition it reads no rows. Otherwise it adds up the whole ledger twice and writes the rows
--- of the default partition once.
+-- it. With an empty default partition it reads no rows. Otherwise it adds up the whole ledger twice, writes the rows of
+-- the default partition once and compares them. Every month it creates takes several locks at once: with far more than a
+-- few hundred months in the default partition, max_locks_per_transaction has to be raised first.
 --
 -- Pods of the old version may keep running: astra_ledger_ensure_partition keeps its name, arguments and answer. A pod
 -- that remembers a month whose creation was rolled back now fails to post in that month, instead of filling the default
--- partition; it does so until it is replaced.
+-- partition; it does so until it is replaced. One that is already inside the old function while this migration waits or
+-- runs finishes it afterwards, and its month then has row-level security but no trigger against TRUNCATE. New pods look
+-- for such months every minute and add the trigger (LedgerPartitions).
 
 LOCK TABLE astra_ledger IN ACCESS EXCLUSIVE MODE;
 
@@ -81,15 +84,29 @@ DECLARE
                    || '(SELECT tenant_id, count(*) AS n, sum(debit) AS debit, sum(credit) AS credit FROM astra_ledger GROUP BY tenant_id) t';
     totals_before jsonb;
     totals_after  jsonb;
-    month  date;
+    month   date;
+    part    text;
+    changed record;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM astra_ledger_default) THEN
         ALTER TABLE astra_ledger DETACH PARTITION astra_ledger_default;
         RETURN;
     END IF;
+    -- The start of the month or of the next one would be no timestamp. Infinite dates are outside, too.
+    SELECT posting_date INTO month FROM astra_ledger_default
+        WHERE posting_date < '4713-01-01 BC' OR posting_date >= '294276-12-01' LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'astra_ledger_default holds an entry dated %, a date no month can be created for; nothing was changed', month;
+    END IF;
     EXECUTE totals INTO totals_before;
     ALTER TABLE astra_ledger DETACH PARTITION astra_ledger_default;
     FOR month IN SELECT DISTINCT date_trunc('month', posting_date)::date FROM astra_ledger_default ORDER BY 1 LOOP
+        -- A month with rows in the default partition had no partition, so a table with its name is something else.
+        part := 'astra_ledger_' || to_char(month, 'YYYY_MM');
+        IF to_regclass(part) IS NOT NULL THEN
+            RAISE EXCEPTION 'the month that starts on % needs a table named %, and another one has that name: a detached month, or the same month before or after the year 1; nothing was changed',
+                to_char(month, 'YYYY-MM-DD BC'), part;
+        END IF;
         PERFORM astra_ledger_ensure_partition(month);
     END LOOP;
     INSERT INTO astra_ledger (id, tenant_id, ledger, posting_date, account, party, debit, credit, voucher_type, voucher_no,
@@ -98,10 +115,20 @@ BEGIN
         SELECT id, tenant_id, ledger, posting_date, account, party, debit, credit, voucher_type, voucher_no,
                is_reversal, remarks, posted_by, posted_at, currency, txn_debit, txn_credit, exchange_rate
         FROM astra_ledger_default ORDER BY id;
+    -- Whole rows, byte by byte, so that a column this file does not know stops it as well.
+    SELECT d.id, d.posting_date INTO changed
+        FROM astra_ledger_default d LEFT JOIN astra_ledger l ON l.id = d.id AND l.posting_date = d.posting_date
+        WHERE l.id IS NULL OR d::record OPERATOR(pg_catalog.*<>) l::record LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'entry % of % is not the same after moving it out of astra_ledger_default; nothing was changed', changed.id, changed.posting_date;
+    END IF;
     EXECUTE totals INTO totals_after;
     IF totals_after IS DISTINCT FROM totals_before THEN
         RAISE EXCEPTION 'astra_ledger does not add up to the same after moving the default partition; nothing was changed';
     END IF;
+EXCEPTION WHEN out_of_memory THEN
+    RAISE EXCEPTION 'cannot create all months of astra_ledger_default at once (stopped at the month that starts on %): %. Raise max_locks_per_transaction, now %, and restart PostgreSQL; nothing was changed',
+        month, SQLERRM, current_setting('max_locks_per_transaction') USING ERRCODE = 'out_of_memory';
 END $$;
 
 DROP TABLE astra_ledger_default;

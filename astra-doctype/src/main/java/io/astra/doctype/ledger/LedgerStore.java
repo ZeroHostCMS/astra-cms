@@ -40,6 +40,11 @@ import java.util.function.UnaryOperator;
 /**
  * The append-only general ledger in {@code astra_ledger}. Postings run in the current tenant
  * transaction (see {@link TenantTransactions}), so a voucher commits or rolls back with its document.
+ *
+ * <p><b>Locks.</b> A posting or reversal shares the tenant's base currency and then, only when its month has no partition
+ * yet, takes the creation of one; both are kept until the transaction ends. The stock ledger has such a lock of its own.
+ * A transaction that uses both ledgers posts to the stock ledger first and to this one after it: two that create months
+ * in opposite orders deadlock, and PostgreSQL then ends one of them.
  */
 @ApplicationScoped
 public class LedgerStore implements GeneralLedger {
