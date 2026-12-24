@@ -12,10 +12,12 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -87,10 +89,23 @@ public final class TypedValues {
         return given instanceof Number a && stored instanceof Number b && Double.isFinite(a.doubleValue()) && a.doubleValue() == b.doubleValue();
     }
 
-    /** A value to compare a field with by equality, spelled as stored values are; refuses one the field cannot hold. */
-    static String filter(FieldDefinition f, String raw) {
+    /**
+     * The spellings under which a field may store the value of an equality filter; refuses a value the field cannot hold.
+     * The first is how it is stored now. The others are from before values were checked: the text as the filter has it
+     * ("yes" in a Check field), and a whole number with a fraction (3.0).
+     */
+    static Set<String> filter(FieldDefinition f, String raw) {
         String text = raw.trim();
-        if (text.isEmpty()) return raw;
+        if (text.isEmpty()) return Set.of(raw);
+        Set<String> spellings = new LinkedHashSet<>();
+        String now = spelling(f, text, raw);
+        spellings.add(now);
+        if (f.type() == FieldType.INT) spellings.add(now + ".0");
+        if (f.type() == FieldType.INT || f.type() == FieldType.CHECK) spellings.add(text);
+        return spellings;
+    }
+
+    private static String spelling(FieldDefinition f, String text, String raw) {
         try {
             return switch (f.type()) {
                 case CHECK -> String.valueOf(bool(text));

@@ -387,6 +387,43 @@ class FieldTypeTest {
         in("ft-filter").queryParam("gift", "false").get("/api/doc/TestSheet").then().statusCode(200).body("$", hasSize(0));
     }
 
+    private static ValidatableResponse found(String tenant, String doctype, String key, String value, String... names) {
+        return in(tenant).queryParam(key, value).get("/api/doc/" + doctype).then().statusCode(200).body("name", containsInAnyOrder(names));
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-find/admin")
+    void aFilterFindsOldSpellingsOfItsValue() throws Exception {
+        String now = sheet("ft-find", "\"gift\":true,\"boxes\":3").statusCode(201).extract().path("name");
+        String old = sheet("ft-find", "\"note\":\"old\"").statusCode(201).extract().path("name");
+        stored("ft-find", old, "{\"gift\":\"yes\",\"boxes\":3.0}");
+        found("ft-find", "TestSheet", "gift", "yes", now, old);
+        found("ft-find", "TestSheet", "gift", "true", now);
+        found("ft-find", "TestSheet", "gift", "no");
+        for (String value : List.of("3", "3.0")) found("ft-find", "TestSheet", "boxes", value, now, old);
+        in("ft-find").queryParam("boxes", "3").queryParam("gift", "true").get("/api/doc/TestSheet").then().body("name", contains(now));   // the spellings of one filter do not loosen another
+        stored("ft-find", old, "{\"gift\":1}");
+        found("ft-find", "TestSheet", "gift", "1", now, old);
+    }
+
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/ft-range/admin")
+    void aFractionMayBoundARangeOfWholeNumbers() {
+        ExpressFixtures.tenant(store, "ft-range");
+        String[] n = new String[5];
+        for (int i : List.of(3, 4)) n[i] = in("ft-range").body("{\"customer\":\"C001\",\"pieces\":" + i + "}").post("/api/doc/TestParcel").then().statusCode(201).extract().path("name");
+        String[] negative = {in("ft-range").body("{\"customer\":\"C001\",\"pieces\":-3}").post("/api/doc/TestParcel").then().statusCode(201).extract().path("name")};
+        found("ft-range", "TestParcel", "pieces__gt", "3.5", n[4]);
+        found("ft-range", "TestParcel", "pieces__gte", "3.5", n[4]);
+        found("ft-range", "TestParcel", "pieces__lt", "3.5", n[3], negative[0]);
+        found("ft-range", "TestParcel", "pieces__lte", "3.5", n[3], negative[0]);
+        found("ft-range", "TestParcel", "pieces__lt", "-2.5", negative[0]);
+        found("ft-range", "TestParcel", "pieces__lte", "-3.5");
+        found("ft-range", "TestParcel", "pieces__gt", "3", n[4]);
+        found("ft-range", "TestParcel", "pieces", "3.0", n[3]);
+        in("ft-range").queryParam("pieces", "3.5").get("/api/doc/TestParcel").then().statusCode(422).body("details.code", contains("doctype.filter.wrong-type"));
+    }
+
     @Test
     @TestSecurity(user = "u-admin", roles = "/tenants/ft-tiny/admin")
     void aRangeFilterRefusesANumberTooSmallToRoundOut() {

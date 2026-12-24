@@ -28,6 +28,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -173,7 +174,7 @@ public class DocumentStore implements DocumentService {
                     MaterialisedProjections.Column c = column.get();
                     sql.append(" AND ").append(materialised.ready(c) ? c.name() : "(" + c.expression("data") + ")")
                             .append(' ').append(op).append(" ?");
-                    params.add(c.parse(value, clock::zone));
+                    params.add(c.parse(value, op, clock::zone));
                 } else if (op.equals("=") && field.type() == FieldType.DATETIME) {
                     // Stored as written with an offset; text from before that rule matches only as it was written.
                     String e = ProjectionIndexer.expression(field);
@@ -190,8 +191,10 @@ public class DocumentStore implements DocumentService {
                     sql.append(" AND (").append(e).append(" = ? OR ").append(e).append(" IS NULL OR ").append(e).append(" = '')");
                     params.add(value);
                 } else if (op.equals("=")) {
-                    sql.append(" AND ").append(ProjectionIndexer.expression(field)).append(" = ?");
-                    params.add(TypedValues.filter(field, value));
+                    Set<String> spellings = TypedValues.filter(field, value);
+                    String equal = ProjectionIndexer.expression(field) + " = ?";
+                    sql.append(" AND (").append(String.join(" OR ", Collections.nCopies(spellings.size(), equal))).append(')');
+                    params.addAll(spellings);
                 } else {
                     throw DocValidationException.of("doctype.filter.range-unsupported", "field", fieldName);
                 }
