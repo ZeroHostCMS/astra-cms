@@ -1,0 +1,145 @@
+package io.astra.spi.stock;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Quantity and value of the current tenant's items per warehouse, in an append-only ledger. Called from lifecycle hooks,
+ * a posting joins the triggering document's transaction: the document and its movements commit together. Rows are never
+ * changed; {@link #reverse} posts mirror rows instead.
+ *
+ * <p><b>Amounts.</b> Quantities are in the item's stock unit with six decimals, rates (the value of one stock unit) have
+ * six, values are in the tenant's base currency with four. Everything is rounded half up. The value is what counts: a
+ * rate shown on a row is its value divided by its quantity, rounded for reading. Values are not rounded to what the
+ * currency can pay; that happens when the caller posts them to the {@link io.astra.spi.ledger.GeneralLedger}.
+ *
+ * <p><b>Cost.</b> Moving average per item and warehouse:
+ * <ul>
+ *   <li>A receipt adds its own value.</li>
+ *   <li>An issue takes value in proportion to quantity: {@code value × issued ÷ in stock}. What rounding leaves over stays
+ *       with the goods in stock, and whoever issues the last of them takes all the value that is left.</li>
+ *   <li>An issue of more than there is empties the stock at its value; the rest is costed at the last known rate, the
+ *       rate of the latest receipt that was not reversed, or at zero before any receipt. The balance is then below zero
+ *       in quantity and value.</li>
+ *   <li>A receipt into such a balance settles the shortage first. What was short was costed at a guess, and the
+ *       difference from what it really cost is posted as a {@link Kind#REVALUATION}. The goods left over are worth what
+ *       this receipt paid for them; a shortage left over keeps its estimate, in proportion.</li>
+ * </ul>
+ *
+ * <p>After every posting the rows of an item and warehouse add up to its balance, in quantity and in value; no stock has
+ * no value; and quantity and value are never on opposite sides of zero. Every change of value is returned to the caller,
+ * so stock and the inventory account stay equal when the caller posts what it is given.
+ *
+ * <p>Movements are valued in the order they are posted. One with an earlier date than the last movement is recorded with
+ * its date and does not change the cost of anything posted before it.
+ *
+ * <p>A voucher posts once, with all its movements. A transaction that posts several vouchers takes their locks one after
+ * the other and can meet a deadlock with another one that posts in another order; PostgreSQL then ends one of the two.
+ */
+public interface StockLedger {
+
+    /** Why a row is in the ledger. */
+    enum Kind {
+        /** Goods came in or went out. */
+        MOVEMENT,
+        /** The value of the stock was corrected; no goods moved. */
+        REVALUATION,
+        /** A row of the voucher was taken back. */
+        REVERSAL
+    }
+
+    /**
+     * Goods into or out of one warehouse. Use the factories: they take quantities above zero, and a receipt says what it
+     * cost in exactly one way.
+     *
+     * @param row    identifies the movement within its voucher, such as the {@code row_id} of a document's row
+     * @param qty    above zero for a receipt, below zero for an issue
+     * @param unit   the unit {@code qty} is in. It must be the item's stock unit: a quantity converted just before
+     *               somebody changed that unit is refused instead of being read in the new one.
+     * @param rate   for a receipt: what one stock unit cost
+     * @param value  for a receipt: what all of it cost
+     * @param costOf for a receipt: the earlier row of this voucher that took the same goods out of another warehouse
+     */
+    record Movement(String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal rate, BigDecimal value, String costOf) {
+
+        public Movement {
+            Objects.requireNonNull(row, "row");
+            Objects.requireNonNull(qty, "qty");
+            if ((rate == null ? 0 : 1) + (value == null ? 0 : 1) + (costOf == null ? 0 : 1) > 1) {
+                throw new IllegalArgumentException("a receipt has one of rate, value and costOf");
+            }
+        }
+
+        /** Goods in at a cost per stock unit. */
+        public static Movement received(String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal rate) {
+            return new Movement(row, item, warehouse, qty, unit, Objects.requireNonNull(rate, "rate"), null, null);
+        }
+
+        /** Goods in at a total cost, such as goods returned at exactly the value they left with. */
+        public static Movement receivedFor(String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal value) {
+            return new Movement(row, item, warehouse, qty, unit, null, Objects.requireNonNull(value, "value"), null);
+        }
+
+        /** The other half of a transfer: brings in all that {@code issuedRow}, earlier in this voucher, took out, at its cost. */
+        public static Movement transferred(String row, String item, String warehouse, BigDecimal qty, String unit, String issuedRow) {
+            return new Movement(row, item, warehouse, qty, unit, null, null, Objects.requireNonNull(issuedRow, "issuedRow"));
+        }
+
+        /** Goods out; the ledger says what they cost. */
+        public static Movement issued(String row, String item, String warehouse, BigDecimal qty, String unit) {
+            return new Movement(row, item, warehouse, qty.negate(), unit, null, null, null);
+        }
+
+        public boolean receipt() { return rate != null || value != null || costOf != null; }
+    }
+
+    /**
+     * One row as posted. {@code qty} and {@code value} are above zero when stock grew and below when it shrank, so the
+     * cost of goods sold is the negated value of an issue.
+     *
+     * @param row  the voucher row that caused it; a revaluation carries the row that brought it to light
+     * @param rate null for a revaluation, which has a value and no quantity
+     */
+    record Posted(String row, String item, String warehouse, Kind kind, BigDecimal qty, BigDecimal rate, BigDecimal value) { }
+
+    /** @param lastRate the rate an issue below zero is costed at; null before the first receipt */
+    record Balance(String item, String warehouse, BigDecimal qty, BigDecimal value, BigDecimal lastRate) { }
+
+    /**
+     * Posts all movements of a voucher, in the order given. Refuses the whole voucher when it was posted before, when an
+     * item is unknown, not kept in stock or measured in another unit, or when a warehouse is unknown or not active. It
+     * does not refuse to go below zero.
+     *
+     * @return the movements in order, each followed by the revaluation it caused, if any
+     */
+    List<Posted> post(String voucherType, String voucherNo, LocalDate postingDate, List<Movement> movements);
+
+    /**
+     * Takes back every row of a voucher at the value it was posted with, dated today; refuses a voucher already reversed.
+     * A voucher that moved nothing is left alone.
+     *
+     * <p>The {@link Kind#REVERSAL} rows returned add up to the exact opposite of what {@link #post} returned, which is
+     * what reversing the voucher in the general ledger takes back too. When the goods were meanwhile used at another
+     * average, the value left can fit the quantity left no more: value without goods, or on the other side of zero. It is
+     * then corrected to the quantity at the last known rate, and returned as {@link Kind#REVALUATION}. The caller posts
+     * those amounts in addition, <em>after</em> it reversed the voucher in the general ledger.
+     */
+    List<Posted> reverse(String voucherType, String voucherNo);
+
+    /** What is in stock; zero for an item that never moved there. Permissions are the caller's to check, as for all of this interface. */
+    Balance balance(String item, String warehouse);
+
+    /** Every item that ever moved in the warehouse, by item. */
+    List<Balance> balances(String warehouse);
+
+    /**
+     * Whether the item has ever moved, reversed movements included. Until this transaction ends no other one can post the
+     * item, so whoever is told no can still change what its quantities mean.
+     */
+    boolean hasMoved(String item);
+
+    /** Whether any warehouse has a balance of the item, above or below zero. Holds off postings like {@link #hasMoved}. */
+    boolean inStock(String item);
+}

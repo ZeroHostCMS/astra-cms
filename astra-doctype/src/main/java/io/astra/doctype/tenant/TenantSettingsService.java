@@ -78,7 +78,7 @@ public class TenantSettingsService implements TenantProfile {
      * The settings in force, read past every instance's cache, for a change that must not be compared with a stale copy.
      * Keeps postings and other changes out until this transaction ends; those already open have committed when it returns.
      */
-    Settings lockForChange() {
+    public Settings lockForChange() {
         return tx.inTenantTx(conn -> {
             lock(conn, "pg_advisory_xact_lock");
             return of(store.get(DOCTYPE, NAME).map(Document::data).orElse(Map.of()));

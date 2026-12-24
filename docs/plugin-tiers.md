@@ -15,7 +15,7 @@ to every pod or rolled back by itself.
 
 | Tier | Who writes it | Where it runs | What it may do | How it ships |
 | --- | --- | --- | --- | --- |
-| **0, compiled in** | core developers | the kernel JVM | everything, and it is the only tier that writes the ledger | new image, rolling update |
+| **0, compiled in** | core developers | the kernel JVM | everything, and it is the only tier that writes the general and stock ledgers | new image, rolling update |
 | **0, rules as data** | business analysts on the Desk | Drools inside the kernel, behind an allowlist | add price lines, nothing else | release: save, approve, canary by pod |
 | **1, isolated JVM** | trusted integration developers | a class loader per plugin version | its SPI interface and the network origins its manifest grants | release: hot swap, canary by pod, auto rollback |
 | **2, Wasm** | anyone, including an AI agent | the Chicory sandbox: no host functions, memory and time limits | pure computation on the input it is given | release: hot reload, canary by pod |

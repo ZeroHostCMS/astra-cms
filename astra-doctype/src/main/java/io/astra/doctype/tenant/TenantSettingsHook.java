@@ -74,7 +74,7 @@ public class TenantSettingsHook implements DocLifecycleHook {
 
     /** Postings are held off by {@link TenantSettingsService#lockForChange}, so none can slip in between this check and the change. */
     private boolean ledgerInUse() {
-        return exists("SELECT 1 FROM astra_ledger");
+        return exists("SELECT 1 FROM astra_ledger") || exists("SELECT 1 FROM astra_stock_ledger");
     }
 
     private boolean translatedDocuments() {
