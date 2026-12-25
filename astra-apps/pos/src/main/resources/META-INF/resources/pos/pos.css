@@ -245,7 +245,7 @@ input.money-input { font-size: 24px; font-weight: 700; text-align: right; font-v
 }
 @media (max-width: 719px) { .wide-only { display: none; } }
 @media (max-width: 479px) { #header .mark:not(:first-child) { display: none; } }
-@media (max-width: 399px) { #header:has(.chip.warn, .chip.bad) .mark { display: none; } }
+@media (max-width: 399px) { #header:has(.chip.warn, .chip.bad) .mark { display: none; } #header { gap: 4px; } #header .chip { gap: 4px; padding: 6px 8px; font-size: 13px; } }
 @media (max-width: 599px) { .dialog-footer .btn { font-size: 16px; line-height: 1.2; } .dialog-footer .btn:has(.btn-price) { flex-direction: column; gap: 2px; } }
 
 /* Dialogs: a sheet from below on a phone */

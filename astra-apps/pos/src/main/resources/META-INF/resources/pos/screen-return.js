@@ -14,6 +14,7 @@ export function returnScreen(app, { param: id }) {
   let timer;
   let method = null;
   let sent = false;
+  let failure = null;   // stays until something else is chosen: a change of the till must not wipe it away
 
   const list = h('ul', { class: 'return-lines' });
   const result = h('div', { class: 'return-foot' });
@@ -57,6 +58,7 @@ export function returnScreen(app, { param: id }) {
     clearTimeout(timer);
     const mine = ++asked;
     preview = null;
+    failure = null;
     const lines = chosen();
     if (!lines.length) { showResult(); return; }
     fill(result, spinner(t.refundCounting));
@@ -72,29 +74,43 @@ export function returnScreen(app, { param: id }) {
     }, 300);
   }
 
-  function showResult(error) {
+  function showResult() {
+    const error = failure && note('bad', failure);
     if (!preview) { fill(result); return; }
-    if (!app.state.online) { fill(result, note('warn', t.takeBackOffline)); return; }
+    if (!app.state.online) { fill(result, error, note('warn', t.takeBackOffline)); return; }
     if (!method) { fill(result, note('bad', t.refundNoMethod)); return; }
     fill(result,
-      error ? note('bad', error) : null,
+      error,
       h('div', { class: 'sum-row grand' }, h('span', null, t.refund), h('strong', null, money(preview.total))),
-      methods.length > 1 ? h('div', { class: 'segmented', role: 'group', 'aria-label': t.method }, methods.map((m) => h('button', { type: 'button', 'data-focus': 'm-' + m, 'aria-pressed': String(m === method), onclick: () => { method = m; sent = false; showResult(); } }, m === 'Cash' ? t.refundCash : t.refundTransfer))) : null,
+      methods.length > 1 ? h('div', { class: 'segmented', role: 'group', 'aria-label': t.method }, methods.map((m) => h('button', { type: 'button', 'data-focus': 'm-' + m, 'aria-pressed': String(m === method), onclick: () => { method = m; sent = false; failure = null; showResult(); } }, m === 'Cash' ? t.refundCash : t.refundTransfer))) : null,
       method === 'VietQR' && preview.total ? h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-focus': 'sent', checked: sent, onchange: (e) => { sent = e.target.checked; } }), h('span', null, t.refundSent)) : null,
       button(t.refundDo(money(preview.total)), { kind: 'primary big', iconName: 'returned', 'data-focus': 'refund', onclick: giveBack }));
   }
 
+  function failed(text) {
+    failure = text;
+    showResult();
+  }
+
   async function giveBack() {
     const { total } = preview;
-    if (method === 'VietQR' && total && !sent) { showResult(t.refundMissing); return; }
+    if (method === 'VietQR' && total && !sent) { failed(t.refundMissing); return; }
     if (!(await confirm({ title: t.refundTitle(money(total)), text: t.refundText, yes: t.refundDo(money(total)), no: t.cancel, closeLabel: t.close }))) return;
     const payments = total ? [{ method, amount: total, ...(method === 'Cash' ? { tendered: total } : { confirmed: true }) }] : [];
+    const lines = chosen();
+    const save = () => till.giveBack({ key, original: id, lines, payments });
     await app.run('give-back', async () => {
-      const saved = await till.giveBack({ key, original: id, lines: chosen(), payments });
+      const saved = await save().catch(async (error) => {
+        // Nobody knows whether the server has it. Its own page says so, and nothing can be changed here any more.
+        const unsure = error?.code === 'till.return-pending' ? await till.sold(key) : null;
+        if (!unsure) throw error;
+        app.returns.set(unsure.id, save);
+        return unsure;
+      });
       app.receipts.set(saved.id, saved);
       app.justSold = saved.id;
       app.go('receipt/' + encodeURIComponent(saved.id), { replace: true });
-    }, showResult);
+    }, failed);
   }
 
   load();

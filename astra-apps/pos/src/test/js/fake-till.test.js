@@ -33,3 +33,16 @@ test('a cashier counts twice, a manager as often as needed', async () => {
 test('the address chooses the situation', () => {
   assert.deepEqual(optionsFrom('?online=0&items=300&phase=no-shift'), { online: false, items: 300, phase: 'no-shift' });
 });
+
+test('a return whose connection breaks stays one return, and is not sent until the connection is back', async () => {
+  const till = new FakeTill({ manager: true, history: 1 });
+  const [sale] = await till.receipts();
+  const back = { key: 'r-1', original: sale.id, lines: [{ row: sale.lines[0].row, qty: 1 }], payments: [] };
+  till.failNext('giveBack', 'till.return-pending');
+  await assert.rejects(till.giveBack(back), { code: 'till.return-pending' });
+  assert.equal((await till.sold('r-1')).sync, 'waiting');
+  await assert.rejects(till.giveBack(back), { code: 'till.return-pending' });
+  till.set({ online: true });
+  assert.equal((await till.giveBack(back)).sync, 'sent');
+  assert.equal((await till.receipts()).filter((r) => r.kind === 'Return').length, 1);
+});
