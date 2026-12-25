@@ -73,9 +73,10 @@ test('damaged content is ignored, and a refusing storage is reported', async () 
 test('nothing about the buyer is written, and a stored cart has every field of a new one', async () => {
   const storage = new Storage();
   const { save } = await claimDraft({ storage, locks: undefined, wait });
-  save({ ...withLine(), buyer: { name: 'Khách A' }, payAt: new Date(), later: 'a field that nobody thought about' });
+  save({ ...withLine(), buyer: { name: 'Khách A' }, invoice: true, payAt: new Date(), later: 'a field that nobody thought about' });
   const written = [...storage.map.values()].join();
   assert.doesNotMatch(written, /Khách A|buyer|payAt|later/);
+  assert.equal(JSON.parse(written).invoice, true, 'that there was one');
   storage.setItem('astra-pos.cart.old', JSON.stringify({ key: 'k', lines: withLine().lines, paid: [{ method: 'Cash', amount: 1000 }] }));
   const { draft } = await claimDraft({ storage, locks: undefined, wait });
   assert.deepEqual(Object.keys(newDraft()).filter((field) => !(field in draft)), []);

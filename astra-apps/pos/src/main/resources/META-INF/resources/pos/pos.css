@@ -321,7 +321,8 @@ legend { padding: 0 0 8px; } legend .muted { font-size: 14px; margin-left: 4px; 
 .transfer figure { display: grid; justify-items: center; gap: 6px; font-weight: 600; }
 .qr { width: min(256px, 62vw); background: #fff; border-radius: var(--radius); border: 1px solid var(--line); } .qr path { fill: #000; }
 .transfer-text { display: grid; gap: 14px; width: 100%; }
-.transfer dl { display: grid; gap: 6px; } .transfer dl > div { display: flex; justify-content: space-between; gap: 16px; } .transfer dt { color: var(--muted); } .transfer dd { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.settle small { display: block; color: var(--muted); }
+.transfer dl, .facts-list { display: grid; gap: 6px; margin: 0; } .facts-list dt { color: var(--muted); } .facts-list dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; } .facts-list > div, .transfer dl > div { display: flex; justify-content: space-between; gap: 16px; } .transfer dt { color: var(--muted); } .transfer dd { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 @media (min-width: 720px) {
   .pay { display: grid; grid-template: minmax(0, 1fr) / 300px minmax(0, 1fr); }
   .pay-summary { display: grid; align-content: start; gap: 12px; padding: 16px; overflow: auto; border-right: 1px solid var(--line); }

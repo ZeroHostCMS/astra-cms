@@ -4,7 +4,7 @@
 import { bare, emailLooksRight, paidSoFar, pieces, quickAmounts, taxCodeLooksRight } from './cart.js';
 import { qrMatrix, qrPath } from './qr.js';
 import { vietQr } from './vietqr.js';
-import { amount, announce, button, confirm, currencyDigits, dialog, fill, h, icon, iconButton, money, moneyField, note, spinner, toast, viewChanged, SETTLE } from './ui.js';
+import { amount, announce, button, confirm, currencyDigits, dateTime, dialog, fill, h, icon, iconButton, money, moneyField, note, spinner, toast, viewChanged, SETTLE } from './ui.js';
 
 export function payScreen(app) {
   const { t, till } = app;
@@ -28,6 +28,7 @@ export function payScreen(app) {
 
   const alerts = h('div');
   const former = h('div');
+  const invoice = h('div');
   const head = h('div', { class: 'due' });
   const parts = h('div');
   const chooser = h('div');
@@ -169,8 +170,11 @@ export function payScreen(app) {
     if (method === 'VietQR' && !selling && root.isConnected && left() > 0) showRest();
   }
 
+  const buyerLost = () => app.draft.invoice && !app.draft.buyer;
+
   function showFoot() {
     showCoded();
+    fill(invoice, buyerLost() ? note('warn', h('strong', null, t.buyerLost), ' ', t.buyerLostText) : null);
     const last = due() === left();
     const sum = due();
     const short = method === 'Cash' && tendered !== null && tendered < sum;
@@ -229,17 +233,27 @@ export function payScreen(app) {
     if (performance.now() - changedAt < SETTLE) return;
     if (finish.disabled || selling || !stillTheSame()) return;
     const sum = due();
+    if (buyerLost() && sum === left()) { askForBuyer(); return; }
     if (left() === 0) { sell(app.draft.paid); return; }
     const payment = method === 'Cash' ? { method, amount: sum, tendered: tendered ?? sum } : { method, amount: sum, confirmed: true };
     if (sum < left()) takePart(payment);
     else sell([...app.draft.paid, payment]);
   }
 
+  /** The customer asked for an invoice, and what they said is gone. A sale without it cannot be mended here afterwards. */
+  function askForBuyer() {
+    const box = dialog({ title: t.buyerLost, closeLabel: t.close });
+    fill(box.body, h('p', null, t.buyerLostAsk));
+    fill(box.footer,
+      button(t.buyerWithout, { 'data-focus': 'buyer-without', onclick: () => { app.change({ invoice: false }); box.close(); showFoot(); take(); } }),
+      button(t.buyerAgain, { kind: 'primary', 'data-focus': 'buyer-again', onclick: () => { box.close(); editBuyer(app, showFoot); } }));
+  }
+
   function takePart(payment) {
     if (!stillTheSame()) return;
     clearTimeout(shown);
     const { user, shift } = app.state;
-    app.change({ paid: [...app.draft.paid, payment], taken: app.draft.taken ?? { shift: shift.name, by: user.id, name: user.name }, coded: payment.method === 'VietQR' ? coded().filter((sum) => sum !== payment.amount) : coded() });
+    app.change({ paid: [...app.draft.paid, { ...payment, at: new Date().toISOString() }], taken: app.draft.taken ?? { shift: shift.name, by: user.id, name: user.name }, coded: payment.method === 'VietQR' ? coded().filter((sum) => sum !== payment.amount) : coded() });
     split = false;
     part = null;
     tendered = null;
@@ -260,7 +274,7 @@ export function payScreen(app) {
     selling = true;
     showFoot();
     return app.run('sell', async () => {
-      const receipt = await till.sell({ key, at: payAt, lines: bare(lines), payments, ...(buyer ? { buyer } : {}) });
+      const receipt = await till.sell({ key, at: payAt, lines: bare(lines), payments: payments.map(({ at, ...payment }) => payment), ...(buyer ? { buyer } : {}) });
       app.endCart();
       app.receipts.set(receipt.id, receipt);
       app.justSold = receipt.id;
@@ -280,7 +294,7 @@ export function payScreen(app) {
     app.go('');
   }
 
-  const root = h('div', { class: 'pay' }, summary, h('section', { class: 'pay-main' }, h('div', { class: 'pay-scroll' }, h('h1', { class: 'sr-only' }, t.payTitle), alerts, former, head, parts, chooser, panel), foot));
+  const root = h('div', { class: 'pay' }, summary, h('section', { class: 'pay-main' }, h('div', { class: 'pay-scroll' }, h('h1', { class: 'sr-only' }, t.payTitle), alerts, former, invoice, head, parts, chooser, panel), foot));
   showSummary();
   show();
   return {
@@ -311,9 +325,11 @@ export function settleScreen(app, { param: then }) {
     const { paid, taken, lines } = app.draft;
     const other = app.paidElsewhere;
     fill(root, h('h1', { tabindex: '-1' }, t.settleTitle(money(paidSoFar(paid)))),
-      note('warn', other && taken ? t.settleOther(taken.name) : t.settleText),
+      note('warn', other ? t.settleOther : t.settleText),
+      other && taken && taken.by !== app.state.user?.id && taken.shift === app.state.shift?.name ? note('info', t.settleSignOut(taken.name)) : null,
+      taken ? h('dl', { class: 'facts-list' }, h('div', null, h('dt', null, t.settleBy), h('dd', null, taken.name)), h('div', null, h('dt', null, t.settleShift), h('dd', null, taken.shift))) : null,
       h('ul', { class: 'plain' }, lines.map((l) => h('li', null, `${l.qty} × ${l.title}`))),
-      h('ul', { class: 'settle' }, paid.map((p, i) => h('li', { class: 'card' }, h('span', null, p.method === 'Cash' ? t.cash : t.vietqr), h('strong', null, money(p.amount)),
+      h('ul', { class: 'settle' }, paid.map((p, i) => h('li', { class: 'card' }, h('span', null, p.method === 'Cash' ? t.cash : t.vietqr, p.at ? h('small', null, dateTime(p.at)) : null), h('strong', null, money(p.amount)),
         button(p.method === 'Cash' ? t.settleCash : t.settleTransfer, { kind: 'big', iconName: 'returned', 'data-focus': 'given-' + i, onclick: () => given(i) })))),
       h('p', { class: 'hint' }, t.settleEnds),
       other ? null : button(t.settlePay, { kind: 'quiet', iconName: 'cash', 'data-focus': 'go-on', onclick: () => app.go('pay', { replace: true }) }));
@@ -382,10 +398,11 @@ function editBuyer(app, saved) {
       if (value) buyer[id] = id === 'taxCode' ? value.replace(/\s/g, '') : value;
     }
     if (wrong) { wrong.focus(); return; }
-    app.change({ buyer: Object.keys(buyer).length ? buyer : null });
+    const any = Object.keys(buyer).length > 0;
+    app.change({ buyer: any ? buyer : null, invoice: any });
     box.close();
     saved();
   };
   fill(box.body, h('form', { class: 'stack', novalidate: true, onsubmit: (e) => { e.preventDefault(); save(); } }, h('p', { class: 'muted' }, t.buyerText), fields.map((f) => f.element), h('button', { type: 'submit', hidden: true })));
-  fill(box.footer, app.draft.buyer ? button(t.buyerClear, { kind: 'big', onclick: () => { app.change({ buyer: null }); box.close(); saved(); } }) : null, button(t.save, { kind: 'primary big', onclick: save }));
+  fill(box.footer, app.draft.buyer ? button(t.buyerClear, { kind: 'big', onclick: () => { app.change({ buyer: null, invoice: false }); box.close(); saved(); } }) : null, button(t.save, { kind: 'primary big', onclick: save }));
 }

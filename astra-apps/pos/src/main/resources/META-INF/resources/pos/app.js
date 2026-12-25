@@ -237,7 +237,8 @@ function openMenu() {
 
 async function signOut() {
   const { t, state } = app;
-  if (app.draft.paid.length) { app.go('settle'); return; }
+  // Whoever has the money settles it first. Anybody else must be able to leave, so that the one who has it can sign in.
+  if (app.draft.paid.length && (app.draft.taken?.by ?? state.user?.id) === state.user?.id) { app.go('settle'); toast(t.settleFirst, { kind: 'bad' }); return; }
   const notes = [state.online ? null : t.signOutOffline, state.outbox.waiting ? t.signOutUnsent(state.outbox.waiting) : null, state.shift ? t.signOutShift : null, app.draft.lines.length ? t.signOutCart : null].filter(Boolean);
   if (notes.length && !(await confirm({ title: t.signOutTitle, text: notes.map((n) => h('span', { class: 'para' }, n)), yes: t.signOut, no: t.cancel, closeLabel: t.close }))) return;
   await app.run('sign-out', () => app.till.signOut());
@@ -271,11 +272,12 @@ function renderBanner() {
     !storageSafe && { id: 'storage', kind: 'warn', text: t.bannerStorage, action: t.bannerDetails, run: () => app.go('status'), hide: true },
   ])].filter((b) => b && !hidden.has(b.id));
   const banner = all[0];
-  viewChanged();   // it moves everything below it
+  const height = element('banner').offsetHeight;
   fill(element('banner'), banner && h('div', { class: 'banner ' + banner.kind + (banner.buttons ? ' asks' : ''), role: 'status' }, icon('alert'), h('span', null, banner.text),
     banner.buttons && h('div', { class: 'answers' }, banner.buttons),
     banner.action && button(banner.action, { 'data-focus': 'banner', onclick: banner.run }),
     banner.hide && iconButton('close', t.dismiss, { onclick: () => { hidden.add(banner.id); renderBanner(); } })));
+  if (element('banner').offsetHeight !== height) viewChanged();   // everything below it has moved
 }
 
 /* ---------- start ---------- */

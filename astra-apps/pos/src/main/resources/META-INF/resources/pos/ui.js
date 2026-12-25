@@ -189,10 +189,10 @@ let toastTimer;
 export function toast(text, { kind = 'info', action, onaction } = {}) {
   const box = document.getElementById('toast');
   clearTimeout(toastTimer);
-  const hide = () => { if (node.isConnected) { node.remove(); viewChanged(); } };
+  const hide = () => node.remove();
   const node = h('div', { class: 'toast ' + kind, role: kind === 'bad' ? 'alert' : 'status' },
     icon({ bad: 'alert', ok: 'check', info: 'check' }[kind]), h('span', null, text),
-    action && h('button', { type: 'button', class: 'btn', onclick: () => { hide(); onaction(); } }, action));
+    action && h('button', { type: 'button', class: 'btn', onclick: () => { hide(); viewChanged(); onaction(); } }, action));   // only this tap was on the message; quick ones on an item all count
   box.replaceChildren(node);
   appeared(node);
   toastTimer = setTimeout(hide, kind === 'bad' ? 8000 : 5000);

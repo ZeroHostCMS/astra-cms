@@ -7,15 +7,16 @@ const PREFIX = 'astra-pos.cart.';
 
 export const newDraft = (tenant = null) => ({
   key: uuid(), tenant, savedAt: null, lines: [],
-  paid: [],       // parts of the total that were received
+  paid: [],       // parts of the total that were received, and when
   taken: null,    // of the first of them: { shift, by, name }, the shift and the person that have the money
   coded: [],      // amounts that were shown in a payment code
-  buyer: null,    // who wants an invoice
+  buyer: null,    // the details of whoever wants an invoice
+  invoice: false, // whether there were such details
   payAt: null,    // when the total was shown to the customer; the sale is priced with this moment
 });
 
-/** Not the buyer: personal data does not stay on the device. Not the moment of the total: after a break it is shown anew. */
-const KEPT = ['key', 'tenant', 'lines', 'paid', 'taken', 'coded'];
+/** Not the buyer, only that there was one: personal data does not stay on the device. Not the moment of the total: after a break it is shown anew. */
+const KEPT = ['key', 'tenant', 'lines', 'paid', 'taken', 'coded', 'invoice'];
 
 const received = (draft) => draft.paid.reduce((sum, p) => sum + p.amount, 0);
 

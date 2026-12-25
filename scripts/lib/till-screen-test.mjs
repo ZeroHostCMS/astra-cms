@@ -281,6 +281,15 @@ for (const [method, how] of [['VietQR', 'tap'], ['Cash', 'tap'], ['VietQR', 'Ent
   });
 }
 
+await flow('double tap: too little cash taken as a part is one part', {}, async (page) => {
+  await add(page);
+  await toPay(page);
+  await page.fill('#tendered', '10000');
+  await doubleTap(page, '.change .btn');
+  assert.equal(await count(page, '.paid li'), 1);
+  assert.equal(await sold(page), 0);
+});
+
 await flow('double tap: a price that has just changed is not confirmed', {}, async (page) => {
   await add(page);
   await toPay(page);
@@ -336,6 +345,23 @@ await flow('double tap: a refund is asked about first', { size: 'tablet', query:
   assert.equal(await count(page, 'dialog[open]'), 1);
   assert.equal(await page.evaluate(() => fakeTill.stored.filter((r) => r.kind === 'Return').length), 0);
 });
+
+for (const how of ['taken away by the first tap', 'running out']) {
+  await flow(`quick taps: all count while a message goes, ${how}`, {}, async (page) => {
+    await add(page);
+    await press(page, '.bar-open');
+    await tap(page, 'clear');
+    await page.waitForSelector('#toast .toast');
+    await tap(page, 'back');
+    await page.locator('[data-item=COCA]').evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await look(page);
+    const spot = await middleOf(page.locator('[data-item=COCA]'));
+    if (how === 'running out') await page.waitForFunction(() => !document.querySelector('#toast .toast'), null, { polling: 'raf' });
+    for (let i = 0; i < 3; i++) { await page.touchscreen.tap(...spot); await look(page, 250); }
+    await look(page);
+    assert.match(await text(page, '[data-focus=bar-open]'), /^3 /);
+  });
+}
 
 /* ---------- a cart ends with everything that belongs to it ---------- */
 
@@ -414,6 +440,41 @@ await flow('the buyer is not written to the device, and is gone after a reload a
   assert.doesNotMatch(await text(page, '[data-focus=buyer]'), /Khách [AB]/);
 });
 
+for (const how of ['entered again', 'left out']) {
+  await flow(`an invoice that was asked for is not forgotten by a reload, ${how}`, {}, async (page) => {
+    await add(page);
+    await toPay(page);
+    await setBuyer(page, 'Khách A');
+    await splitTo(page, 10_000);
+    await tap(page, 'finish');
+    await page.waitForSelector('.paid li');
+    await page.reload();
+    await page.waitForSelector('.paid li');
+    await listen(page);
+    assert.match(await text(page), /Khách này cần hóa đơn/);
+    await tap(page, 'finish');
+    await page.waitForSelector('dialog[open]');
+    await look(page);
+    assert.equal(await sold(page), 0);
+    if (how === 'entered again') {
+      await tap(page, 'buyer-again');
+      await page.fill('#buyer-name', 'Khách A');
+      await press(page, 'dialog .primary');
+      assert.doesNotMatch(await text(page), /Khách này cần hóa đơn/);
+      await finish(page);
+    } else {
+      await tap(page, 'buyer-without');
+      await page.waitForSelector('.done-title');
+    }
+    assert.equal((await given(page)).buyer?.name, how === 'entered again' ? 'Khách A' : undefined);
+    assert.deepEqual((await given(page)).payments.map((p) => Object.keys(p).sort().join()), ['amount,method,tendered', 'amount,method,tendered']);
+    await tap(page, 'new');
+    await add(page);
+    await toPay(page);
+    assert.doesNotMatch(await text(page), /Khách này cần hóa đơn/);
+  });
+}
+
 await flow('a second window has a cart of its own', { size: 'wide' }, async (page, context) => {
   await add(page);
   const second = await context.newPage();
@@ -454,6 +515,8 @@ for (const how of ['clear', 'last line', 'sign out', 'close']) {
     } else if (how === 'sign out') {
       await tap(page, 'menu');
       await press(page, '.menu-row >> nth=-1');
+      await page.waitForSelector('.settle li');
+      assert.match(await text(page, '#toast'), /trước khi đăng xuất/);
     } else {
       await go(page, 'close');
       await page.waitForSelector('[data-focus=settle]');
@@ -498,8 +561,11 @@ for (const [who, changes] of [
 ]) {
   await flow(`money received: does not pass to ${who}`, {}, async (page) => {
     await partPaid(page);
+    await page.reload();   // as every real sign-in does
+    await page.waitForSelector('.paid li');
     await set(page, changes);
     await page.waitForSelector('.settle li');
+    assert.match(await text(page), /Nguyễn Thị Lan[\s\S]*SHF-2612-00007[\s\S]*\d\d:\d\d/);
     for (const route of ['', 'pay', 'close', 'receipts']) { await go(page, route); await look(page, 100); assert.equal(await count(page, '.settle li'), 1, route); }
     assert.equal(await count(page, '[data-focus=go-on], [data-focus=back]'), 0);
     await tap(page, 'given-0');
@@ -812,6 +878,27 @@ await realFlow('real till: no buyer of a cleared cart reaches the server', async
   await buy(page);
   await until('the sale', () => world.receipts().length === 1);
   assert.doesNotMatch(JSON.stringify(world.receipts()[0]), /Khách A/);
+});
+
+await realFlow('real till: another cashier can leave, and the one with the money goes on', async (page, world) => {
+  await partPaid(page);
+  await page.evaluate(() => sessionStorage.clear());   // the tab was closed with the cart open
+  await page.goto('about:blank');
+  await page.goto(world.url);
+  await page.waitForSelector('.tile, .pay');
+  world.who = 'binh';
+  await tap(page, 'banner');
+  await tap(page, 'me-yes');
+  await page.waitForSelector('.settle li');
+  assert.match(await text(page), /hãy đăng xuất để An đăng nhập/);
+  await signOut(page);
+  await signIn(page, world, 'an');
+  await page.waitForSelector('.tile, .pay');
+  await go(page, 'pay');
+  await page.waitForSelector('.paid li');
+  await finish(page);
+  await until('the sale', () => world.receipts().length === 1);
+  assert.deepEqual(world.receipts()[0].data.payments.map((p) => Number(p.amount)), [10_000, 8_000]);
 });
 
 await realFlow('real till: a returned part of An is not used up by a manager', async (page, world) => {
