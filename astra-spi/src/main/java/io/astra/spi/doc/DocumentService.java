@@ -20,6 +20,32 @@ public interface DocumentService {
     /** Documents whose fields equal the given values (or {@code docstatus}), newest first. */
     List<Document> find(String doctype, Map<String, String> filters, int limit);
 
+    /**
+     * One list for {@link #findTogether}.
+     *
+     * @param filters as in {@link #find}
+     * @param fields  the declared fields to read; every other one is absent from the documents, as if it were empty
+     */
+    record Selection(String doctype, Map<String, String> filters, List<String> fields, int limit) {
+        public Selection {
+            filters = Map.copyOf(filters);
+            fields = List.copyOf(fields);
+        }
+    }
+
+    /**
+     * Several lists as they were at one and the same moment, each newest first and in the order asked for. Calls of
+     * {@link #find} one after the other may see a change of somebody else in one list and not in another.
+     *
+     * <p>Only the fields asked for leave the database, so a list of documents with large attachments stays small. The
+     * documents carry no translations. They are for reading: to change one, {@link #update} it with the changed fields.
+     * Like {@link #find}, this reads the current tenant only, leaves the caller's permissions to the app, and returns
+     * {@code pii} fields as they are.
+     *
+     * @throws IllegalArgumentException when a DocType does not declare a field asked for
+     */
+    List<List<Document>> findTogether(List<Selection> selections);
+
     Document insert(String doctype, Map<String, Object> data, String owner);
 
     Optional<Document> update(String doctype, String name, Map<String, Object> patch);

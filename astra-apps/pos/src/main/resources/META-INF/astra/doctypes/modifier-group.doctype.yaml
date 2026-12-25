@@ -1,0 +1,36 @@
+name: ModifierGroup
+module: pos
+kind: master
+naming: { field: code }
+
+# Something a customer chooses about an item: its size, toppings, how much sugar. Only the roles below may see it,
+# because the effects on ingredients say a lot about the recipes; a till gets names and prices from its price book.
+fields:
+  - { name: code,        type: Data,  required: true, in-list: true, label: Group code }
+  - { name: title,       type: Data,  required: true, in-list: true, label: Name }
+  - { name: min_choices, type: Int,   default: 0, in-list: true, label: Choose at least }
+  - { name: max_choices, type: Int,   default: 1, in-list: true, label: Choose at most }
+  - { name: sort_order,  type: Int,   default: 0, label: Position on the till }   # lowest first
+  - { name: active,      type: Check, default: true, in-list: true, projected: true, label: Active }
+  - { name: applies_to,  type: Table, options: MenuTarget, required: true, label: Applies to }
+  - { name: options,     type: Table, options: ModifierOption, required: true, label: Options }
+  - { name: effects,     type: Table, options: ModifierEffect, label: Effects on ingredients }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: store-manager, read: true, create: true, write: true }
+  - { role: accountant,    read: true }
+
+translations:
+  vi:
+    label: Nhóm tùy chọn
+    fields:
+      code: Mã nhóm
+      title: Tên
+      min_choices: Chọn ít nhất
+      max_choices: Chọn nhiều nhất
+      sort_order: Vị trí trên máy bán hàng
+      active: Đang dùng
+      applies_to: Áp dụng cho
+      options: Các lựa chọn
+      effects: Ảnh hưởng đến nguyên liệu

@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -212,6 +213,54 @@ public class DocumentStore implements DocumentService {
     @Override
     public List<Document> find(String doctype, Map<String, String> filters, int limit) {
         return list(doctype, filters, limit, 0);
+    }
+
+    /** One statement sees one snapshot, whatever is committed while it runs. */
+    @Override
+    public List<List<Document>> findTogether(List<Selection> selections) {
+        List<List<Document>> out = new ArrayList<>();
+        if (selections.isEmpty()) return out;
+        StringBuilder sql = new StringBuilder("SELECT * FROM (");
+        List<Object> params = new ArrayList<>();
+        for (Selection s : selections) {
+            DocTypeDefinition def = overlays.effective(s.doctype());
+            String table = DocTables.of(def);
+            if (!out.isEmpty()) sql.append(" UNION ALL ");
+            // Expanding the document once costs one read of a large value; asking for it field by field costs one each.
+            sql.append("(SELECT ").append(out.size()).append(" AS part, doctype, name, docstatus, owner, created_at, modified_at, version, amended_from, ")
+                    .append("(SELECT coalesce(jsonb_object_agg(f.key, f.value), '{}'::jsonb) FROM jsonb_each(data) f WHERE f.key = ANY (?)) AS data FROM ")
+                    .append(table).append(" WHERE doctype = ?");
+            params.add(readable(def, s.fields()));
+            params.add(s.doctype());
+            s.filters().forEach((key, value) -> appendFilter(def, table, key, value, sql, params));
+            sql.append(" ORDER BY modified_at DESC, name DESC LIMIT ?)");
+            params.add(s.limit());
+            out.add(new ArrayList<>());
+        }
+        sql.append(") selected ORDER BY part, modified_at DESC, name DESC");
+        return inTenantTx(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+                for (int i = 0; i < params.size(); i++) {
+                    if (params.get(i) instanceof String[] names) ps.setArray(i + 1, conn.createArrayOf("text", names));
+                    else ps.setObject(i + 1, params.get(i));
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) out.get(rs.getInt("part")).add(read(rs));
+                }
+            }
+            return out;
+        });
+    }
+
+    /** The fields themselves and those that say which currency an amount is in: {@link Document#money} needs them. */
+    private static String[] readable(DocTypeDefinition def, List<String> fields) {
+        Set<String> names = new LinkedHashSet<>();
+        for (String name : fields) {
+            FieldDefinition field = def.field(name).orElseThrow(() -> new IllegalArgumentException(def.name() + " has no field " + name));
+            names.add(name);
+            if (field.currencyField() != null) names.add(field.currencyField());
+        }
+        return names.toArray(String[]::new);
     }
 
     @Override

@@ -1,0 +1,276 @@
+package io.astra.apps.pos;
+
+import io.astra.apps.pos.Promotion.Goods;
+import io.astra.spi.doc.Document;
+import io.astra.spi.doc.DocumentService;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.stock.Consumption;
+import io.astra.spi.stock.Consumption.Change;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Prices a cart from the content of a price book. A till does the same in JavaScript, and both must agree to the last
+ * dong: {@code META-INF/astra/pos/pos-pricing-cases.json} holds the cases that they share. The rules:
+ *
+ * <ol>
+ *   <li>One piece costs the price of its item and of its options, and never less than nothing.
+ *   <li>Lines are looked at in the order of their item code, then the price of a piece, then the quantity, and never in the
+ *       order of the cart: ringing up the same things in another order gives the same total and the same VAT.
+ *   <li>Promotions with a higher priority choose their lines first. A line has one promotion at most, and all its pieces
+ *       count as taken, also when a set needed only some of them.
+ *   <li>Among promotions of one priority, the best one that works line by line is noted for each line. Each promotion that
+ *       spans lines is then tried twice, on all free lines and on those for which nothing is noted. The try that saves
+ *       the customer most <em>beyond</em> what is noted for the lines it uses takes those lines, and this is repeated as
+ *       long as one saves more. The lines that are left get what is noted for them. When two save the same, the one
+ *       listed first in the book wins, and the try on all lines before the other.
+ *   <li>VAT is worked out for each line on what is paid for it; the receipt adds the lines up.
+ * </ol>
+ *
+ * <p><b>Not always the best price.</b> Not every way to share lines among promotions of one priority is tried. In 20,000
+ * random carts of two to six lines, with promotions made to overlap, a better price existed for 1.9 % of the carts with two
+ * promotions of one priority, 4.5 % with three and 6.8 % with four; the customer then paid about 9,000 dong too much on
+ * average and 60,000 at most. In rare carts one more item can still cost more than its price. Promotions of different
+ * priorities do not compete, so a shop that wants to decide itself gives them different ones. And because a line has one
+ * promotion, three lattes on one line may cost more than on three lines when a combo needs one of them.
+ *
+ * <p><b>Changing a rule.</b> Tills price with the rules they were built with, so a change that can alter any amount needs
+ * the next number in {@link #RULES}. Sales made under the old number may still arrive then: price them with the old rules.
+ */
+final class MenuPriceBook implements PriceBook {
+
+    /** Between the code of a modifier group and that of its option. */
+    static final String SEPARATOR = ":";
+
+    /** Which rules a book is meant for; it is part of the book. A till refuses a book with a number it does not know, and so does this class. */
+    static final int RULES = 1;
+
+    /** What one receipt may hold. A till refuses more, so that every sale it makes is one the server can price. */
+    static final int MAX_LINES = 200;
+    static final int MAX_QUANTITY = 10_000;
+
+    private record Item(String group, long price, String tax) { }
+
+    private record Modifier(String code, long min, long max, Set<String> items, Set<String> groups, Map<String, Long> options, Set<String> sized) {
+
+        boolean fits(String item, String group) { return items.contains(item) || groups.contains(group); }
+    }
+
+    private final String version;
+    private final DocumentService docs;
+    private final long rules;
+    private final Map<String, BigDecimal> rates = new HashMap<>();
+    private final Map<String, Item> items = new HashMap<>();
+    private final List<Modifier> modifiers = new ArrayList<>();
+    private final List<Promotion> promotions;
+
+    MenuPriceBook(String version, Map<?, ?> content, DocumentService docs) {
+        this.version = version;
+        this.docs = docs;
+        Fields given = new Fields(content);
+        rules = given.whole("rules");
+        Fields book = rules == RULES ? given : new Fields(Map.of());   // other rules may come with content of another form
+        if ("Deduction".equals(book.text("tax_method"))) {   // with Direct the company pays tax on revenue: prices contain no VAT
+            for (Fields t : book.list("taxes")) if (t.text("rate") != null) rates.put(t.text("code"), new BigDecimal(t.text("rate")));
+        }
+        for (Fields i : book.list("items")) items.put(i.text("code"), new Item(i.text("group"), i.whole("price"), i.text("tax")));
+        for (Fields m : book.list("modifiers")) {
+            Map<String, Long> options = new HashMap<>();
+            Set<String> sized = new HashSet<>();
+            for (Fields o : m.list("options")) {
+                options.put(o.text("code"), o.whole("price"));
+                if ("true".equals(o.text("sized"))) sized.add(o.text("code"));
+            }
+            modifiers.add(new Modifier(m.text("code"), m.whole("min"), m.whole("max"), Set.copyOf(m.texts("items")), Set.copyOf(m.texts("groups")), options, sized));
+        }
+        promotions = Arrays.stream(book.list("promotions")).map(Promotion::of).toList();
+    }
+
+    @Override
+    public String version() { return version; }
+
+    @Override
+    public Priced price(Cart cart) {
+        requireKnownRules();
+        if (cart.lines().isEmpty()) throw refused("pos.cart.empty");
+        if (cart.lines().size() > MAX_LINES) throw refused("pos.cart.lines-too-many", "max", MAX_LINES);
+        List<Goods> goods = goods(cart);
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < goods.size(); i++) order.add(i);
+        order.sort(Comparator.comparing((Integer i) -> goods.get(i).item()).thenComparing(i -> goods.get(i).unit()).thenComparing(i -> goods.get(i).qty()));
+        String[] sortedNames = new String[goods.size()];
+        long[] sortedDiscounts = new long[goods.size()];
+        promote(cart, order.stream().map(goods::get).toList(), sortedNames, sortedDiscounts);
+        String[] names = new String[goods.size()];
+        long[] discounts = new long[goods.size()];
+        for (int i = 0; i < goods.size(); i++) {
+            names[order.get(i)] = sortedNames[i];
+            discounts[order.get(i)] = sortedDiscounts[i];
+        }
+        List<Priced.Line> lines = new ArrayList<>();
+        long total = 0;
+        long discount = 0;
+        long tax = 0;
+        for (int i = 0; i < goods.size(); i++) {
+            Goods g = goods.get(i);
+            long net = g.gross() - discounts[i];
+            BigDecimal rate = rates.get(items.get(g.item()).tax());
+            long vat = rate == null ? 0 : Amounts.vatInside(net, rate);
+            lines.add(new Priced.Line(cart.lines().get(i).row(), g.unit(), discounts[i], net, names[i], rate, vat));
+            total += net;
+            discount += discounts[i];
+            tax += vat;
+        }
+        return new Priced(total, discount, tax, lines);
+    }
+
+    @Override
+    public Consumption.Line consumption(Cart.Line line) {
+        requireKnownRules();
+        check(line);
+        Map<String, Document> groups = new LinkedHashMap<>();
+        String size = null;
+        List<Change> changes = new ArrayList<>();
+        for (String option : line.options()) {
+            String[] codes = option.split(SEPARATOR, 2);
+            Document group = groups.computeIfAbsent(codes[0], code -> docs.get("ModifierGroup", code).orElse(null));
+            if (group == null) continue;
+            for (Document.Row row : group.rows("options")) {
+                if (size == null && codes[1].equals(row.getString("code")) && !blank(row.getString("size"))) size = row.getString("size");
+            }
+            for (Document.Row row : group.rows("effects")) {
+                if (codes[1].equals(row.getString("option"))) changes.add(change(row));
+            }
+        }
+        return new Consumption.Line(line.row(), line.item(), size, BigDecimal.valueOf(line.qty()), changes);
+    }
+
+    private void requireKnownRules() {
+        if (rules != RULES) throw refused("pos.price-book.rules-unknown", "version", version, "rules", rules);
+    }
+
+    private static Change change(Document.Row effect) {
+        return blank(effect.getString("share"))
+                ? Change.by(effect.getString("item"), new BigDecimal(effect.getString("quantity")), effect.getString("unit"))
+                : Change.toShare(effect.getString("item"), new BigDecimal(effect.getString("share")));
+    }
+
+    private static boolean blank(String text) { return text == null || text.isBlank(); }
+
+    /** The lines with their prices; refuses amounts that a till could not add up exactly. */
+    private List<Goods> goods(Cart cart) {
+        List<Goods> out = new ArrayList<>();
+        try {
+            long all = 0;
+            for (Cart.Line line : cart.lines()) {
+                Item item = check(line);
+                long unit = item.price();
+                for (String option : line.options()) unit = Math.addExact(unit, optionPrice(option));
+                unit = Math.max(0, unit);
+                all = Math.addExact(all, Math.multiplyExact(Math.max(item.price(), unit), line.qty()));   // a combo counts without options
+                out.add(new Goods(line.item(), item.group(), item.price(), unit, line.qty()));
+            }
+            if (all <= Amounts.MAX) return out;
+        } catch (ArithmeticException tooLargeForLong) {
+            // refused below like any other amount that is too large
+        }
+        throw refused("pos.cart.amount-too-large", "max", Amounts.MAX);
+    }
+
+    private long optionPrice(String option) {
+        return modifiers.stream().map(m -> m.options().get(option)).filter(p -> p != null).findFirst().orElseThrow();
+    }
+
+    private Item check(Cart.Line line) {
+        if (line.qty() < 1 || line.qty() > MAX_QUANTITY) throw refused("pos.cart.quantity-invalid", "item", line.item(), "value", line.qty(), "max", MAX_QUANTITY);
+        Item item = items.get(line.item());
+        if (item == null) throw refused("pos.cart.item-unknown", "item", line.item());
+        List<Modifier> offered = modifiers.stream().filter(m -> m.fits(line.item(), item.group())).toList();
+        Set<String> seen = new HashSet<>();
+        for (String option : line.options()) {
+            if (offered.stream().noneMatch(m -> m.options().containsKey(option))) throw refused("pos.cart.option-unknown", "item", line.item(), "option", option);
+            if (!seen.add(option)) throw refused("pos.cart.option-repeated", "item", line.item(), "option", option);
+        }
+        for (Modifier m : offered) {
+            long chosen = line.options().stream().filter(m.options()::containsKey).count();
+            if (chosen < m.min()) throw refused("pos.cart.options-too-few", "item", line.item(), "group", m.code(), "min", m.min());
+            if (chosen > m.max()) throw refused("pos.cart.options-too-many", "item", line.item(), "group", m.code(), "max", m.max());
+        }
+        if (line.options().stream().filter(option -> offered.stream().anyMatch(m -> m.sized().contains(option))).count() > 1) {
+            throw refused("pos.cart.two-sizes", "item", line.item());
+        }
+        return item;
+    }
+
+    /** Fills in the promotion and the discount of each line. The book lists promotions by priority, the highest first. */
+    private void promote(Cart cart, List<Goods> goods, String[] names, long[] discounts) {
+        boolean[] free = new boolean[goods.size()];
+        Arrays.fill(free, true);
+        List<Promotion> running = promotions.stream().filter(p -> p.runs(cart.store(), cart.at())).toList();
+        for (int from = 0, to; from < running.size(); from = to) {
+            to = from;
+            while (to < running.size() && running.get(to).priority() == running.get(from).priority()) to++;
+            promote(running.subList(from, to), goods, free, names, discounts);
+        }
+    }
+
+    /** One priority. */
+    private static void promote(List<Promotion> level, List<Goods> goods, boolean[] free, String[] names, long[] discounts) {
+        String[] noted = new String[free.length];
+        long[] own = new long[free.length];
+        for (Promotion p : level) {
+            if (!p.perLine()) continue;
+            for (int i = 0; i < free.length; i++) {
+                long discount = free[i] ? p.discount(goods.get(i)) : 0;
+                if (discount <= own[i]) continue;
+                own[i] = discount;
+                noted[i] = p.name();
+            }
+        }
+        boolean[] plain = new boolean[free.length];
+        while (true) {
+            boolean anyNoted = false;
+            for (int i = 0; i < free.length; i++) {
+                plain[i] = free[i] && own[i] == 0;
+                anyNoted |= free[i] && own[i] > 0;
+            }
+            Promotion best = null;
+            long[] shares = null;
+            long most = 0;
+            for (Promotion p : level) {
+                if (p.perLine()) continue;
+                for (boolean[] lines : anyNoted ? List.of(free, plain) : List.of(free)) {
+                    long[] candidate = p.discounts(goods, lines, own);
+                    long gain = 0;
+                    for (int i = 0; i < candidate.length; i++) if (candidate[i] != Promotion.NOT_TAKEN) gain += candidate[i] - own[i];
+                    if (gain <= most) continue;
+                    best = p;
+                    shares = candidate;
+                    most = gain;
+                }
+            }
+            if (best == null) break;
+            for (int i = 0; i < shares.length; i++) if (shares[i] != Promotion.NOT_TAKEN) take(i, best.name(), shares[i], free, names, discounts);
+        }
+        for (int i = 0; i < free.length; i++) if (free[i] && noted[i] != null) take(i, noted[i], own[i], free, names, discounts);
+    }
+
+    private static void take(int line, String promotion, long discount, boolean[] free, String[] names, long[] discounts) {
+        free[line] = false;
+        names[line] = promotion;
+        discounts[line] = discount;
+    }
+
+    private static PriceBookException refused(String code, Object... namesAndValues) {
+        return new PriceBookException(Message.of(code, namesAndValues));
+    }
+}

@@ -128,6 +128,14 @@ astra:
         - META-INF/astra/doctypes/pos-sale-payment.doctype.yaml
         - META-INF/astra/doctypes/pos-sale.doctype.yaml
         - META-INF/astra/doctypes/pos-shift.doctype.yaml
+        - META-INF/astra/doctypes/menu-target.doctype.yaml
+        - META-INF/astra/doctypes/modifier-effect.doctype.yaml
+        - META-INF/astra/doctypes/modifier-group.doctype.yaml
+        - META-INF/astra/doctypes/modifier-option.doctype.yaml
+        - META-INF/astra/doctypes/pos-combo-part.doctype.yaml
+        - META-INF/astra/doctypes/pos-price-book.doctype.yaml
+        - META-INF/astra/doctypes/pos-promotion.doctype.yaml
+        - META-INF/astra/doctypes/pos-promotion-store.doctype.yaml
         - META-INF/astra/doctypes/pricing-rule.doctype.yaml
         - META-INF/astra/doctypes/recipe-ingredient.doctype.yaml
         - META-INF/astra/doctypes/recipe.doctype.yaml

@@ -27,6 +27,13 @@ Closing a shift counts the cash and posts one balanced voucher.
 
 **Reopening** a closed shift is not offered. Corrections are returns or accounting entries.
 
+## Settle before building
+
+- **Late sales and receipt numbers.** A new shift starts counting at the first number after the submitted receipts of its register and day (`first_counter`). An unsent sale of the closed shift may carry a number the new shift has already used. It must not be refused as `pos.sale.receipt-number-taken`, or an honest sale is lost.
+- **Order of locks.** `InventoryAccounts` shared, the shift exclusive, then the ledgers. A sale takes the same order with the shift shared.
+- **Sales whose stock was refused.** A sale is kept even when its stock could not be posted. Decide how a manager posts that stock later, and how closing shows it.
+- **Abandoned drafts.** Closing lists the drafts of the shift, because a draft of a closed shift can never be submitted.
+
 ## Files
 
 - Create `PosShiftCloseHook`, `ShiftTotals`, `pos-accounts.doctype.yaml`, `LateSalePosting` in `astra-apps/pos`

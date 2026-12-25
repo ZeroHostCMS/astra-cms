@@ -1,7 +1,7 @@
 ---
 phase: 4
 title: "Recipes and stock documents"
-status: pending
+status: completed
 priority: P1
 effort: ""
 dependencies: [3]
@@ -52,6 +52,6 @@ New app `astra-apps/erp-stock`.
 ## Verification
 
 - [x] Receiving 2 cartons of 12 litres adds 24 litres at the right unit cost.
-- [ ] Selling 1 latte with an extra shot consumes the expected milk and coffee.
-- [ ] Changing a recipe does not change the cost of past sales.
+- [x] Selling 1 latte with an extra shot consumes the expected milk and coffee.
+- [x] Changing a recipe does not change the cost of past sales.
 - [x] Inventory accounts equal stock value after each document and after each cancel.

@@ -1,0 +1,17 @@
+name: PosComboPart
+module: pos
+kind: child
+
+# "One latte and any two of the bakery": two parts.
+fields:
+  - { name: item,  type: Link, options: Item, label: Item }
+  - { name: group, type: Link, options: ItemGroup, label: Or any item of the group }
+  - { name: qty,   type: Int,  default: 1, label: Pieces }
+
+translations:
+  vi:
+    label: Thành phần combo
+    fields:
+      item: Mặt hàng
+      group: Hoặc món bất kỳ trong nhóm
+      qty: Số lượng

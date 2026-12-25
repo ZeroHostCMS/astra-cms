@@ -1,0 +1,21 @@
+name: ModifierEffect
+module: pos
+kind: child
+
+# What an option changes about the ingredients of one piece. An option may have several rows, or none.
+fields:
+  - { name: option,   type: Data,  required: true, label: Option code }   # one of the options of the same group
+  - { name: item,     type: Link,  options: Item, required: true, label: Ingredient }
+  - { name: quantity, type: Float, label: "Quantity more (or less, below zero)" }
+  - { name: unit,     type: Link,  options: UoM, label: Unit of the quantity }
+  - { name: share,    type: Float, label: "Or share of the recipe (0 = none, 0.5 = half)" }
+
+translations:
+  vi:
+    label: Ảnh hưởng đến nguyên liệu
+    fields:
+      option: Mã lựa chọn
+      item: Nguyên liệu
+      quantity: Lượng thêm (số âm là bớt)
+      unit: Đơn vị của lượng thêm
+      share: "Hoặc tỷ lệ so với công thức (0 = không có, 0.5 = một nửa)"

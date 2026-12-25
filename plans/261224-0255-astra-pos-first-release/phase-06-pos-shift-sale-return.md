@@ -1,7 +1,7 @@
 ---
 phase: 6
 title: "Shift, sale and return"
-status: pending
+status: in-progress
 priority: P1
 effort: ""
 dependencies: [4, 5]

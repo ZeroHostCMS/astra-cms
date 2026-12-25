@@ -32,6 +32,15 @@ A cashier sells quickly on a tablet or phone browser, with or without internet.
 - The price book carries a version. A till older than 24 hours shows a warning.
 - Several tabs: one holds the outbox using the Web Locks API.
 
+**Rules the server already expects**
+
+- An exempt item, and any item under the direct tax method, is sent with an empty VAT rate. A rate of 0 means something else and is flagged as a mismatch.
+- The receipt counter restarts for each register and business date. The server refuses a counter more than 100,000 above the start of the shift, so a counter that never restarts would one day stop every sale.
+- A receipt has at most 200 lines of up to 10,000 pieces. Equal lines are grouped the same way every time, because one line of three can be priced differently from three lines of one.
+- A device that lost its data in the middle of a shift cannot rebuild its counter from the cashier's own sales, because a return made by a manager in that shift is hidden from the cashier. Its first sale must be sent online, and on `pos.sale.receipt-number-taken` it tries the next number.
+- A 503 with `Retry-After` means "send the same request again", also when an earlier request with the same key is still running (`doc.idempotency.busy`). A 409 `doc.idempotency.conflict` means the key was used for different content; it needs attention and is never retried.
+- Open question for the shop owner: may a store manager send the unsent sales of a cashier who has left? Proposed: yes, keeping the cashier's name and recording the sender.
+
 ## Files
 
 - Create `astra-apps/pos/src/main/resources/META-INF/resources/pos/`: `index.html`, `pos.css`, `app.js`, `pricing.js`, `outbox.js`, `store.js`, `vietqr.js`, `sw.js`, `manifest.webmanifest`

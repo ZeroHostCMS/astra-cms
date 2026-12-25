@@ -1,0 +1,21 @@
+name: ModifierOption
+module: pos
+kind: child
+
+# Tills and price books write an option as <group code>:<option code>, such as SIZE:L.
+fields:
+  - { name: code,         type: Data,     required: true, label: Option code }   # stays, because past sales refer to it
+  - { name: title,        type: Data,     required: true, label: Name }
+  - { name: price_change, type: Currency, default: 0, label: "Price change (VAT included)" }   # below zero makes the item cheaper
+  - { name: size,         type: Data,     label: Size code of the recipe }   # an item sold with this option uses its recipe of this size
+  - { name: active,       type: Check,    default: true, label: Active }
+
+translations:
+  vi:
+    label: Lựa chọn
+    fields:
+      code: Mã lựa chọn
+      title: Tên
+      price_change: Chênh lệch giá (đã gồm VAT)
+      size: Mã cỡ trong công thức
+      active: Đang dùng
