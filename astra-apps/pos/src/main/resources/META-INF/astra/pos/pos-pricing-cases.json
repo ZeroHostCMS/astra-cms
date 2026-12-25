@@ -167,6 +167,37 @@
     "newer": {
       "rules": 2,
       "currency": "VND"
+    },
+    "mixedcase": {
+      "rules": 1,
+      "currency": "VND",
+      "tax_method": "Deduction",
+      "taxes": [
+        {"code": "VAT8", "label": "VAT 8%", "rate": "8"}
+      ],
+      "groups": [
+        {"code": "DRINK", "title": "Drink"}
+      ],
+      "items": [
+        {"code": "SYRUP", "title": "Syrup", "group": "DRINK", "price": 30000, "tax": "VAT8"},
+        {"code": "Soda", "title": "Soda", "group": "DRINK", "price": 30000, "tax": "VAT8"}
+      ],
+      "modifiers": []
+    },
+    "unnumbered": {
+      "currency": "VND",
+      "tax_method": "Deduction",
+      "taxes": [
+        {"code": "VAT8", "label": "VAT 8%", "rate": "8"}
+      ],
+      "groups": [
+        {"code": "DRINK", "title": "Drink"}
+      ],
+      "items": [
+        {"code": "SYRUP", "title": "Syrup", "group": "DRINK", "price": 30000, "tax": "VAT8"},
+        {"code": "Soda", "title": "Soda", "group": "DRINK", "price": 30000, "tax": "VAT8"}
+      ],
+      "modifiers": []
     }
   },
   "cases": [
@@ -969,6 +1000,41 @@
       "expected": {"total": 80000, "discount": 40000, "tax": 5927, "lines": [{"row": "r1", "unitPrice": 40000, "discount": 18824, "net": 21176, "promotion": "B1", "taxRate": "8", "tax": 1569}, {"row": "r2", "unitPrice": 45000, "discount": 21176, "net": 23824, "promotion": "B1", "taxRate": "8", "tax": 1765}, {"row": "r3", "unitPrice": 35000, "discount": 0, "net": 35000, "promotion": null, "taxRate": "8", "tax": 2593}]}
     },
     {
+      "name": "of two lines alike the smaller quantity comes first, whatever the cart says",
+      "book": "cafe",
+      "promotions": [{"name": "B1", "title": "B1", "priority": 0, "kind": "BuyGet", "buy": 2, "get": 1}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "PEACHTEA", "qty": 3, "options": []}, {"row": "r2", "item": "PEACHTEA", "qty": 1, "options": []}]},
+      "expected": {"total": 90000, "discount": 30000, "tax": 6666, "lines": [{"row": "r1", "unitPrice": 30000, "discount": 20000, "net": 70000, "promotion": "B1", "taxRate": "8", "tax": 5185}, {"row": "r2", "unitPrice": 30000, "discount": 10000, "net": 20000, "promotion": "B1", "taxRate": "8", "tax": 1481}]}
+    },
+    {
+      "name": "the smaller quantity comes first, not the larger",
+      "book": "cafe",
+      "promotions": [{"name": "B1", "title": "B1", "priority": 0, "kind": "BuyGet", "buy": 2, "get": 1}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "PEACHTEA", "qty": 1, "options": []}, {"row": "r2", "item": "PEACHTEA", "qty": 3, "options": []}]},
+      "expected": {"total": 90000, "discount": 30000, "tax": 6666, "lines": [{"row": "r1", "unitPrice": 30000, "discount": 10000, "net": 20000, "promotion": "B1", "taxRate": "8", "tax": 1481}, {"row": "r2", "unitPrice": 30000, "discount": 20000, "net": 70000, "promotion": "B1", "taxRate": "8", "tax": 5185}]}
+    },
+    {
+      "name": "a combo takes the line that loses the smaller discount of its own",
+      "book": "cafe",
+      "promotions": [{"name": "C1", "title": "C1", "priority": 0, "kind": "Combo", "amount": 59000, "combo": [{"item": "LATTE", "qty": 1}, {"item": "CROISSANT", "qty": 1}]}, {"name": "P1", "title": "P1", "priority": 0, "kind": "PercentOff", "percent": "10", "items": ["LATTE"]}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "LATTE", "qty": 3, "options": []}, {"row": "r2", "item": "LATTE", "qty": 1, "options": ["SIZE:L"]}, {"row": "r3", "item": "CROISSANT", "qty": 1, "options": []}]},
+      "expected": {"total": 190500, "discount": 24500, "tax": 14111, "lines": [{"row": "r1", "unitPrice": 45000, "discount": 13500, "net": 121500, "promotion": "P1", "taxRate": "8", "tax": 9000}, {"row": "r2", "unitPrice": 55000, "discount": 7563, "net": 47437, "promotion": "C1", "taxRate": "8", "tax": 3514}, {"row": "r3", "unitPrice": 25000, "discount": 3437, "net": 21563, "promotion": "C1", "taxRate": "8", "tax": 1597}]}
+    },
+    {
+      "name": "when both tries gain the same, the one on all lines wins",
+      "book": "cafe",
+      "promotions": [{"name": "B1", "title": "B1", "priority": 0, "kind": "BuyGet", "buy": 1, "get": 1}, {"name": "A1", "title": "A1", "priority": 0, "kind": "AmountOff", "amount": 5000, "items": ["ESPRESSO"]}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "MILKTEA", "qty": 1, "options": []}, {"row": "r2", "item": "ESPRESSO", "qty": 1, "options": []}, {"row": "r3", "item": "PEACHTEA", "qty": 1, "options": []}]},
+      "expected": {"total": 80000, "discount": 35000, "tax": 5926, "lines": [{"row": "r1", "unitPrice": 50000, "discount": 20589, "net": 29411, "promotion": "B1", "taxRate": "8", "tax": 2179}, {"row": "r2", "unitPrice": 35000, "discount": 14411, "net": 20589, "promotion": "B1", "taxRate": "8", "tax": 1525}, {"row": "r3", "unitPrice": 30000, "discount": 0, "net": 30000, "promotion": null, "taxRate": "8", "tax": 2222}]}
+    },
+    {
+      "name": "codes are compared with capitals before small letters",
+      "book": "mixedcase",
+      "promotions": [{"name": "B1", "title": "B1", "priority": 0, "kind": "BuyGet", "buy": 1, "get": 1}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "Soda", "qty": 2, "options": []}, {"row": "r2", "item": "SYRUP", "qty": 1, "options": []}]},
+      "expected": {"total": 60000, "discount": 30000, "tax": 4444, "lines": [{"row": "r1", "unitPrice": 30000, "discount": 15000, "net": 45000, "promotion": "B1", "taxRate": "8", "tax": 3333}, {"row": "r2", "unitPrice": 30000, "discount": 15000, "net": 15000, "promotion": "B1", "taxRate": "8", "tax": 1111}]}
+    },
+    {
       "name": "the largest amount a till can add up",
       "book": "large",
       "promotions": [],
@@ -1162,6 +1228,13 @@
       "book": "newer",
       "promotions": [],
       "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "LATTE", "qty": 1, "options": []}]},
+      "refused": "pos.price-book.rules-unknown"
+    },
+    {
+      "name": "a book that does not say which rules it was made for",
+      "book": "unnumbered",
+      "promotions": [],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "Soda", "qty": 1, "options": []}]},
       "refused": "pos.price-book.rules-unknown"
     },
     {
