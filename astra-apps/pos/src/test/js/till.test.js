@@ -1240,7 +1240,7 @@ test('a return that was refused after a reload is not in the way of anything', a
     manager = await manager.reload();
     await world.advance(400_000);
     const [refused] = await manager.till.receipts({ sync: 'attention' });
-    assert.equal(refused.error.code, 'pos.return.too-old');
+    assert.deepEqual([refused.error.code, refused.refused], ['pos.return.too-old', true]);
     if (how === 'retry') {
       await assert.rejects(manager.till.retry(refused.id), code('pos.return.too-old'));
       assert.equal(manager.till.state.outbox.attention, 0);
@@ -1277,7 +1277,7 @@ test('a return that alone gets no answer stays undecided, however long that take
   await assert.rejects(manager.till.giveBack(back), code('till.return-pending'));
   for (let i = 0; i < 90; i++) await world.advance(60_000);
   const [stuck] = await manager.till.receipts({ sync: 'attention' });
-  assert.equal(stuck.error.code, 'till.not-taken');
+  assert.deepEqual([stuck.error.code, stuck.refused], ['till.not-taken', false]);
   await assert.rejects(manager.till.giveBack({ ...back, key: 'other' }), code('till.return-pending'));
   await assert.rejects(manager.till.giveBack(back), code('till.return-pending'));
   assert.equal((await manager.till.receipts({ ids: [stuck.id] })).length, 1, 'it is not dropped, because it may arrive');
@@ -1285,7 +1285,32 @@ test('a return that alone gets no answer stays undecided, however long that take
   assert.equal(manager.till.state.outbox.attention, 1);
   server.fault = () => null;
   await world.advance(400_000);
-  assert.equal((await manager.till.receipt(stuck.id)).sync, 'sent');
+  const arrived = await manager.till.receipt(stuck.id);
+  assert.deepEqual([arrived.sync, arrived.refused], ['sent', false]);
+});
+
+test('a return that the server may have saved is not called refused, whatever the server answers now', async () => {
+  const { world, tab, server } = await sellingWorld();
+  const sold = await tab.till.sell(oneLatte());
+  await world.settle();
+  const manager = await tab.signIn('mai');
+  server.fault = (r) => (r.query.get('submit') ? 'lost' : r.method === 'GET' && r.path.startsWith('/api/doc/PosSale/') && !r.path.endsWith(sold.id) ? 'down' : null);
+  await assert.rejects(manager.till.giveBack({ original: sold.id, lines: [{ row: 'r1', qty: 1 }], payments: cash(55_000) }), code('till.return-pending'));
+  server.fault = (r) => (r.query.get('submit') ? { status: 403, body: { code: 'permission.create', error: 'x' } }
+    : r.method === 'GET' && r.path.startsWith('/api/doc/PosSale/') && !r.path.endsWith(sold.id) ? { status: 403, body: { code: 'permission.read', error: 'x' } } : null);
+  await world.advance(400_000);
+  const [stuck] = await manager.till.receipts({ sync: 'attention' });
+  assert.deepEqual([stuck.error.code, stuck.refused], ['permission.create', false]);
+});
+
+test('a refused sale needs attention, but is not called a refused return', async () => {
+  const { world, tab, server } = await sellingWorld();
+  server.fault = (r) => (r.query.get('submit') ? { status: 422, body: { code: 'pos.sale.total', error: 'x' } } : null);
+  const sold = await tab.till.sell(oneLatte());
+  assert.equal(sold.refused, false);
+  await world.advance(400_000);
+  const [left] = await tab.till.receipts({ sync: 'attention' });
+  assert.deepEqual([left.id, left.refused], [sold.id, false]);
 });
 
 test('while a return is undecided nobody on the device can make another one of that receipt', async () => {

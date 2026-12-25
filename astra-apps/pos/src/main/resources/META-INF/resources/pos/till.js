@@ -37,6 +37,8 @@
  * @property {'waiting'|'sent'|'attention'|'blocked'} sync   blocked: waits until its cashier signs in
  *   again and, when it was made while nobody was signed in, confirms it
  * @property {?TillError} error   why it needs attention. With `till.not-taken` it is still sent again by itself
+ * @property {boolean} refused    a return that the server has refused for good: nothing was saved, no money may be given, and it is
+ *   not sent again by itself. False for a return in `attention` that the server may have saved, and always for a sale
  * @property {?Receipt} onServer  what the server has under the same id when that is something else than this receipt; null otherwise.
  *   previewReturn() and giveBack() with this id and the rows of `onServer.lines` give back what the server has
  * @property {boolean} late       reached the server after its shift was closed
@@ -360,7 +362,7 @@ export async function createTill(env = browser()) {
     same: (record, sent) => sameContent(JSON.parse(record.body), sent),
     shown: (record, doc) => {
       try {
-        return { ...receiptFrom(doc, { currency: record.currency, timeZone: record.timeZone, book: book?.tenant === record.tenant ? book.content : null, people }), sync: 'sent', error: null, onServer: null };
+        return { ...receiptFrom(doc, { currency: record.currency, timeZone: record.timeZone, book: book?.tenant === record.tenant ? book.content : null, people }), sync: 'sent', error: null, refused: false, onServer: null };
       } catch {
         return null;   // whatever it is, it is no receipt
       }
@@ -933,11 +935,11 @@ export async function createTill(env = browser()) {
   function shownReceipt(record) {
     const sync = record.sentAt !== undefined ? 'sent' : record.state === 'attention' ? 'attention' : isLive() && record.cashier === session.user().id && !record.unsigned ? 'waiting' : 'blocked';
     const e = record.error;
-    return frozen({ ...structuredClone(record.receipt), late: record.receipt.late || Boolean(record.lateBody), sync, onServer: record.onServer ? structuredClone(record.onServer) : null,
+    return frozen({ ...structuredClone(record.receipt), late: record.receipt.late || Boolean(record.lateBody), sync, refused: isRefusedReturn(record), onServer: record.onServer ? structuredClone(record.onServer) : null,
       error: e ? new TillError(e.code ?? 'till.unexpected', e.params, language, e.message) : null });
   }
 
-  const fromDoc = (doc, originalNumber) => frozen({ ...receiptFrom(doc, { currency: book.content.currency, timeZone: shop.timeZone, book: book.content, people }, originalNumber), sync: 'sent', error: null, onServer: null });
+  const fromDoc = (doc, originalNumber) => frozen({ ...receiptFrom(doc, { currency: book.content.currency, timeZone: shop.timeZone, book: book.content, people }, originalNumber), sync: 'sent', error: null, refused: false, onServer: null });
 
   /** As on the server: a cashier sees their own receipts, a manager all. Of the others only their number is shown. */
   const mayBeSeen = (record, anyShop = false) => {
