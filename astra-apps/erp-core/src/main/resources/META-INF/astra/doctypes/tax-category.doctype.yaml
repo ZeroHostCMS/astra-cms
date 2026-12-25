@@ -9,6 +9,7 @@ fields:
   - { name: receipt_label, type: Data,  required: true, in-list: true, translatable: true, label: Label on receipts }
   - { name: treatment,     type: Select, options: [Taxable, Exempt], default: Taxable, required: true, in-list: true, label: Treatment }
   - { name: rate_percent,  type: Float, in-list: true, label: Rate (%) }   # Taxable needs one, 0 included; Exempt has none
+  - { name: later_rates,   type: Table, options: TaxCategoryRate, label: Later rates }   # until the first of them starts, rate_percent applies
 
 permissions:
   - { role: admin,         read: true, create: true, write: true }
@@ -25,3 +26,4 @@ translations:
       receipt_label: Nhãn trên hóa đơn
       treatment: { label: Cách tính thuế, options: { Taxable: Chịu thuế, Exempt: Không chịu thuế } }
       rate_percent: Thuế suất (%)
+      later_rates: Thuế suất áp dụng sau

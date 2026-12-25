@@ -155,6 +155,10 @@ class StorageLayoutTest {
         as(t).body("{\"code\":\"X-1\"}").post("/api/doc/TestParcelCode").then().statusCode(422)
                 .body("errors", hasItem("TestParcelCode 'X-1' already exists"));
         as(t).body("{\"code\":\"X-2\"}").post("/api/doc/TestParcelCode").then().statusCode(201);
+        for (String name : List.of("Trả 50 %", "ă;c=1", "a/b?c#d+e")) {   // the address of a new document leads to it
+            String location = as(t).body("{\"code\":\"" + name + "\"}").post("/api/doc/TestParcelCode").then().statusCode(201).extract().header("Location");
+            as(t).urlEncodingEnabled(false).get(location).then().statusCode(200).body("name", equalTo(name));
+        }
     }
 
     @Test

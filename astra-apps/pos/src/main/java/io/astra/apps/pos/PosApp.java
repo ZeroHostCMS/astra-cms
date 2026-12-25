@@ -20,6 +20,8 @@ public class PosApp implements AstraApp {
         return List.of(
                 "META-INF/astra/doctypes/pos-accounts.doctype.yaml",
                 "META-INF/astra/doctypes/pos-store-limit.doctype.yaml",
+                "META-INF/astra/doctypes/pos-bank-account.doctype.yaml",
+                "META-INF/astra/doctypes/pos-bank-account-change.doctype.yaml",
                 "META-INF/astra/doctypes/pos-register.doctype.yaml",
                 "META-INF/astra/doctypes/pos-shift.doctype.yaml",
                 "META-INF/astra/doctypes/pos-sale.doctype.yaml",

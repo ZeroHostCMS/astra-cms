@@ -8,6 +8,7 @@ import io.astra.spi.stock.Consumption;
 import io.astra.spi.stock.Consumption.Change;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -16,23 +17,30 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
- * Prices a cart from the content of a price book. A till does the same in JavaScript, and both must agree to the last
- * dong: {@code META-INF/astra/pos/pos-pricing-cases.json} holds the cases that they share. The rules:
+ * Prices a cart from the content of a price book. The till does the same in {@code pricing.js}, and both must agree to the
+ * last dong: {@code META-INF/astra/pos/pos-pricing-cases.json} holds the cases that they share. {@link PriceBookContent}
+ * writes the book; a list or a value that a rule calls missing may also be empty. The rules:
  *
  * <ol>
  *   <li><b>Numbers.</b> Amounts are whole numbers. Products of amounts can be larger than JavaScript keeps exactly, so they
  *       need whole numbers of any size; a percentage is a decimal text and is used exactly. <em>Half up</em> means to the
  *       nearest whole number, and a half to the next larger one.
- *   <li><b>Refusals</b>, the first that applies: {@code rules} in the book is missing or not {@link #RULES}; the cart has no
- *       lines; it has more than {@link #MAX_LINES}. Then for each line, in the order of the cart: its quantity is not
- *       from 1 to {@link #MAX_QUANTITY}; its item is not in the book; for each of its options in turn, no modifier group that
- *       names the item or its item group has the option, or the line has it twice; for each of those modifier groups in
- *       the order of the book, fewer options than {@code min} or more than {@code max} are chosen; more than one chosen option is
- *       {@code sized}. Last, the sum over all lines of the quantity times the larger of the item's price and the price of a
- *       piece is above 9007199254740991.
+ *   <li><b>Refusals</b>, the first that applies, each with its code after {@code pos.cart.} unless given in full:
+ *       {@code rules} in the book is missing or not {@link #RULES} ({@code pos.price-book.rules-unknown}); the cart has no lines
+ *       ({@code empty}); it has more than {@link #MAX_LINES} ({@code lines-too-many}). Then for each line, in the order of the
+ *       cart: its quantity is not a whole number from 1 to {@link #MAX_QUANTITY} ({@code quantity-invalid}); its item is not in
+ *       the book ({@code item-unknown}); for each of its options in turn, no modifier group that names the item or its item
+ *       group has the option ({@code option-unknown}), or the same option came earlier in the line ({@code option-repeated});
+ *       for each of those modifier groups in the order of the book, fewer options than {@code min} are chosen
+ *       ({@code options-too-few}) or more than {@code max} ({@code options-too-many}); more than one chosen option is {@code sized}
+ *       ({@code two-sizes}). Last, when nothing is wrong with any line, the sum over all lines of the quantity times the larger
+ *       of the item's price and the price of a piece is above 9007199254740991 ({@code amount-too-large}). A modifier group
+ *       that names nothing is for no item.
  *   <li><b>Price of a piece:</b> the price of its item and of its options, and never less than nothing. The gross amount of a
  *       line is that times its quantity.
  *   <li><b>Order of the lines.</b> For all that follows, lines are put in the order of their item code, then the price of a
@@ -42,37 +50,45 @@ import java.util.Set;
  *       that are equal in all three keep the order of the cart.
  *   <li><b>Which promotions run.</b> The store of the cart is among {@code stores}, or there are none. With {@code from} and
  *       {@code until}, the minute of the cart is at {@code from} or later and before {@code until}; when {@code until} is not later than
- *       {@code from}, the hours pass midnight, and it is at {@code from} or later or before {@code until}. The day that counts
- *       is that of the cart, or the day before when the hours pass midnight and the minute is before {@code from}. That day is
- *       not before {@code first}, not after {@code last}, and its weekday (1 is Monday) is among {@code days}, or there are none.
+ *       {@code from}, the hours pass midnight, and it is at {@code from} or later or before {@code until}. A book has both, written
+ *       {@code HH:mm}, or neither. The day that counts is that of the cart, or the day before when the hours pass midnight and
+ *       the minute is before {@code from}. That day is not before {@code first} and not after {@code last}, where these are given, and
+ *       its weekday (1 is Monday, 7 is Sunday) is among {@code days}, or there are none.
  *   <li><b>What a promotion covers.</b> Lines whose item is among {@code items} or whose item group is among {@code groups}; all
- *       lines when it names neither. A combo covers what its parts name.
+ *       lines when it names neither. A combo has parts in {@code combo} instead: each names one {@code item} or one item group,
+ *       {@code group}, and a number of pieces, {@code qty}.
  *   <li><b>Discount line by line.</b> {@code PercentOff}: that percentage of the gross amount, rounded half up once for the line.
- *       {@code AmountOff}: the amount for each piece, and never more than the price of a piece.
+ *       {@code AmountOff}: {@code amount} for each piece, and never more than the price of a piece.
  *   <li><b>Priorities.</b> Promotions with a higher priority choose their lines first. A line has one promotion at most, and all
  *       its pieces count as taken, also when a set needed only some of them.
  *   <li><b>Within one priority</b>, the largest discount line by line is noted for each free line as its own discount, with its
- *       promotion; when two are the same, the one listed first in the book. The own discount is zero without any. Then each
- *       promotion that spans lines is tried twice, in the order of the book: first on all free lines, then on the free
- *       lines whose own discount is zero. A try gains what it takes off, less the own discounts of the lines it uses. The
- *       try with the largest gain above zero takes its lines, and of two with the same gain the one tried first. This is
- *       repeated with the lines still free until no try gains anything. The lines that are left get their own discount.
+ *       promotion; when two are the same, the one listed first in the book. A discount of zero counts as none: nothing is
+ *       noted, and the line stays free for lower priorities. Then, for each promotion that spans lines in the order of the
+ *       book, there are two tries, one directly after the other: on all free lines, and on the free lines whose own
+ *       discount is zero. A try uses the lines that have at least one piece in one of its full sets, paid or free. It gains
+ *       what it takes off, less the own discounts of the lines it uses. The try with the largest gain above zero takes all
+ *       lines it uses, also one whose share of the discount is zero; of two with the same gain it is the one tried first. This
+ *       is repeated with the lines still free until no try gains anything. The lines that are left get their own discount.
  *   <li><b>Row of pieces.</b> A promotion that spans lines puts pieces in a row, the dearest first. At equal prices the line with
  *       the smaller own discount, counted for the whole line, goes first, and then the order of the lines above decides.
  *   <li><b>{@code BuyGet}.</b> The row holds the covered pieces by their price <em>with</em> options. It is cut from the start
  *       into sets of {@code buy + get} pieces, and the last {@code get} of each set are free. Pieces after the last full set
  *       have no part in it.
  *   <li><b>{@code Combo}.</b> The row holds the pieces by the price of their item <em>without</em> options. One set takes, for each
- *       part in the order of the book, the first pieces in the row that fit and are not in the set yet. It saves the sum
- *       of their prices without options, less the price of the combo. Sets are made one after the other out of the pieces that are left,
+ *       part in the order of the book, the first {@code qty} pieces in the row that fit the part and are not in the set yet. It
+ *       saves the sum of their prices without options, less {@code amount}, the price of the combo. Sets are made one after the other out of the pieces that are left,
  *       until one cannot be filled or saves nothing.
- *   <li><b>Splitting.</b> What a try takes off is at most what its pieces cost with options, those in full sets only and the
- *       paid ones too. It is split over their lines by that cost, in the order of the lines above, not that of the row:
+ *   <li><b>Splitting.</b> What a try takes off is what all its sets save together, and at most what all pieces in them cost
+ *       with options, the paid ones too. It is split over their lines by that cost, in the order of the lines above, not that of the row:
  *       the lines up to and including one get the discount times their cost, divided by the cost of all and rounded down,
  *       and the line gets that less what the lines before it got.
- *   <li><b>VAT.</b> For each line, on its gross amount less its discount: that times the rate, divided by 100 plus the rate, rounded
- *       half up. There is none when {@code tax_method} is not {@code Deduction} or the tax of the item has no {@code rate}. The receipt
- *       adds the lines up.
+ *   <li><b>Tax rate.</b> The tax of an item has a {@code rate}, and may have {@code later} ones, listed by their first day
+ *       {@code from} with the earliest first. The rate of a line is that of the last one whose {@code from} is not after the
+ *       calendar day of the cart, and {@code rate} when there is none. The calendar day is the one in the time of the cart, also
+ *       when a promotion that passes midnight counts as the day before.
+ *   <li><b>VAT.</b> For each line, on its gross amount less its discount: that times its rate, divided by 100 plus the rate, rounded
+ *       half up. When {@code tax_method} is not {@code Deduction} or the tax of the item has no {@code rate}, the line has no rate
+ *       and its VAT is zero; a rate of 0 is a rate and is shown. The receipt adds the lines up.
  * </ol>
  *
  * <p><b>Not always the best price.</b> Not every way to share lines among promotions of one priority is tried. In 20,000
@@ -97,6 +113,15 @@ final class MenuPriceBook implements PriceBook {
     static final int MAX_LINES = 200;
     static final int MAX_QUANTITY = 10_000;
 
+    /** @param later the rates that take over from {@code rate}, by their first day */
+    private record Tax(BigDecimal rate, NavigableMap<LocalDate, BigDecimal> later) {
+
+        BigDecimal on(LocalDate day) {
+            Map.Entry<LocalDate, BigDecimal> last = later.floorEntry(day);
+            return last == null ? rate : last.getValue();
+        }
+    }
+
     private record Item(String group, long price, String tax) { }
 
     private record Modifier(String code, long min, long max, Set<String> items, Set<String> groups, Map<String, Long> options, Set<String> sized) {
@@ -107,7 +132,7 @@ final class MenuPriceBook implements PriceBook {
     private final String version;
     private final DocumentService docs;
     private final long rules;
-    private final Map<String, BigDecimal> rates = new HashMap<>();
+    private final Map<String, Tax> taxes = new HashMap<>();
     private final Map<String, Item> items = new HashMap<>();
     private final List<Modifier> modifiers = new ArrayList<>();
     private final List<Promotion> promotions;
@@ -119,7 +144,12 @@ final class MenuPriceBook implements PriceBook {
         rules = given.whole("rules");
         Fields book = rules == RULES ? given : new Fields(Map.of());   // other rules may come with content of another form
         if ("Deduction".equals(book.text("tax_method"))) {   // with Direct the company pays tax on revenue: prices contain no VAT
-            for (Fields t : book.list("taxes")) if (t.text("rate") != null) rates.put(t.text("code"), new BigDecimal(t.text("rate")));
+            for (Fields t : book.list("taxes")) {
+                if (t.text("rate") == null) continue;
+                NavigableMap<LocalDate, BigDecimal> later = new TreeMap<>();
+                for (Fields l : t.list("later")) later.put(LocalDate.parse(l.text("from")), new BigDecimal(l.text("rate")));
+                taxes.put(t.text("code"), new Tax(new BigDecimal(t.text("rate")), later));
+            }
         }
         for (Fields i : book.list("items")) items.put(i.text("code"), new Item(i.text("group"), i.whole("price"), i.text("tax")));
         for (Fields m : book.list("modifiers")) {
@@ -162,7 +192,8 @@ final class MenuPriceBook implements PriceBook {
         for (int i = 0; i < goods.size(); i++) {
             Goods g = goods.get(i);
             long net = g.gross() - discounts[i];
-            BigDecimal rate = rates.get(items.get(g.item()).tax());
+            Tax of = taxes.get(items.get(g.item()).tax());
+            BigDecimal rate = of == null ? null : of.on(cart.at().toLocalDate());
             long vat = rate == null ? 0 : Amounts.vatInside(net, rate);
             lines.add(new Priced.Line(cart.lines().get(i).row(), g.unit(), discounts[i], net, names[i], rate, vat));
             total += net;
@@ -209,9 +240,11 @@ final class MenuPriceBook implements PriceBook {
     private List<Goods> goods(Cart cart) {
         List<Goods> out = new ArrayList<>();
         try {
+            List<Item> checked = cart.lines().stream().map(this::check).toList();   // what is wrong with a line is told before the sum
             long all = 0;
-            for (Cart.Line line : cart.lines()) {
-                Item item = check(line);
+            for (int i = 0; i < checked.size(); i++) {
+                Item item = checked.get(i);
+                Cart.Line line = cart.lines().get(i);
                 long unit = item.price();
                 for (String option : line.options()) unit = Math.addExact(unit, optionPrice(option));
                 unit = Math.max(0, unit);

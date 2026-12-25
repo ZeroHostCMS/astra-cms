@@ -228,6 +228,42 @@ pos_accounts() {
   echo "  $1: sales accounts 1111, 112, 511, 33311, 1381, 3381, and 20,000 VND as the largest cash difference a cashier may close with: a proposal, to be confirmed by an accountant"
 }
 
+# ---------- Point of sale: a small café with one register ----------
+# The cashier is yen, the store manager phuc. No device is bound: the manager does that on the till. The bank account is
+# fake and its bank number belongs to no bank, so nobody can pay into it by scanning a code of the demo.
+pos_cafe() {
+  local a
+  call "$1" POST /api/doc/Company '{"legal_name":"Công ty Demo (không có thật)","tax_code":"0000000000","address":"1 Đường Demo, TP. Hồ Chí Minh","tax_method":"Deduction"}' >/dev/null
+  call "$1" POST /api/doc/Store '{"code":"CAFE1","title":"Cà phê Demo","address":"1 Đường Demo, TP. Hồ Chí Minh"}' >/dev/null
+  call "$1" POST /api/doc/Warehouse '{"code":"CAFE1-BAR","title":"Quầy pha chế","store":"CAFE1"}' >/dev/null
+  for a in 'L|Lít|true' 'ML|Mililít|true' 'KG|Kilôgam|true' 'G|Gam|true' 'LY|Ly|false' 'CHAI|Chai|false'; do
+    IFS='|' read -r code title fractions <<<"$a"
+    call "$1" POST /api/doc/UoM "{\"code\":\"$code\",\"title\":\"$title\",\"allow_fractions\":$fractions}" >/dev/null
+  done
+  # Proposal, to be confirmed by an accountant: the reduced rate of 8% runs until 31 December 2026 (National Assembly
+  # Office, consolidated text of the VAT law, footnote 5), and 10% applies again from the next day unless a new text appears.
+  call "$1" POST /api/doc/TaxCategory '{"code":"VAT8","receipt_label":"VAT","rate_percent":8,"later_rates":[{"first_day":"2027-01-01","rate_percent":10}]}' >/dev/null
+  for a in 'CAPHE|Cà phê|1' 'KHAC|Đồ uống khác|2' 'NGUYENLIEU|Nguyên liệu|3'; do
+    IFS='|' read -r code title order <<<"$a"
+    call "$1" POST /api/doc/ItemGroup "{\"code\":\"$code\",\"title\":\"$title\",\"sort_order\":$order}" >/dev/null
+  done
+  call "$1" POST /api/doc/Item '{"code":"SUA","title":"Sữa tươi","group":"NGUYENLIEU","stock_unit":"L","stocked":true,"units":[{"unit":"ML","factor":0.001}]}' >/dev/null
+  call "$1" POST /api/doc/Item '{"code":"HAT","title":"Cà phê hạt","group":"NGUYENLIEU","stock_unit":"KG","stocked":true,"units":[{"unit":"G","factor":0.001}]}' >/dev/null
+  call "$1" POST /api/doc/Item '{"code":"DEN","title":"Cà phê đen","group":"CAPHE","stock_unit":"LY","sellable":true,"sale_price":29000,"tax_category":"VAT8"}' >/dev/null
+  call "$1" POST /api/doc/Item '{"code":"LATTE","title":"Latte","group":"CAPHE","stock_unit":"LY","sellable":true,"sale_price":45000,"tax_category":"VAT8"}' >/dev/null
+  call "$1" POST /api/doc/Item '{"code":"NUOC","title":"Nước suối","group":"KHAC","stock_unit":"CHAI","stocked":true,"sellable":true,"sale_price":10000,"tax_category":"VAT8"}' >/dev/null
+  call "$1" POST /api/doc/ModifierGroup '{"code":"CO","title":"Cỡ","min_choices":1,"applies_to":[{"group":"CAPHE"}],"options":[{"code":"M","title":"Vừa"},{"code":"L","title":"Lớn","price_change":10000,"size":"L"}]}' >/dev/null
+  for a in 'DEN||[{"item":"HAT","quantity":18,"unit":"G"}]' 'DEN|L|[{"item":"HAT","quantity":25,"unit":"G"}]' \
+           'LATTE||[{"item":"HAT","quantity":18,"unit":"G"},{"item":"SUA","quantity":200,"unit":"ML"}]' 'LATTE|L|[{"item":"HAT","quantity":25,"unit":"G"},{"item":"SUA","quantity":300,"unit":"ML"}]'; do
+    IFS='|' read -r code size ingredients <<<"$a"
+    call "$1" POST "/api/doc/Recipe?submit=true" "{\"item\":\"$code\",\"size\":\"$size\",\"ingredients\":$ingredients}" >/dev/null
+  done
+  call "$1" POST "/api/doc/StockEntry?submit=true" '{"purpose":"Receipt","warehouse":"CAFE1-BAR","items":[{"item":"SUA","qty":50,"unit":"L","unit_cost":32000},{"item":"HAT","qty":10,"unit":"KG","unit_cost":250000},{"item":"NUOC","qty":200,"unit":"CHAI","unit_cost":4000}]}' >/dev/null
+  call "$1" POST /api/doc/PosRegister '{"receipt_prefix":"K1","title":"Quầy 1","store":"CAFE1","warehouse":"CAFE1-BAR","takes_vietqr":true}' >/dev/null
+  call "$1" POST /api/doc/PosBankAccount '{"bank_bin":"999999","account_number":"0000000000","holder":"TAI KHOAN GIA - KHONG CHUYEN TIEN"}' >/dev/null
+  echo "  $1: store CAFE1 with register K1 (cashier yen, store manager phuc), three drinks, and a FAKE bank account for VietQR"
+}
+
 # STMS (vehicle routing): one fictional hub per tenant, three vehicles, twenty stops for STMS_DATE (default: today in
 # Vietnam). Every fifth stop must be served 09:00–11:00, three are VIP; 452 kg in total, so the plan stays feasible
 # when one vehicle breaks down (scripts/demo-stms.sh).
@@ -308,6 +344,7 @@ stock_accounts hanoi-express
 echo "Point of sale"
 pos_accounts saigon-express
 pos_accounts hanoi-express
+pos_cafe saigon-express
 seed_stms
 echo
 echo "Done. Open ${BASE}/desk/  ·  compare tenants: ${BASE}/desk/compare.html"

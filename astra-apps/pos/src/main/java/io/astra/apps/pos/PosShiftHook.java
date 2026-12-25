@@ -136,6 +136,9 @@ public class PosShiftHook implements DocLifecycleHook {
      * cashier could move the difference with small sales until it is accepted. The same amount saved again is therefore a new
      * count when receipts were added, and else the same one. A receipt that is being saved meanwhile is not seen here, so it
      * can only make a good count invalid, never a stale one valid.
+     *
+     * <p>The same amount from another person is a count of theirs. This sees the shift as it would be stored and not what
+     * was sent, so whoever saves it without any change, after a receipt or after somebody else counted, has counted too.
      */
     private void change(Document shift) {
         Document stored = docs.get(Pos.SHIFT, shift.name()).orElseThrow();
@@ -150,14 +153,19 @@ public class PosShiftHook implements DocLifecycleHook {
         int receipts = posting.receipts(shift.name());
         boolean sameAmount = same(stored.get(COUNT), shift.get(COUNT));
         // Whoever corrects another field has not counted, though the amount is among what is saved.
-        boolean countedAgain = sameAmount && other.isEmpty() && !same(stored.get("counted_receipts"), receipts);
+        String user = caller.userId() == null ? shift.owner() : caller.userId();
+        boolean countedAgain = sameAmount && other.isEmpty() && (!same(stored.get("counted_receipts"), receipts) || !same(stored.get("counted_by"), user));
         if (!Pos.blank(shift.get(COUNT)) && (!sameAmount || countedAgain)) {
             int counts = Pos.blank(stored.get("counts")) ? 0 : Pos.number(stored.get("counts")).intValueExact();
             if (!manager && counts >= MOST_COUNTS) throw DocValidationException.of("pos.shift.counted-too-often", "field", COUNT, "max", MOST_COUNTS);
             shift.set("counts", counts + 1);
             shift.set("counted_receipts", receipts);
+            shift.set("counted_by", user);
+            if (Pos.blank(stored.get("first_count"))) {
+                shift.set("first_count", shift.get(COUNT));
+                shift.set("first_counted_by", user);
+            }
         }
-        if (Pos.blank(stored.get("first_count")) && !Pos.blank(shift.get(COUNT))) shift.set("first_count", shift.get(COUNT));
     }
 
     /** A field other than the count that differs from what is stored. */

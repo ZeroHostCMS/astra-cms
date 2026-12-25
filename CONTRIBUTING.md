@@ -51,6 +51,7 @@ It has the code map, the life of a release, how to add a slot or write a plugin,
 | Tier 1 host | `./mvnw -pl astra-plugin-host -am test` (no Docker needed) |
 | Release, rollout, pins | `./mvnw -pl astra-server -am test -Dtest=ReleaseRolloutTest` |
 | Price rules | `./mvnw -pl astra-kernel test` and `-Dtest=StandardTariffRulesTest` in `astra-server` |
+| The POS till (`astra-apps/pos/src/main/resources/META-INF/resources/pos`) | `make test-js` (Node 22.7 or newer, no Docker needed). A change to the POS price rules changes Java, JavaScript and the shared cases together, so also run `./mvnw -pl astra-apps/pos -am test` |
 | Sample plugins or `astra-spi` | `./mvnw -pl astra-spi install -DskipTests && ./mvnw -f astra-apps/express-integrations/pom.xml test` |
 | Performance of the core | `scripts/bench/plugin-tiers/run-jvm.sh`, and on k3d `run-cluster.sh`; compare with [docs/benchmark.md](docs/benchmark.md) |
 

@@ -1,0 +1,32 @@
+name: PosBankAccount
+module: pos
+kind: setup
+naming: { field: account_id }     # "all-stores", or "store-" and the store's code: one for the tenant and one per store
+
+# Where the money of VietQR payments goes. A till uses the active account of its store, and without one the active account
+# of all stores. Whoever can change this can redirect the customers' money: a store manager may not.
+# This is the account in use; PosBankAccountChange has what it was before and who changed it.
+fields:
+  - { name: account_id,     type: Data,  read-only: true, label: Account ID }
+  - { name: store,          type: Link,  options: Store, in-list: true, projected: true, label: Only for store }   # empty: for every store
+  - { name: bank_bin,       type: Data,  required: true, in-list: true, label: Bank number (BIN) }                # six digits, as in a VietQR code
+  - { name: account_number, type: Data,  required: true, in-list: true, label: Account number }
+  - { name: holder,         type: Data,  required: true, in-list: true, label: Account holder }
+  - { name: active,         type: Check, default: true, in-list: true, projected: true, label: Active }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: accountant,    read: true, create: true, write: true }
+  - { role: store-manager, read: true }
+  - { role: cashier,       read: true }
+
+translations:
+  vi:
+    label: Tài khoản nhận tiền VietQR
+    fields:
+      account_id: Mã tài khoản
+      store: Chỉ cho cửa hàng
+      bank_bin: Mã ngân hàng (BIN)
+      account_number: Số tài khoản
+      holder: Chủ tài khoản
+      active: Đang dùng

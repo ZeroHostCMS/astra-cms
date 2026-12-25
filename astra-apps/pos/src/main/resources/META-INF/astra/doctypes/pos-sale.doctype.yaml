@@ -37,6 +37,11 @@ fields:
   - { name: buyer_email,    type: Data,     pii: true, label: Email of the buyer }
   - { name: discount,       type: Currency, read-only: true, label: Discount }
   - { name: tax,            type: Currency, read-only: true, label: VAT in the total }
+  - { name: cashier,        type: Data,     read-only: true, projected: true, label: Cashier of the shift }
+  # The first one other than that cashier who saved or submitted it: a manager who gave money back, or who sends the
+  # sales of a cashier who does not come back. The server cannot know who stood at the till, so this says whose word it is.
+  - { name: sent_by,        type: Data,     read-only: true, projected: true, label: Sent by somebody else }
+  - { name: submitted_by,   type: Data,     read-only: true, label: Submitted by another than who wrote it }   # empty: whoever wrote it did
   - { name: register,       type: Link,     options: PosRegister, read-only: true, in-list: true, projected: true, label: Register }
   - { name: store,          type: Link,     options: Store, read-only: true, projected: true, label: Store }
   - { name: business_date,  type: Date,     read-only: true, in-list: true, projected: true, label: Business date }   # the shift's
@@ -75,6 +80,9 @@ translations:
       buyer_email: Email người mua
       discount: Giảm giá
       tax: VAT trong tổng tiền
+      cashier: Thu ngân của ca
+      sent_by: Người khác gửi
+      submitted_by: Người duyệt, nếu khác người lập
       register: Quầy
       store: Cửa hàng
       business_date: Ngày kinh doanh
