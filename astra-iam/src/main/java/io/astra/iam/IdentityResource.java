@@ -4,6 +4,8 @@ import io.astra.doctype.permission.DocPermissions;
 import io.astra.kernel.security.Memberships;
 import io.astra.kernel.tenant.TenantResolverFilter;
 import io.astra.kernel.tenant.WithoutTenant;
+import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.tenant.TenantProfile;
 import io.quarkus.security.Authenticated;
 import io.quarkus.security.identity.SecurityIdentity;
 import jakarta.annotation.security.PermitAll;
@@ -29,6 +31,7 @@ public class IdentityResource {
     @Inject SecurityIdentity identity;
     @Inject JsonWebToken jwt;
     @Inject DocPermissions permissions;
+    @Inject TenantProfile profile;
 
     @ConfigProperty(name = "astra.iam.issuer")
     String issuer;
@@ -41,6 +44,9 @@ public class IdentityResource {
 
     @ConfigProperty(name = "astra.iam.desk.client-id", defaultValue = "astra-desk")
     String deskClientId;
+
+    @ConfigProperty(name = "astra.iam.pos.client-id", defaultValue = "astra-pos")
+    String posClientId;
 
     @ConfigProperty(name = "astra.iam.locales", defaultValue = "vi,en")
     List<String> locales;
@@ -59,6 +65,7 @@ public class IdentityResource {
         m.put("tenantHeader", TenantResolverFilter.TENANT_HEADER);
         m.put("locales", locales);
         m.put("deskClientId", deskClientId);
+        m.put("posClientId", posClientId);
         return m;
     }
 
@@ -84,6 +91,19 @@ public class IdentityResource {
         m.put("tenant", tenant);
         m.put("roles", roles);
         m.put("permissions", permissions.effective(roles));
+        m.put("timeZone", timeZone(tenant));
         return m;
+    }
+
+    /**
+     * The zone that decides the tenant's business dates. A till prices by the wall clock of its shop, and a cashier may not
+     * read TenantSettings. Null for a group in the token whose name cannot be a tenant.
+     */
+    private String timeZone(String tenant) {
+        try {
+            return TenantContext.call(tenant, () -> profile.timeZone().getId());
+        } catch (IllegalArgumentException notATenant) {
+            return null;
+        }
     }
 }

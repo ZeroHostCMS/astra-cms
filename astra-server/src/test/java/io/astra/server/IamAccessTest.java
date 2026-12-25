@@ -17,6 +17,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 
 /** Authentication, tenant membership and DocType permission rules on the generated API. */
 @QuarkusTest
@@ -35,6 +36,8 @@ class IamAccessTest {
         given().when().get("/api/iam/config").then().statusCode(200)
                 .body("clientId", equalTo("astra-mobile"))
                 .body("redirectUri", equalTo("io.astra.mobile:/oauthredirect"))
+                .body("deskClientId", equalTo("astra-desk"))
+                .body("posClientId", equalTo("astra-pos"))
                 .body("scopes", hasItem("offline_access"))
                 .body("discoveryUrl", containsString("/.well-known/openid-configuration"));
     }
@@ -87,6 +90,26 @@ class IamAccessTest {
                 .body("tenants.find { it.tenant == 'acme' }.roles", hasItem("admin"))
                 .body("tenants.find { it.tenant == 'acme' }.permissions.Article.write", equalTo("all"))
                 .body("tenants.find { it.tenant == 'globex' }.permissions.Article.create", equalTo(false));
+    }
+
+    @Test
+    @TestSecurity(user = "u-an", roles = {"/tenants/iam-hanoi/cashier", "/tenants/iam-utc/cashier", "/tenants/Not A Tenant/cashier"})
+    void meTellsTheTimeZoneOfEachTenantToWhoeverWorksThere() {
+        TenantContext.run("iam-hanoi", () -> store.insert("TenantSettings", new HashMap<>(Map.of("time_zone", "Asia/Ho_Chi_Minh")), "fixture"));
+        given().when().get("/api/iam/me").then().statusCode(200)
+                .body("tenants.find { it.tenant == 'iam-hanoi' }.timeZone", equalTo("Asia/Ho_Chi_Minh"))
+                .body("tenants.find { it.tenant == 'iam-utc' }.timeZone", equalTo("UTC"))
+                .body("tenants.find { it.tenant == 'Not A Tenant' }.timeZone", nullValue());
+        given().header("X-Astra-Tenant", "iam-hanoi").when().get("/api/doc/TenantSettings/settings").then().statusCode(403);
+    }
+
+    /** The till is in the jar of the pos app, not in the server's own resources. Its files are public, its data is not. */
+    @Test
+    void theFilesOfTheTillAreServedWithoutSigningIn() {
+        given().when().get("/pos/till.js").then().statusCode(200).contentType(containsString("javascript")).body(containsString("createTill"));
+        given().when().get("/pos/sw.js").then().statusCode(200).contentType(containsString("javascript"));
+        given().when().get("/pos/manifest.webmanifest").then().statusCode(200);
+        given().header("X-Astra-Tenant", "acme").when().get("/api/doc/PosSale").then().statusCode(401);
     }
 
     @Test

@@ -36,33 +36,40 @@
  * @property {string} cashier
  * @property {'waiting'|'sent'|'attention'|'blocked'} sync   blocked: waits until its cashier signs in again
  * @property {?TillError} error   why it needs attention
- * @property {boolean} late       sent after its shift was closed
+ * @property {boolean} late       reached the server after its shift was closed
  * @property {(CartLine & {title: string, optionTitles: string[], unitPrice: number, discount: number, net: number, promotionTitle: ?string, taxRate: ?string, tax: number})[]} lines
  * @property {number} total
  * @property {number} discount
  * @property {number} tax
  * @property {(Payment & {change: number})[]} payments
- * @property {?{status: string, number: ?string, lookup: ?string}} invoice   once the server has told about it
+ * @property {?{status: string, number: ?string, lookup: ?string}} invoice   only from receipt(), once the server has told about it
  *
  * @typedef {Object} TillState    a frozen snapshot; a new one is made for every change
- * @property {'starting'|'signed-out'|'no-register'|'no-shift'|'selling'|'counting'} phase
+ * @property {'starting'|'signed-out'|'no-register'|'no-shift'|'selling'|'counting'} phase   `no-register` also while a user of
+ *   several tenants has not chosen one: user.tenant is then null
  * @property {boolean} online     the server answered lately; not navigator.onLine
- * @property {?{id: string, name: string, tenant: string, tenants: string[], roles: string[], manager: boolean}} user
+ * @property {?{id: string, name: string, tenant: string, tenants: string[], roles: string[], manager: boolean}} user   the cashier of the
+ *   open shift while signInNeeded
  * @property {boolean} signInNeeded   selling goes on, sending waits for the cashier of the shift
  * @property {?{name: string, title: string, takesCash: boolean, takesVietqr: boolean}} register   the one this device is bound to
  * @property {?{name: string, title: string, address: string}} store
  * @property {?{legalName: string, taxCode: string, address: string}} company
  * @property {?{bin: string, account: string, holder: string}} bank    where VietQR payments go; null: no VietQR
- * @property {?{name: string, cashier: string, businessDate: string, openedAt: string, openingCash: number, counts: number}} shift
+ * @property {?{name: string, cashier: string, mine: boolean, businessDate: string, openedAt: string, openingCash: number, counts: number}} shift
+ *   the open one at this register. Of another cashier it is there to say whose it is: the phase is then `no-shift`, and for a
+ *   manager, who can take back, count and close in it but not sell, `selling` or `counting`
  * @property {?{version: string, fetchedAt: string, old: boolean, currency: string, groups: {code: string, title: string}[],
  *   items: Object[], modifiers: Object[], promotions: Object[]}} book   as in the price book; old: fetched more than 24 hours ago
- * @property {{waiting: number, attention: number, others: {cashier: string, count: number}[]}} outbox   others: unsent sales of other cashiers on this device
+ * @property {{waiting: number, attention: number, others: {cashier: string, name: string, count: number}[]}} outbox
+ *   waiting and attention: of the user; others: receipts of other cashiers on this device, `cashier` being what sendFor() takes
  * @property {boolean} storageSafe   the browser promised not to clear our data
  * @property {boolean} sends         this tab is the one that sends
+ * @property {?TillError} problem     went wrong without anybody waiting for it, such as a sign-in that came back with an error
  *
  * @typedef {Object} TillError    what every method throws; `message` is ready to show in the current language
  * @property {string} code        a code of the server, or one of `till.offline`, `till.sign-in`, `till.outbox-not-empty`,
- *                                `till.storage-failed`, `till.wrong-phase`, `till.unexpected`
+ *                                `till.storage-failed`, `till.wrong-phase`, `till.return-pending`, `till.sign-in-failed`,
+ *                                `till.no-tenant`, `till.receipt-unknown`, `till.unexpected`
  * @property {Object} params
  * @property {string} message
  *
@@ -76,13 +83,21 @@
  * @property {(register: string) => Promise<void>} bindRegister   a manager; the others get the server's refusal
  * @property {(shift: {openingCash: number}) => Promise<void>} openShift
  * @property {(lines: CartLine[], at?: Date) => Priced} price     at once and without a connection; throws a TillError with the code of the rule that is broken
- * @property {(sale: {lines: CartLine[], payments: Payment[], buyer?: Buyer}) => Promise<Receipt>} sell   resolves when the sale is stored on the device, not when it is sent
- * @property {(query?: {text?: string, limit?: number}) => Promise<Receipt[]>} receipts   newest first: of this device, and of the server when it can be reached; text is searched in the printed number
+ * @property {(sale: {lines: CartLine[], payments: Payment[], buyer?: Buyer, at?: Date, key?: string}) => Promise<Receipt>} sell
+ *   resolves when the sale is stored on the device, not when it is sent. at: when price() gave the amount that the customer was
+ *   told, so that no promotion ends in between. key: a random identifier that the screen makes for each new cart; selling
+ *   the same one again gives the first receipt and no second sale
+ * @property {(key: string) => Promise<?Receipt>} sold            the receipt that a cart became, for a screen that comes back with it after a crash
+ * @property {(query?: {text?: string, sync?: string, limit?: number}) => Promise<Receipt[]>} receipts   newest first: of this device, and of the server when it can be reached; text is searched in the printed number;
+ *   sync: only receipts in that state
  * @property {(id: string) => Promise<Receipt>} receipt
  * @property {(back: {original: string, lines: {row: string, qty: number, restock?: boolean}[]}) => Promise<Receipt>} previewReturn   what the server would give back; saves nothing that counts
- * @property {(back: {original: string, lines: {row: string, qty: number, restock?: boolean}[], payments: Payment[]}) => Promise<Receipt>} giveBack   a manager, online
- * @property {() => Promise<void>} startCounting                  stops selling; needs a connection and an empty outbox of this cashier
- * @property {() => void} stopCounting                            selling goes on; a count that was saved becomes void with the next receipt
+ * @property {(back: {original: string, lines: {row: string, qty: number, restock?: boolean}[], payments: Payment[], key?: string}) => Promise<Receipt>} giveBack   a manager, online. With
+ *   `till.return-pending` nobody knows yet whether the server has it: hand out no money until its receipt is `sent`. Calling again
+ *   with the same key, or without one with the same lines, goes on with that return and makes no second one
+ * @property {() => Promise<void>} startCounting                  stops selling; needs a connection and no unsent receipt of this shift;
+ *   a manager may go on when all that is left needs attention
+ * @property {() => Promise<void>} stopCounting                            selling goes on; a count that was saved becomes void with the next receipt
  * @property {(cash: number) => Promise<{countsLeft: ?number}>} count   null: a manager, who has no limit
  * @property {() => Promise<{expected: number, counted: number, difference: number, sales: number, returns: number, cash: number, vietqr: number, late: number, drafts: number}>} closeShift
  * @property {() => Promise<void>} sync                           tries at once instead of at the next turn
@@ -90,9 +105,837 @@
  * @property {(cashier: string) => Promise<{sent: number, left: number}>} sendFor   a manager sends the unsent sales of a cashier who does not come back
  */
 
+import { createApi } from './api.js';
+import { browser } from './browser.js';
+import { Refused, SignInNeeded, StorageFailed, TillError, Unreachable } from './errors.js';
+import { backoff, createOutbox, lastCounter, nextCounter, raiseCounter } from './outbox.js';
+import { price as priceCart } from './pricing.js';
+import { checkPayments, receiptFrom, returnOf, saleOf, withPayments } from './receipts.js';
+import { createSession } from './session.js';
+import { counterIn, fromServer, frozen, numberStart, receiptNumber, shopTime, toServer, uuidV7 } from './values.js';
+
+const MANAGERS = ['store-manager', 'admin'];
+const TICK = 5_000;
+/** The server is asked for a sign of life when nothing else was for so long. */
+const QUIET = 60_000;
+const REFRESH = 15 * 60_000;
+const OLD_BOOK = 24 * 3600_000;
+const CLEAN = 24 * 3600_000;
+/** What a cashier may count; the server decides, this only says what is left. */
+const COUNTS = 2;
+/** The keys of so many carts are remembered, far more than a double tap or a restart can be behind. */
+const KEYS = 100;
+
 /**
+ * @param {Object} [env]   what the till needs of its device, see browser.js; tests bring their own
  * @returns {Promise<EventTarget & Till>}
  */
-export async function createTill() {
-  throw new Error('not built yet');
+export async function createTill(env = browser()) {
+  const { store, now, elapsed, random } = env;
+  const till = new EventTarget();
+  let language = 'vi';
+  let started = false;
+  let online = false;
+  let problem = null;
+  let sends = false;
+  let storageSafe = false;
+  let state = frozen({ phase: 'starting', online: false, user: null, signInNeeded: false, register: null, store: null, company: null, bank: null,
+    shift: null, book: null, outbox: { waiting: 0, attention: 0, others: [] }, storageSafe: false, sends: false, problem: null });
+
+  // What is in memory of the stored data. The store is right when they differ: other tabs write to it too.
+  let device = null;
+  let offset;
+  let tenant = null;
+  let book = null;
+  let shop = null;
+  let shift = null;
+  let signedOut = false;
+  let people = {};
+  let unsentRecords = [];
+
+  let signedInFor = null;       // the tenant asked for when signing in
+  let heardAt = -Infinity;      // elapsed() of the last answer
+  let refreshedAt = -Infinity;
+  let cleanedAt = -Infinity;
+  let failures = 0;             // requests in a row without an answer
+  let quietUntil = 0;           // no request by itself before that
+  let previewed = null;         // the draft on the server that shows what a return gives back
+
+  const fail = (code, params) => new TillError(code, params, language);
+
+  // --- The server ---
+
+  const api = createApi(env, () => language, (contact) => {
+    const before = online;
+    online = contact.online;
+    if (online) {
+      heardAt = elapsed();
+      failures = 0;
+      quietUntil = 0;
+      // The header counts whole seconds, so a second more or less says nothing new.
+      if (contact.offset !== undefined && (offset === undefined || Math.abs(contact.offset - offset) > 1)) {
+        offset = contact.offset;
+        store.write((tx) => tx.put('meta', 'offset', offset)).catch(() => { });   // measured again with the next answer
+      }
+      if (!before) refreshedAt = -Infinity;   // the menu may have changed meanwhile
+    } else {
+      quietUntil = elapsed() + Math.min(QUIET, backoff(++failures, env.chance));
+    }
+    if (before !== online) show();
+  });
+
+  /** How to sign in here. It is remembered, because a session is renewed with it. */
+  async function config() {
+    return (await store.read((tx) => tx.get('meta', 'config'))) ?? contact();
+  }
+
+  async function contact() {
+    const answer = await api.request('GET', '/api/iam/config');
+    if (!answer.ok) throw new Refused(answer);
+    const settings = { issuer: answer.data.issuer, posClientId: answer.data.posClientId };
+    await store.write((tx) => tx.put('meta', 'config', settings));
+    return settings;
+  }
+
+  const session = createSession(env, config, () => language);
+
+  /** Asks the server in the name of whoever is signed in. */
+  async function ask(method, path, options = {}) {
+    const token = await session.token();
+    if (!token) { show(); throw new SignInNeeded(); }
+    let answer = await api.request(method, path, { tenant, ...options, token });
+    if (answer.status !== 401) return answer;
+    const other = await session.token(token);
+    if (other) answer = await api.request(method, path, { tenant, ...options, token: other });
+    if (other && answer.status !== 401) return answer;
+    session.drop();
+    show();
+    throw new SignInNeeded();
+  }
+
+  async function data(method, path, body, headers) {
+    const answer = await ask(method, path, { body: body === undefined ? undefined : JSON.stringify(body), headers });
+    if (!answer.ok) throw new Refused(answer);
+    return answer.data;
+  }
+
+  const pathOf = (doctype, name) => `/api/doc/${doctype}/${encodeURIComponent(name)}`;
+  const get = (doctype, name) => data('GET', pathOf(doctype, name));
+  const list = (doctype, filters) => data('GET', `/api/doc/${doctype}?${new URLSearchParams(filters)}`);
+
+  /** Every page of a list. */
+  async function everything(doctype, filters) {
+    const found = [];
+    for (let after = null; ;) {
+      const answer = await ask('GET', `/api/doc/${doctype}?${new URLSearchParams({ ...filters, limit: 200, ...(after ? { after } : {}) })}`);
+      if (!answer.ok) throw new Refused(answer);
+      found.push(...answer.data);
+      if (!answer.next) return found;
+      after = answer.next;
+    }
+  }
+
+  const outbox = createOutbox(env, (record, method, path, options) => {
+    const user = session.user();
+    // Nobody sends for somebody else by accident; the server would refuse all but a manager.
+    if (!user || (user.id !== record.cashier && !manages(user))) throw new SignInNeeded();
+    return ask(method, path, { ...options, tenant: record.tenant });
+  }, {
+    number: receiptNumber,
+    total: (record, sent) => fromServer(sent.total, record.currency) === record.receipt.total,
+  }, (what) => {
+    if (what === 'closed') refreshedAt = -Infinity;
+    changed();
+  });
+
+  // --- State ---
+
+  const manages = (user) => user.roles.some((r) => MANAGERS.includes(r));
+  const publicUser = ({ id, name, tenant: at, tenants, roles }) => ({ id, name, tenant: at, tenants, roles, manager: roles.some((r) => MANAGERS.includes(r)) });
+  const isLive = () => session.live() && session.user() !== null;
+
+  /** The signed-in user in the tenant they work in, or without a session the cashier who opened the shift. */
+  function who() {
+    if (isLive()) return publicUser(session.user());
+    return shift && !signedOut ? publicUser(shift.cashier) : null;
+  }
+
+  async function load() {
+    const known = book;
+    const found = await store.read(async (tx) => {
+      const at = isLive() ? session.user().tenant : (await tx.get('meta', 'tenant')) ?? null;
+      const latest = at && await tx.get('meta', `${at}/book`);
+      return {
+        at,
+        offset: await tx.get('meta', 'offset'),
+        signedOut: (await tx.get('meta', 'signed-out')) === true,
+        people: (await tx.get('meta', 'people')) ?? {},
+        shop: (at && await tx.get('meta', `${at}/shop`)) || null,
+        shift: (at && await tx.get('meta', `${at}/shift`)) || null,
+        // A book is large and never changes, so it is read again only when there is another one.
+        book: !latest ? null : { ...latest, tenant: at, content: known?.tenant === at && known.version === latest.version ? known.content : (await tx.get('books', at)).content },
+        outbox: await tx.all('outbox'),
+      };
+    });
+    ({ at: tenant, signedOut, people, shop, shift, book, outbox: unsentRecords } = found);
+    offset ??= found.offset;
+    show();
+  }
+
+  function phaseFor(user) {
+    if (!started) return 'starting';
+    if (!user?.tenants.length) return 'signed-out';
+    if (!shop?.register) return 'no-register';
+    if (shift && (shift.cashier.id === user.id || user.manager)) return shift.counting ? 'counting' : 'selling';
+    return 'no-shift';
+  }
+
+  function outboxFor(user) {
+    const others = new Map();
+    const own = { waiting: 0, attention: 0 };
+    for (const r of unsentRecords) {
+      if (r.cashier === user?.id) own[r.state]++;
+      else others.set(r.cashier, { cashier: r.cashier, name: r.cashierName, count: (others.get(r.cashier)?.count ?? 0) + 1 });
+    }
+    return { ...own, others: [...others.values()] };
+  }
+
+  function show() {
+    const user = who();
+    const register = shop?.register;
+    const parts = frozen(structuredClone({
+      phase: phaseFor(user),
+      online,
+      user,
+      signInNeeded: user !== null && !isLive(),
+      register: register ? { name: register.name, title: register.title, takesCash: register.takesCash, takesVietqr: register.takesVietqr } : null,
+      store: shop?.store ?? null,
+      company: shop?.company ?? null,
+      bank: shop?.bank ?? null,
+      shift: shift && { name: shift.name, cashier: shift.cashier.name, mine: shift.cashier.id === user?.id, businessDate: shift.businessDate,
+        openedAt: shift.openedAt, openingCash: shift.openingCash, counts: shift.counts },
+      outbox: outboxFor(user),
+      storageSafe,
+      sends: isLive() && sends,
+    }));
+    state = Object.freeze({ ...parts, book: shownBook(), problem });
+    till.dispatchEvent(new Event('change'));
+  }
+
+  let shown = null;
+
+  /** The same object as long as nothing in it changes, so that the screen can tell. */
+  function shownBook() {
+    if (!book) return null;
+    const old = now() - book.fetchedAt > OLD_BOOK;
+    const id = JSON.stringify([book.tenant, book.version, book.fetchedAt, old]);
+    if (shown?.id !== id) {
+      const { currency, groups = [], items = [], modifiers = [], promotions = [] } = book.content;
+      shown = { id, value: frozen(structuredClone({ version: book.version, fetchedAt: new Date(book.fetchedAt).toISOString(), old, currency, groups, items, modifiers, promotions })) };
+    }
+    return shown.value;
+  }
+
+  let loading = null;
+  let again = false;
+
+  /** Shows what is stored now; however often it is called meanwhile, the last look comes after the last call. */
+  function reload() {
+    again = true;
+    loading ??= (async () => {
+      try {
+        while (again) {
+          again = false;
+          await load();
+        }
+      } finally {
+        loading = null;   // at once: whoever calls after the last look needs another one
+      }
+    })();
+    return loading;
+  }
+
+  /** After this tab has written. */
+  function changed() {
+    env.channel?.postMessage('changed');
+    return reload().catch(report);
+  }
+
+  /** For what nobody waits for. */
+  function report(e) {
+    const error = explained(e);
+    if (['till.offline', 'till.sign-in'].includes(error.code)) return;   // the state says so already
+    problem = error;
+    show();
+  }
+
+  function explained(e) {
+    if (e instanceof TillError) return e;
+    if (e instanceof Unreachable) return fail('till.offline');
+    if (e instanceof SignInNeeded) return fail('till.sign-in');
+    if (e instanceof StorageFailed) return fail('till.storage-failed');
+    if (e instanceof Refused && e.answer.code) return new TillError(e.answer.code, e.answer.params, language, e.answer.message);
+    return fail('till.unexpected');
+  }
+
+  /** What the screen calls: whatever goes wrong inside comes out as a TillError. */
+  function offer(name, work) {
+    till[name] = async (...args) => {
+      try {
+        const result = await work(...args);
+        if (problem) { problem = null; show(); }
+        return result;
+      } catch (e) {
+        throw explained(e);
+      }
+    };
+  }
+
+  /** One change of shift, register or menu at a time, so that an old answer never overwrites a newer one. */
+  let line = Promise.resolve();
+  function inTurn(work) {
+    const result = line.then(work);
+    line = result.catch(() => { });
+    return result;
+  }
+
+  // --- What the server knows ---
+
+  function requireUser() {
+    if (!isLive() || !session.user().tenant) throw new SignInNeeded();
+    return who();
+  }
+
+  const member = (user, at) => ({ ...user, tenant: at ?? null, roles: user.memberships.find((m) => m.tenant === at)?.roles ?? [] });
+
+  /** Who the tokens belong to. The server knows cashiers only by their identifier, so their names are kept here. */
+  async function identify() {
+    const me = await data('GET', '/api/iam/me');
+    const last = signedInFor ?? await store.read((tx) => tx.get('meta', 'tenant'));
+    // Whoever works for several says which one: a sale in the wrong shop is hard to undo.
+    const at = me.tenants.find((t) => t.tenant === last || me.tenants.length === 1)?.tenant;
+    const user = { id: me.id, name: me.name || me.username || me.id, tenants: me.tenants.map((t) => t.tenant),
+      memberships: me.tenants.map((t) => ({ tenant: t.tenant, roles: [...t.roles], timeZone: t.timeZone })) };
+    await store.write(async (tx) => {
+      if (at) await tx.put('meta', 'tenant', at);
+      await tx.remove('meta', 'signed-out');
+      await tx.put('meta', 'people', { ...((await tx.get('meta', 'people')) ?? {}), [user.id]: user.name });
+    });
+    session.setUser(member(user, at));
+    // Refused for what this user was not allowed to do then: their roles may have been corrected since.
+    await outbox.revive((r) => r.cashier === user.id && /^(permission|tenant)\./.test(r.error?.code ?? ''));
+    refreshedAt = -Infinity;
+    if (!me.tenants.length) problem = fail('till.no-tenant');
+    await changed();
+  }
+
+  const registerOf = ({ name, data: d }) => ({ name, title: d.title, store: d.store, takesCash: d.takes_cash === true, takesVietqr: d.takes_vietqr === true,
+    active: d.active !== false, device: d.device || null });
+
+  /** Fetches the menu, the register with all that is printed on a receipt, and the open shift. */
+  async function refresh() {
+    const user = requireUser();
+    const at = tenant;
+    await nameDevice();
+    const bound = (await everything('PosRegister', {})).map(registerOf).filter((r) => r.device === device);
+    const register = bound.find((r) => r.name === shop?.register?.name) ?? bound[0] ?? null;
+    const next = { register, store: null, company: null, bank: null, timeZone: session.user().memberships.find((m) => m.tenant === at).timeZone };
+    if (register) {
+      const place = await get('Store', register.store);
+      const company = await get('Company', 'company');
+      const banks = await list('PosBankAccount', { active: true, limit: 200 });
+      const bank = banks.find((b) => b.data.store === register.store) ?? banks.find((b) => !b.data.store);
+      next.store = { name: place.name, title: place.data.title, address: place.data.address };
+      next.company = { legalName: company.data.legal_name, taxCode: company.data.tax_code, address: company.data.address };
+      next.bank = bank ? { bin: bank.data.bank_bin, account: bank.data.account_number, holder: bank.data.holder } : null;
+      await fetchBook(at);
+    }
+    await store.write((tx) => tx.put('meta', `${at}/shop`, next));
+    await changed();
+    if (register) await fetchShift(user, at, register);
+    refreshedAt = elapsed();
+  }
+
+  /** The version to use is the one that this request names, never the newest of a list. */
+  async function fetchBook(at) {
+    const answer = await ask('POST', '/api/doc/PosPriceBook', { body: '{}' });
+    let doc = answer.ok ? answer.data : null;
+    const version = doc?.name ?? (answer.code === 'pos.price-book.unchanged' ? answer.params.version : null);
+    if (!version) throw new Refused(answer);
+    const known = await store.read((tx) => tx.get('meta', `${at}/book`));
+    if (!doc && known?.version !== version) doc = await get('PosPriceBook', version);
+    await store.write(async (tx) => {
+      if (doc) await tx.put('books', at, { content: doc.data.content });
+      await tx.put('meta', `${at}/book`, { version, fetchedAt: now() });
+    });
+  }
+
+  const shiftKey = (at) => `${at}/shift`;
+
+  /** Changes the open shift as it is stored now, unless it is another one by then. */
+  const changeShift = ({ name, tenant: at }, how) => store.write(async (tx) => {
+    const open = await tx.get('meta', shiftKey(at));
+    if (open?.name === name) await tx.put('meta', shiftKey(at), { ...open, ...how });
+  });
+
+  const forgetShift = ({ name, tenant: at }) => store.write(async (tx) => {
+    if ((await tx.get('meta', shiftKey(at)))?.name === name) await tx.remove('meta', shiftKey(at));
+  });
+
+  /** Learns that the shift was closed elsewhere, or takes over one that this device does not know. */
+  async function fetchShift(user, at, register) {
+    const known = await store.read((tx) => tx.get('meta', shiftKey(at)));
+    if (known) {
+      const answer = await ask('GET', pathOf('PosShift', known.name));
+      if (answer.status === 404) return;   // another cashier's, which this one may not see
+      if (!answer.ok) throw new Refused(answer);
+      const open = answer.data.docstatus === 0;
+      await (open ? changeShift(known, { counts: Number(answer.data.data.counts ?? 0) }) : forgetShift(known));
+      await changed();
+      if (open) return;
+    }
+    const [open] = await list('PosShift', { register: register.name, docstatus: 0, limit: 1 });
+    if (open) await takeOver(open, user, at);
+  }
+
+  /** Goes on with a shift that is open on the server. */
+  async function takeOver({ name, owner, data: d }, user, at) {
+    const currency = book.content.currency;
+    // This device's name lies beside its counters. A shift opened under another one began before they were lost.
+    const remembers = d.device === device;
+    const local = { name, tenant: at, register: d.register, store: d.store, timeZone: shop.timeZone, currency,
+      cashier: owner === user.id ? user : { id: owner, name: people[owner] ?? owner, tenant: at, tenants: [at], roles: [] },
+      businessDate: d.business_date, openedAt: d.opened_at, openingCash: fromServer(d.opening_cash, currency), counts: Number(d.counts ?? 0),
+      takesCash: d.takes_cash === true, takesVietqr: d.takes_vietqr === true, counting: false,
+      guessed: !remembers && !user.manager };   // a manager sees all receipts of the shift, a cashier no returns
+    let last = Number(d.first_counter ?? 1) - 1;
+    if (!remembers) {
+      const start = numberStart(d.register, d.business_date);
+      for (const sale of await everything('PosSale', { shift: name, docstatus: 1 })) last = Math.max(last, counterIn(sale.data.printed_number, start));
+    }
+    await store.write(async (tx) => {
+      if (await tx.get('meta', shiftKey(at))) return;   // another tab was faster, and may have sold already
+      await raiseCounter(tx, local, last);
+      await tx.put('meta', shiftKey(at), local);
+    });
+    await changed();
+  }
+
+  /** The name of this device lies beside its counters, so it is lost when they are. */
+  async function nameDevice() {
+    device ??= await store.write(async (tx) => {
+      const known = await tx.get('meta', 'device');
+      if (known) return known;
+      const fresh = uuidV7(now(), random);
+      await tx.put('meta', 'device', fresh);
+      return fresh;
+    });
+  }
+
+  // --- Work that nobody asked for ---
+
+  async function flush(cashier, how) {
+    const result = await outbox.flush(cashier, how);
+    if (sends !== result.sends) { sends = result.sends; show(); }
+    return result;
+  }
+
+  let working = false;
+  let wanted = false;
+
+  /** Does what is due. It is called every few seconds and whenever there may be something to do. */
+  async function work() {
+    wanted = true;
+    if (working) return;
+    working = true;
+    try {
+      while (wanted) {
+        wanted = false;
+        if (elapsed() - cleanedAt > CLEAN) {
+          cleanedAt = elapsed();
+          await outbox.clean();
+        }
+        if (elapsed() < quietUntil) break;
+        if (!online || elapsed() - heardAt > QUIET) await contact();
+        if (!session.live()) continue;
+        if (!session.user()) await identify();
+        // Sales first: whatever is wrong with the menu must not hold them up.
+        await flush(session.user().id);
+        if (session.user()?.tenant && elapsed() - refreshedAt > REFRESH) await inTurn(refresh);
+      }
+    } catch (e) {
+      if (e instanceof Refused) refreshedAt = elapsed() - REFRESH + QUIET;   // not again before a minute has passed
+      report(e);
+    } finally {
+      working = false;
+    }
+  }
+
+  // --- Who and where ---
+
+  till.setLanguage = (wish) => { language = wish === 'en' ? 'en' : 'vi'; };
+
+  offer('signIn', async (at) => {
+    await contact();   // leaving the page without a connection would leave nothing to come back to
+    await session.begin(at ?? tenant);
+  });
+
+  offer('signOut', async () => {
+    await store.write((tx) => tx.put('meta', 'signed-out', true));
+    const leaving = session.end(online);
+    await changed();
+    await leaving;
+  });
+
+  offer('chooseTenant', (at) => inTurn(async () => {
+    if (!isLive()) throw new SignInNeeded();
+    if (!session.user().tenants.includes(at)) throw fail('till.no-tenant');
+    session.setUser(member(session.user(), at));
+    await store.write((tx) => tx.put('meta', 'tenant', at));
+    previewed = null;
+    await changed();
+    await refresh();
+  }));
+
+  offer('registers', async () => {
+    requireUser();
+    await nameDevice();
+    return (await everything('PosRegister', {})).map(registerOf).filter((r) => r.active)
+      .map((r) => ({ name: r.name, title: r.title, store: r.store, bound: r.device !== null, boundHere: r.device === device }));
+  });
+
+  offer('bindRegister', (name) => inTurn(async () => {
+    requireUser();
+    await nameDevice();
+    if (shift) throw fail('till.wrong-phase');   // its numbers are counted here
+    const all = await everything('PosRegister', {});
+    const bind = (doc, to) => data('PUT', pathOf('PosRegister', doc.name), { device: to }, { 'If-Match': `"${doc.version}"` });
+    // A device has one register: the others would wait for a device that does not come.
+    for (const other of all) if (other.data.device === device && other.name !== name) await bind(other, null);
+    const register = all.find((r) => r.name === name) ?? await get('PosRegister', name);
+    if (register.data.device !== device) await bind(register, device);
+    await refresh();
+  }));
+
+  offer('openShift', ({ openingCash }) => inTurn(async () => {
+    const user = requireUser();
+    await refresh();   // the menu and the bank account for this shift, and the shift itself when an earlier answer was lost
+    if (!shop?.register) throw fail('till.wrong-phase');
+    if (shift?.cashier.id === user.id) return;
+    if (shift) throw fail('pos.shift.already-open', { field: 'register', register: shift.register });
+    const at = tenant;
+    const { register } = shop;
+    let doc;
+    try {
+      doc = await data('POST', '/api/doc/PosShift', { register: register.name, device, opening_cash: toServer(openingCash, book.content.currency) });
+    } catch (e) {
+      if (!(e instanceof Unreachable) && !(e instanceof Refused && e.answer.codes.includes('pos.shift.already-open'))) throw e;
+      await fetchShift(user, at, register).catch(() => { });   // it may have been this very request that opened it
+      if (shift?.cashier.id !== user.id) throw e;
+      return;
+    }
+    await takeOver(doc, user, at);
+  }));
+
+  // --- Selling ---
+
+  function priced(lines, at) {
+    if (!book || !shop?.register) throw fail('till.wrong-phase');
+    try {
+      return priceCart({ ...book.content, version: book.version },
+        { store: shift?.store ?? shop.register.store, at: shopTime(at, shift?.timeZone ?? shop.timeZone).slice(0, 19), lines });
+    } catch (e) {
+      throw fail(e.code ?? 'till.unexpected', e.params);
+    }
+  }
+
+  till.price = (lines, at) => priced(lines, at?.getTime() ?? now());
+
+  const recordOf = (open, cashier, id, counter) => ({ id, tenant: open.tenant, cashier: cashier.id, cashierName: cashier.name, shift: open.name, register: open.register,
+    businessDate: open.businessDate, currency: open.currency, counter, guessed: open.guessed });
+
+  offer('sell', async (sale) => {
+    // Copies, because the screen may go on with its own while this waits for the store.
+    const { lines, payments, buyer, key } = structuredClone(sale);
+    const user = who();
+    const mine = shift;
+    const used = book;
+    if (!user || !mine || !shop?.register) throw fail('till.wrong-phase');
+    if (mine.cashier.id !== user.id) throw fail('pos.sale.not-your-shift', { field: 'shift', shift: mine.name });
+    const at = sale.at?.getTime() ?? now();
+    const amounts = priced(lines, at);
+    checkPayments(payments, amounts.total, mine, language);
+    if (mine.guessed) {
+      requireUser();
+      await contact();   // only the server can say whether the number is free
+    }
+    const id = uuidV7(now(), random);
+    const stored = await store.write(async (tx) => {
+      const earlier = await madeWith(tx, key);
+      if (earlier) return earlier;
+      const open = await tx.get('meta', shiftKey(mine.tenant));   // another tab may have closed it, or be counting
+      if (open?.name !== mine.name || open.counting) throw fail('till.wrong-phase');
+      const counter = await nextCounter(tx, open);
+      const { body, receipt } = saleOf({ id, number: receiptNumber(open.register, open.businessDate, counter), shift: open, at, offset,
+        book: { ...used.content, version: used.version }, lines, priced: amounts, payments, buyer });
+      await remember(tx, key, id);
+      return outbox.add(tx, { ...recordOf(open, open.cashier, id, counter), body: JSON.stringify(body), receipt });
+    });
+    // From here on the sale is there, whatever happens to this tab.
+    if (!mine.guessed) {
+      changed().then(work);
+      return shownReceipt(stored);
+    }
+    await flush(user.id, { now: true, only: stored.id }).catch(() => { });
+    const { sent, left } = await whereIs(stored.id);
+    if (sent) await changeShift(mine, { guessed: false }).catch(() => { });
+    await changed();
+    return shownReceipt(sent ?? left ?? stored);
+  });
+
+  offer('sold', async (key) => {
+    const record = await store.read((tx) => madeWith(tx, key));
+    return record ? shownReceipt(record) : null;
+  });
+
+  /** The receipt that was made with a key of the screen, wherever it is by now. */
+  async function madeWith(tx, key) {
+    const id = key && ((await tx.get('meta', 'keys')) ?? []).find((k) => k.key === key)?.id;
+    return id ? (await tx.get('outbox', id)) ?? (await tx.get('sent', id)) : undefined;
+  }
+
+  async function remember(tx, key, id) {
+    if (key) await tx.put('meta', 'keys', [{ key, id }, ...((await tx.get('meta', 'keys')) ?? []).filter((k) => k.key !== key)].slice(0, KEYS));
+  }
+
+  const whereIs = (id) => store.read(async (tx) => ({ sent: await tx.get('sent', id), left: await tx.get('outbox', id) }));
+
+  // --- Receipts ---
+
+  /** A record of the outbox or of what was sent, as a receipt. */
+  function shownReceipt(record) {
+    const sync = record.sentAt !== undefined ? 'sent' : record.state === 'attention' ? 'attention' : isLive() && record.cashier === session.user().id ? 'waiting' : 'blocked';
+    const e = record.error;
+    return frozen({ ...structuredClone(record.receipt), late: record.receipt.late || Boolean(record.lateBody), sync,
+      error: e ? new TillError(e.code ?? 'till.unexpected', e.params, language, e.message) : null });
+  }
+
+  const fromDoc = (doc) => frozen({ ...receiptFrom(doc, { currency: book.content.currency, timeZone: shop.timeZone, book: book.content, people }), sync: 'sent', error: null });
+
+  /** Whether to try the server at all: without a connection the screen should not have to wait for a timeout. */
+  const reachable = () => online && isLive() && book !== null && shop !== null;
+
+  offer('receipts', async ({ text = '', sync, limit = 50 } = {}) => {
+    const typed = text.trim().toUpperCase();
+    const stored = await store.read(async (tx) => [...await tx.all('outbox'), ...await tx.all('sent')]);
+    const found = new Map(stored.filter((r) => r.tenant === tenant && r.receipt.printedNumber.includes(typed)).map((r) => [r.id, shownReceipt(r)]));
+    if (reachable() && (!sync || sync === 'sent')) {
+      const filters = { docstatus: 1, limit: Math.min(limit, 200) };
+      // The server finds whole numbers only: the last digits of a paper are completed for the open shift.
+      if (typed) filters.printed_number = shift && /^\d{1,9}$/.test(typed) ? receiptNumber(shift.register, shift.businessDate, Number(typed)) : typed;
+      try {
+        // One that the device believes to be on its way stays that until the outbox has seen it arrive.
+        for (const doc of await list('PosSale', filters)) if (!found.has(doc.name)) found.set(doc.name, fromDoc(doc));
+      } catch (e) {
+        if (!(e instanceof Unreachable || e instanceof SignInNeeded || e instanceof Refused)) throw e;   // the device's own are still worth showing
+      }
+    }
+    return [...found.values()].filter((r) => !sync || r.sync === sync).sort((a, b) => Date.parse(b.time) - Date.parse(a.time) || (a.id < b.id ? 1 : -1)).slice(0, limit);
+  });
+
+  offer('receipt', async (id) => {
+    const { sent, left } = await whereIs(id);
+    if (left) return shownReceipt(left);
+    if (reachable()) {
+      try {
+        const answer = await ask('GET', pathOf('PosSale', id));
+        if (answer.ok && answer.data.docstatus === 1) {
+          const invoice = await ask('GET', pathOf('PosInvoice', id));
+          const d = invoice.ok ? invoice.data.data : null;
+          return frozen({ ...fromDoc(answer.data), invoice: d && { status: d.status, number: d.number ?? null, lookup: d.lookup_code ?? null } });
+        }
+      } catch (e) {
+        if (!sent || !(e instanceof Unreachable || e instanceof SignInNeeded)) throw e;
+      }
+    }
+    if (sent) return shownReceipt(sent);
+    throw fail('till.receipt-unknown');
+  });
+
+  // --- Returns ---
+
+  /** The manager and the shift whose drawer pays. */
+  function returning() {
+    const user = requireUser();
+    if (!user.manager) throw fail('pos.return.not-allowed');
+    if (state.phase !== 'selling') throw fail('till.wrong-phase');
+    return { user, open: shift };
+  }
+
+  /** The lines by the server's names for them: the screen may still hold the receipt that this device made. */
+  async function namedLines(lines, original) {
+    const { sent } = await whereIs(original.name);
+    return lines.map((line) => {
+      if (original.data.lines.some((r) => r.row_id === line.row)) return line;
+      const i = sent ? sent.receipt.lines.findIndex((r) => r.row === line.row) : -1;
+      return i < 0 ? line : { ...line, row: original.data.lines[i].row_id };
+    });
+  }
+
+  /** A draft shows what a return would give back. It claims no number and counts nowhere. */
+  async function preview(back, open) {
+    const original = await get('PosSale', back.original);
+    const lines = await namedLines(back.lines, original);
+    const same = previewed?.original === original.name && previewed.shift === open.name ? previewed.id : null;
+    previewed = null;   // after a refusal the next one starts afresh
+    const id = same ?? uuidV7(now(), random);
+    const counter = await store.read((tx) => lastCounter(tx, open)) + 1;
+    const body = returnOf({ id, number: receiptNumber(open.register, open.businessDate, counter), shift: open, at: now(), offset, lines }, original);
+    const draft = same ? await data('PUT', pathOf('PosSale', id), { lines: body.lines }) : await data('POST', '/api/doc/PosSale', body);
+    previewed = { id, original: original.name, shift: open.name };
+    return { draft, body };
+  }
+
+  offer('previewReturn', (back) => inTurn(async () => fromDoc((await preview(back, returning().open)).draft)));
+
+  offer('giveBack', (back) => inTurn(async () => {
+    const { user, open } = returning();
+    const what = JSON.stringify(back.lines.map((l) => [l.row, l.qty, l.restock ?? null]));
+    const { made, pending } = await store.read(async (tx) => ({ made: await madeWith(tx, back.key),
+      pending: (await tx.all('outbox')).find((r) => r.original === back.original && r.cashier === user.id) }));
+    if (made?.sentAt !== undefined) return shownReceipt(made);
+    if (pending && (back.key ? made?.id !== pending.id : pending.what !== what)) throw fail('till.return-pending');
+    const id = pending?.id ?? uuidV7(now(), random);
+    if (pending) {
+      await outbox.revive((r) => r.id === id);
+    } else {
+      const { draft, body } = await preview(back, open);
+      const receipt = fromDoc(draft);
+      await store.write(async (tx) => {
+        const still = await tx.get('meta', shiftKey(open.tenant));
+        if (still?.name !== open.name || still.counting) throw fail('till.wrong-phase');
+        const counter = await nextCounter(tx, still);
+        const number = receiptNumber(still.register, still.businessDate, counter);
+        await remember(tx, back.key, id);
+        await outbox.add(tx, { ...recordOf(still, user, id, counter), original: back.original, what,
+          body: JSON.stringify({ ...withPayments(body, back.payments, still.currency), receipt_id: id, receipt_number: number }),
+          receipt: { ...receipt, id, printedNumber: number, cashier: user.name, payments: back.payments.map((p) => ({ ...p, change: 0 })) } });
+      });
+    }
+    await flush(user.id, { now: true, only: id });
+    const { sent, left } = await whereIs(id);
+    // Refused, so nothing was saved and nobody is given money. It would only be in the way of closing the shift.
+    if (left?.state === 'attention') await outbox.dropReturn(id);
+    await changed();
+    if (sent) return shownReceipt(sent);
+    if (left?.state !== 'attention') throw fail('till.return-pending');
+    throw shownReceipt(left).error;
+  }));
+
+  // --- Counting and closing ---
+
+  offer('startCounting', () => inTurn(async () => {
+    const user = requireUser();
+    if (!['selling', 'counting'].includes(state.phase)) throw fail('till.wrong-phase');
+    const { name, tenant: at } = shift;
+    await contact();
+    await flush(user.id, { now: true });
+    await store.write(async (tx) => {
+      const open = await tx.get('meta', shiftKey(at));
+      if (open?.name !== name) throw fail('till.wrong-phase');
+      // Looked at in the transaction that stops the selling: no sale can come in between.
+      const inTheWay = (await tx.all('outbox')).filter((r) => r.shift === name && !(user.manager && r.state === 'attention'));
+      if (inTheWay.length) throw fail('till.outbox-not-empty', { count: inTheWay.length });
+      await tx.put('meta', shiftKey(at), { ...open, counting: true });
+    });
+    await changed();
+  }));
+
+  offer('stopCounting', async () => {
+    if (!shift) return;
+    await changeShift(shift, { counting: false });
+    await changed();
+  });
+
+  offer('count', (cash) => inTurn(async () => {
+    const user = requireUser();
+    if (state.phase !== 'counting') throw fail('till.wrong-phase');
+    const open = shift;
+    const doc = await data('PUT', pathOf('PosShift', open.name), { counted_cash: toServer(cash, open.currency) });
+    const counts = Number(doc.data.counts ?? 0);
+    await changeShift(open, { counts });
+    await changed();
+    return { countsLeft: user.manager ? null : Math.max(0, COUNTS - counts) };
+  }));
+
+  offer('closeShift', () => inTurn(async () => {
+    requireUser();
+    if (state.phase !== 'counting') throw fail('till.wrong-phase');
+    const open = shift;
+    let doc;
+    try {
+      doc = await data('POST', `${pathOf('PosShift', open.name)}/submit`);
+    } catch (e) {
+      // Closed already, by a request whose answer was lost or by a manager elsewhere: then these are the results.
+      if (!(e instanceof Refused)) throw e;
+      doc = await get('PosShift', open.name);
+      if (doc.docstatus !== 1) throw e;
+    }
+    await forgetShift(open);
+    previewed = null;
+    await changed();
+    const d = doc.data;
+    const money = (amount) => fromServer(amount, open.currency);
+    return { expected: money(d.expected_cash), counted: money(d.counted_cash), difference: money(d.cash_difference), sales: Number(d.sales_count ?? 0),
+      returns: Number(d.returns_count ?? 0), cash: money(d.cash_total), vietqr: money(d.vietqr_total), late: Number(d.late_sales ?? 0), drafts: Number(d.drafts ?? 0) };
+  }));
+
+  // --- Sending by hand ---
+
+  offer('sync', async () => {
+    await contact();
+    if (session.live() && !session.user()) await identify();
+    await flush(requireUser().id, { now: true });
+    await inTurn(refresh);
+  });
+
+  offer('retry', async (id) => {
+    const user = requireUser();
+    const { left } = await whereIs(id);
+    if (!left) return;
+    if (left.cashier !== user.id && !user.manager) throw new SignInNeeded();
+    await outbox.revive((r) => r.id === id);
+    await flush(left.cashier, { now: true, only: id });
+    await changed();
+  });
+
+  offer('sendFor', async (cashier) => {
+    const user = requireUser();
+    if (!user.manager) throw fail('till.wrong-phase');
+    const theirs = async () => (await store.read((tx) => tx.all('outbox'))).filter((r) => r.cashier === cashier).length;
+    const before = await theirs();
+    await outbox.revive((r) => r.cashier === cashier);
+    await flush(cashier, { now: true });
+    await changed();
+    const left = await theirs();
+    return { sent: Math.max(0, before - left), left };
+  });
+
+  // --- Start ---
+
+  Object.defineProperty(till, 'state', { get: () => state, enumerable: true });
+  try {
+    await nameDevice();
+    storageSafe = await env.persist().catch(() => false);
+    signedInFor = (await session.finish())?.tenant ?? null;
+  } catch (e) {
+    problem = explained(e);
+  }
+  started = true;
+  await reload().catch(report);
+  env.channel?.addEventListener('message', () => reload().catch(report));
+  env.onWake(() => { quietUntil = 0; work(); });
+  env.every(TICK, work);
+  work();
+  return till;
 }
