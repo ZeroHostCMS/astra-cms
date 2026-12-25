@@ -14,13 +14,24 @@ const JUST_NOW = 600;
 /** Tokens are renewed this long before they expire. */
 const EARLY = 15_000;
 
+const claims = (idToken) => JSON.parse(atob(idToken.split('.')[1].replaceAll('-', '+').replaceAll('_', '/')));
+
 /** When the password was given, and when the answer was written, both by the clock of the identity provider. */
 function typedJustNow(idToken) {
   try {
-    const { auth_time: typed, iat } = JSON.parse(atob(idToken.split('.')[1].replaceAll('-', '+').replaceAll('_', '/')));
+    const { auth_time: typed, iat } = claims(idToken);
     return iat - typed <= JUST_NOW;   // false when one is missing
   } catch {
     return false;
+  }
+}
+
+/** The user id that a token of the identity provider names. */
+function subjectOf(idToken) {
+  try {
+    return claims(idToken).sub ?? null;
+  } catch {
+    return null;
   }
 }
 
@@ -132,6 +143,8 @@ export function createSession({ fetch, now, after, random, sha256, tabStorage, l
     /** Whether there is somebody to send for. The tokens may still turn out to have expired. */
     live: () => session !== null,
     user: () => session?.user ?? null,
+    /** The id of whoever signed in, known before the server has said who that is; null when nobody has. */
+    subject: () => (session ? session.user?.id ?? subjectOf(session.id) : null),
     setUser(user) { if (session) keep({ ...session, user }); },
     /** The server or the identity provider does not accept the session any more. */
     drop() { keep(null); },

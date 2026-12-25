@@ -47,7 +47,12 @@ class Browser {
     await work;
   }
 
-  update() { return this.fire('message', { data: 'update' }); }
+  /** What a page that asks for newer files is told. */
+  async update(id = 'any') {
+    const told = [];
+    await this.fire('message', { data: 'update', source: { id, postMessage: (m) => told.push(m) } });
+    return told;
+  }
 
   /** What a page gets for {@code file}: its text, or undefined when the service worker leaves it alone. */
   async get(url, { page, opens = false, method = 'GET' } = {}) {
@@ -95,6 +100,41 @@ test('an open page keeps its version, and the next one has the new files', async
   // Also after the browser has stopped the service worker and starts it again.
   browser.start();
   assert.equal(await browser.get('outbox.js', { page: 'old' }), 'outbox.js v1');
+});
+
+test('a page is told when newer files than its own are on the device, and never otherwise', async () => {
+  const browser = await installed();
+  await browser.get('./', { page: 'old', opens: true });
+  assert.deepEqual(await browser.update('old'), []);
+  browser.version = 'v2';
+  assert.deepEqual(await browser.update('old'), ['new-files']);
+  browser.online = false;
+  assert.deepEqual(await browser.update('old'), ['new-files'], 'they are there, whatever the connection does');
+  await browser.get('./', { page: 'new', opens: true });
+  assert.deepEqual(await browser.update('new'), [], 'or it would reload for ever');
+  // Opened before there was a service worker: from then on it is one with the files of that moment.
+  assert.deepEqual(await browser.update('first'), []);
+  browser.online = true;
+  browser.version = 'v3';
+  assert.deepEqual(await browser.update('first'), ['new-files']);
+});
+
+test('a page from the cache has the policy of the server, and a changed policy makes a new set', async () => {
+  const browser = new Browser();
+  let policy = "connect-src 'self' https://id.test/";
+  browser.answer = (file) => (file === './' ? new Response('page', { headers: { 'Content-Type': 'text/html', 'Content-Security-Policy': policy } }) : null);
+  browser.start();
+  await browser.fire('install');
+  const kept = async (page) => {
+    let answer;
+    browser.pages.add(page);
+    browser.listeners.fetch({ request: { url: SCOPE, method: 'GET', mode: 'navigate' }, clientId: '', resultingClientId: page, respondWith: (p) => { answer = p; } });
+    return (await answer).headers.get('Content-Security-Policy');
+  };
+  assert.equal(await kept('a'), policy);
+  policy = "connect-src 'self' https://moved.test/";
+  assert.deepEqual(await browser.update('a'), ['new-files']);
+  assert.equal(await kept('b'), policy);
 });
 
 test('files that no page has any more are deleted', async () => {

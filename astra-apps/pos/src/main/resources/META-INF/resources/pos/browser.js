@@ -5,7 +5,7 @@ import { openStore } from './store.js';
 const UPDATE = 6 * 3600_000;
 
 export function browser() {
-  installWorker();
+  const files = installWorker();
   return {
     fetch: (...args) => fetch(...args),
     store: openStore(indexedDB),
@@ -28,6 +28,9 @@ export function browser() {
       return () => clearTimeout(id);
     },
     every: (ms, run) => { setInterval(run, ms); },
+    /** Looks for newer files of the till now; {@code run} is called when they are on the device and this page has older ones. */
+    lookForFiles: files.look,
+    onNewFiles: (run) => { files.found = run; },
     /** The connection may be back, or the device was asleep. */
     onWake: (run) => {
       addEventListener('online', run);
@@ -38,13 +41,16 @@ export function browser() {
 
 /** The service worker keeps the files of the till for a reload without a connection. Selling does not depend on it. */
 function installWorker() {
-  if (!navigator.serviceWorker) return;
+  const files = { look: () => { }, found: () => { } };
+  if (!navigator.serviceWorker) return files;
+  navigator.serviceWorker.addEventListener('message', (event) => { if (event.data === 'new-files') files.found(); });
   navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => { });
-  const look = () => navigator.serviceWorker.ready.then((r) => {
+  files.look = () => navigator.serviceWorker.ready.then((r) => {
     r.update().catch(() => { });
     r.active?.postMessage('update');
   });
-  look();
-  addEventListener('online', look);
-  setInterval(look, UPDATE);
+  files.look();
+  addEventListener('online', files.look);
+  setInterval(files.look, UPDATE);
+  return files;
 }
