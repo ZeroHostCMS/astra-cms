@@ -269,7 +269,11 @@ class OwnReadPermissionTest {
         assertTrue(rule("read: yes").read());      // the word yes without quotes is a YAML boolean
         assertFalse(rule("read: own").read());     // code that knows only full reads must not take own for one
         assertTrue(rule("read: own").readOwn());
+        assertFalse(rule("read: tools").read());   // nor reads by tools
+        assertFalse(rule("read: tools").readOwn());
+        assertTrue(rule("read: tools").readByTools());
         for (String none : List.of("read: false", "write: true")) {
+            assertFalse(rule(none).readByTools());
             assertFalse(rule(none).read());
             assertFalse(rule(none).readOwn());
         }

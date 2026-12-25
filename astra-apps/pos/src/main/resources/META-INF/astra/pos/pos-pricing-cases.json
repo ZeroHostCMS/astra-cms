@@ -198,6 +198,46 @@
         {"code": "Soda", "title": "Soda", "group": "DRINK", "price": 30000, "tax": "VAT8"}
       ],
       "modifiers": []
+    },
+    "latertax": {
+      "rules": 1,
+      "currency": "VND",
+      "tax_method": "Deduction",
+      "taxes": [
+        {"code": "FOOD", "label": "VAT", "rate": "8", "later": [{"from": "2027-01-01", "rate": "10"}, {"from": "2027-07-01", "rate": "12.5"}]},
+        {"code": "VAT10", "label": "VAT 10%", "rate": "10"},
+        {"code": "EXEMPT", "label": "Exempt"}
+      ],
+      "groups": [
+        {"code": "COFFEE", "title": "Coffee"},
+        {"code": "OTHER", "title": "Other"}
+      ],
+      "items": [
+        {"code": "LATTE", "title": "Latte", "group": "COFFEE", "price": 45000, "tax": "FOOD"},
+        {"code": "BEER", "title": "Beer", "group": "OTHER", "price": 30000, "tax": "VAT10"},
+        {"code": "BREAD", "title": "Bread", "group": "OTHER", "price": 15000, "tax": "EXEMPT"}
+      ],
+      "modifiers": []
+    },
+    "latertaxdirect": {
+      "rules": 1,
+      "currency": "VND",
+      "tax_method": "Direct",
+      "taxes": [
+        {"code": "FOOD", "label": "VAT", "rate": "8", "later": [{"from": "2027-01-01", "rate": "10"}, {"from": "2027-07-01", "rate": "12.5"}]},
+        {"code": "VAT10", "label": "VAT 10%", "rate": "10"},
+        {"code": "EXEMPT", "label": "Exempt"}
+      ],
+      "groups": [
+        {"code": "COFFEE", "title": "Coffee"},
+        {"code": "OTHER", "title": "Other"}
+      ],
+      "items": [
+        {"code": "LATTE", "title": "Latte", "group": "COFFEE", "price": 45000, "tax": "FOOD"},
+        {"code": "BEER", "title": "Beer", "group": "OTHER", "price": 30000, "tax": "VAT10"},
+        {"code": "BREAD", "title": "Bread", "group": "OTHER", "price": 15000, "tax": "EXEMPT"}
+      ],
+      "modifiers": []
     }
   },
   "cases": [
@@ -1061,6 +1101,62 @@
       "promotions": [{"name": "C1", "title": "C1", "priority": 0, "kind": "Combo", "amount": 1000, "combo": [{"item": "WATER", "qty": 1}]}],
       "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "WATER", "qty": 1, "options": ["CUP:OWN"]}, {"row": "r2", "item": "WATER", "qty": 1, "options": []}]},
       "expected": {"total": 0, "discount": 10000, "tax": 0, "lines": [{"row": "r1", "unitPrice": 0, "discount": 0, "net": 0, "promotion": "C1", "taxRate": "10", "tax": 0}, {"row": "r2", "unitPrice": 10000, "discount": 10000, "net": 0, "promotion": "C1", "taxRate": "10", "tax": 0}]}
+    },
+    {
+      "name": "the second before a new rate starts",
+      "book": "latertax",
+      "promotions": [],
+      "cart": {"store": "S1", "at": "2026-12-31T23:59:59", "lines": [{"row": "r1", "item": "LATTE", "qty": 1, "options": []}, {"row": "r2", "item": "BEER", "qty": 1, "options": []}, {"row": "r3", "item": "BREAD", "qty": 1, "options": []}]},
+      "expected": {"total": 90000, "discount": 0, "tax": 6060, "lines": [{"row": "r1", "unitPrice": 45000, "discount": 0, "net": 45000, "promotion": null, "taxRate": "8", "tax": 3333}, {"row": "r2", "unitPrice": 30000, "discount": 0, "net": 30000, "promotion": null, "taxRate": "10", "tax": 2727}, {"row": "r3", "unitPrice": 15000, "discount": 0, "net": 15000, "promotion": null, "taxRate": null, "tax": 0}]}
+    },
+    {
+      "name": "the second in which a new rate starts",
+      "book": "latertax",
+      "promotions": [],
+      "cart": {"store": "S1", "at": "2027-01-01T00:00:00", "lines": [{"row": "r1", "item": "LATTE", "qty": 1, "options": []}, {"row": "r2", "item": "BEER", "qty": 1, "options": []}, {"row": "r3", "item": "BREAD", "qty": 1, "options": []}]},
+      "expected": {"total": 90000, "discount": 0, "tax": 6818, "lines": [{"row": "r1", "unitPrice": 45000, "discount": 0, "net": 45000, "promotion": null, "taxRate": "10", "tax": 4091}, {"row": "r2", "unitPrice": 30000, "discount": 0, "net": 30000, "promotion": null, "taxRate": "10", "tax": 2727}, {"row": "r3", "unitPrice": 15000, "discount": 0, "net": 15000, "promotion": null, "taxRate": null, "tax": 0}]}
+    },
+    {
+      "name": "the last day before the second later rate",
+      "book": "latertax",
+      "promotions": [],
+      "cart": {"store": "S1", "at": "2027-06-30T23:59:59", "lines": [{"row": "r1", "item": "LATTE", "qty": 1, "options": []}]},
+      "expected": {"total": 45000, "discount": 0, "tax": 4091, "lines": [{"row": "r1", "unitPrice": 45000, "discount": 0, "net": 45000, "promotion": null, "taxRate": "10", "tax": 4091}]}
+    },
+    {
+      "name": "from the first day of the second later rate",
+      "book": "latertax",
+      "promotions": [],
+      "cart": {"store": "S1", "at": "2027-07-01T00:00:00", "lines": [{"row": "r1", "item": "LATTE", "qty": 1, "options": []}]},
+      "expected": {"total": 45000, "discount": 0, "tax": 5000, "lines": [{"row": "r1", "unitPrice": 45000, "discount": 0, "net": 45000, "promotion": null, "taxRate": "12.5", "tax": 5000}]}
+    },
+    {
+      "name": "a later rate long after its first day",
+      "book": "latertax",
+      "promotions": [],
+      "cart": {"store": "S1", "at": "2031-03-05T10:00:00", "lines": [{"row": "r1", "item": "LATTE", "qty": 1, "options": []}]},
+      "expected": {"total": 45000, "discount": 0, "tax": 5000, "lines": [{"row": "r1", "unitPrice": 45000, "discount": 0, "net": 45000, "promotion": null, "taxRate": "12.5", "tax": 5000}]}
+    },
+    {
+      "name": "a sale of the days before keeps its rate",
+      "book": "latertax",
+      "promotions": [],
+      "cart": {"store": "S1", "at": "2026-12-24T10:00:00", "lines": [{"row": "r1", "item": "LATTE", "qty": 1, "options": []}]},
+      "expected": {"total": 45000, "discount": 0, "tax": 3333, "lines": [{"row": "r1", "unitPrice": 45000, "discount": 0, "net": 45000, "promotion": null, "taxRate": "8", "tax": 3333}]}
+    },
+    {
+      "name": "an offer of the evening before with the rate of the new day",
+      "book": "latertax",
+      "promotions": [{"name": "P1", "title": "P1", "priority": 0, "kind": "PercentOff", "percent": "10", "first": "2026-12-31", "last": "2026-12-31", "from": "22:00", "until": "02:00"}],
+      "cart": {"store": "S1", "at": "2027-01-01T00:30:00", "lines": [{"row": "r1", "item": "LATTE", "qty": 1, "options": []}]},
+      "expected": {"total": 40500, "discount": 4500, "tax": 3682, "lines": [{"row": "r1", "unitPrice": 45000, "discount": 4500, "net": 40500, "promotion": "P1", "taxRate": "10", "tax": 3682}]}
+    },
+    {
+      "name": "a later rate means nothing to a company that pays tax on revenue",
+      "book": "latertaxdirect",
+      "promotions": [],
+      "cart": {"store": "S1", "at": "2027-01-01T00:00:00", "lines": [{"row": "r1", "item": "LATTE", "qty": 1, "options": []}, {"row": "r2", "item": "BREAD", "qty": 1, "options": []}]},
+      "expected": {"total": 60000, "discount": 0, "tax": 0, "lines": [{"row": "r1", "unitPrice": 45000, "discount": 0, "net": 45000, "promotion": null, "taxRate": null, "tax": 0}, {"row": "r2", "unitPrice": 15000, "discount": 0, "net": 15000, "promotion": null, "taxRate": null, "tax": 0}]}
     },
     {
       "name": "the largest amount a till can add up",

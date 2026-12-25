@@ -29,6 +29,8 @@ const ONLY_NOW = ['doc.concurrent-modification', 'doc.idempotency.busy', 'pos.sa
  * @property {?string} lateBody   what is sent instead since the server said that the shift is closed
  * @property {boolean} guessed    the number may be taken, because the device had lost its data in this shift
  * @property {'waiting'|'attention'} state
+ * @property {null|'asked'|'denied'} unsigned   made while nobody was signed in: the cashier has not said yet whether it is theirs, or has
+ *                                said that it is not. Until they say yes, only a manager sends it for them
  * @property {?{code: string, params: Object, message: ?string}} error
  * @property {Object} receipt     as the screen shows it
  */
@@ -42,7 +44,8 @@ const ONLY_NOW = ['doc.concurrent-modification', 'doc.idempotency.busy', 'pos.sa
  * @param {{request: Function}} [env.locks]   Web Locks
  * @param {(record: Waiting, method: string, path: string, options?: Object) => Promise<import('./api.js').Answer>} ask
  *     asks the server in the name of whoever may send this record
- * @param {{number: (register: string, businessDate: string, counter: number) => string, total: (record: Waiting, data: Object) => boolean}} rules
+ * @param {{number: (register: string, businessDate: string, counter: number) => string, total: (record: Waiting, data: Object) => boolean,
+ *     same: (record: Waiting, data: Object) => boolean}} rules   same: whether a document of the server says what the receipt says
  * @param {(what: 'changed'|'closed') => void} tell   closed: the server said that a shift is
  */
 export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules, tell) {
@@ -67,13 +70,14 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
   /**
    * Sends what waits, in order; one that fails does not hold up the others.
    * @param {string} cashier
-   * @param {{now?: boolean, only?: string}} [how]   now: also what is pausing, and after another tab instead of not at all
+   * @param {{now?: boolean, only?: string, vouched?: boolean}} [how]   now: also what is pausing, and after another tab instead of not at all;
+   *     vouched: a manager sends, also what the cashier has not confirmed
    * @returns {Promise<{sends: boolean, reached: boolean}>} sends: false when another tab is sending
    */
   async function flush(cashier, how = {}) {
     const result = await exclusively(cashier, how.now, async () => {
       const records = await store.read((tx) => tx.all('outbox'));
-      const wanted = records.filter((r) => r.cashier === cashier && (!how.only || r.id === how.only) && r.state === 'waiting')
+      const wanted = records.filter((r) => r.cashier === cashier && (!how.only || r.id === how.only) && r.state === 'waiting' && (how.vouched || !r.unsigned))
         .sort((a, b) => a.seq - b.seq);
       for (const { id } of wanted) {
         if (!how.now && (pauses.get(id)?.until ?? 0) > elapsed()) continue;
@@ -107,7 +111,8 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
       }
       if (answer.codes.some((c) => MAYBE_THERE.includes(c))) {
         const there = await ask(record, 'GET', `/api/doc/PosSale/${record.id}`);
-        if (there.ok && has(record, there.data)) return settle(record.id, there.data);
+        // That name may hold something else, sent by somebody else: the receipt then exists only here, and stays.
+        if (there.ok && has(record, there.data) && rules.same(record, there.data.data)) return settle(record.id, there.data);
         if (there.status >= 500) return pause(record.id, there.retryAfter);
         return refuse(record.id, answer);
       }
@@ -174,7 +179,7 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
     async add(tx, record) {
       const seq = ((await tx.get('meta', 'seq')) ?? 0) + 1;
       await tx.put('meta', 'seq', seq);
-      const waiting = { lateBody: null, state: 'waiting', error: null, ...record, seq };
+      const waiting = { lateBody: null, state: 'waiting', error: null, unsigned: null, ...record, seq };
       await tx.put('outbox', record.id, waiting);
       return waiting;
     },
@@ -182,6 +187,14 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
     /** Tries receipts again that the server refused, now that something may have changed. */
     revive: (which) => store.write(async (tx) => {
       for (const r of await tx.all('outbox')) if (r.state === 'attention' && which(r)) await tx.put('outbox', r.id, { ...r, state: 'waiting', error: null });
+    }),
+
+    /** What a cashier says about receipts that were made in their name while nobody was signed in. */
+    answer: (cashier, ids, theirs) => store.write(async (tx) => {
+      for (const id of ids) {
+        const r = await tx.get('outbox', id);
+        if (r?.unsigned && r.cashier === cashier) await tx.put('outbox', id, { ...r, unsigned: theirs ? null : 'denied' });
+      }
     }),
 
     /** Drops a return that the server refused: it saved nothing, and nobody was given money for it. Never a sale. */
@@ -209,6 +222,38 @@ export async function nextCounter(tx, register) {
   const counter = await lastCounter(tx, register) + 1;
   await tx.put('counters', counterKey(register), counter);
   return counter;
+}
+
+/**
+ * A number can be promised to a cart before it is sold, because the customer writes it into a transfer. A promise is kept
+ * with the counter it took. One that is given back has no key, and the next receipt takes its number, so that none is lost.
+ * One below the first counter of the shift is void: another device may have used that number meanwhile.
+ */
+const promisesFor = async (tx, shift) => ((await tx.get('meta', 'promises')) ?? [])
+  .filter((p) => p.of !== counterKey(shift) || p.counter >= (shift.firstCounter ?? 1));
+
+/** Takes the number promised to a cart, else one that was given back, else the next. */
+export async function takeCounter(tx, shift, key) {
+  const promises = await promisesFor(tx, shift);
+  const here = promises.filter((p) => p.of === counterKey(shift));
+  const taken = (key && here.find((p) => p.key === key)) || here.filter((p) => p.key === null).sort((a, b) => a.counter - b.counter)[0];
+  if (!taken) return nextCounter(tx, shift);
+  await tx.put('meta', 'promises', promises.filter((p) => p !== taken));
+  return taken.counter;
+}
+
+/** Promises a number to a cart; the same one however often it asks. */
+export async function promiseCounter(tx, shift, key) {
+  const counter = await takeCounter(tx, shift, key);
+  // Those of another day are of no use any more.
+  const others = (await promisesFor(tx, shift)).filter((p) => p.of === counterKey(shift) || !p.of.startsWith(`${shift.tenant}/${shift.register}/`));
+  await tx.put('meta', 'promises', [...others, { key, of: counterKey(shift), counter }]);
+  return counter;
+}
+
+export async function giveBackCounter(tx, key) {
+  const promises = (await tx.get('meta', 'promises')) ?? [];
+  if (promises.some((p) => p.key === key)) await tx.put('meta', 'promises', promises.map((p) => (p.key === key ? { ...p, key: null } : p)));
 }
 
 /** Counters up to {@code counter} were given out, by this device or an earlier one. */

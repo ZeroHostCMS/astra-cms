@@ -21,6 +21,7 @@ permissions:
   - { role: admin,         read: true }
   - { role: store-manager, read: true }
   - { role: accountant,    read: true }
+  - { role: release-bot,   read: tools }  # the AI's token: a backtest tells it how the margin changes, and nothing tells it a cost or what a drink is made of
 
 translations:
   vi:

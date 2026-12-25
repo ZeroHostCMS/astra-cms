@@ -124,6 +124,8 @@ astra:
         - META-INF/astra/doctypes/item.doctype.yaml
         - META-INF/astra/doctypes/pos-accounts.doctype.yaml
         - META-INF/astra/doctypes/pos-store-limit.doctype.yaml
+        - META-INF/astra/doctypes/pos-bank-account.doctype.yaml
+        - META-INF/astra/doctypes/pos-bank-account-change.doctype.yaml
         - META-INF/astra/doctypes/pos-register.doctype.yaml
         - META-INF/astra/doctypes/pos-sale-cost-row.doctype.yaml
         - META-INF/astra/doctypes/pos-sale-cost.doctype.yaml
@@ -140,6 +142,7 @@ astra:
         - META-INF/astra/doctypes/pos-price-book.doctype.yaml
         - META-INF/astra/doctypes/pos-promotion.doctype.yaml
         - META-INF/astra/doctypes/pos-promotion-store.doctype.yaml
+        - META-INF/astra/doctypes/pos-shift-review.doctype.yaml
         - META-INF/astra/doctypes/pricing-rule.doctype.yaml
         - META-INF/astra/doctypes/recipe-ingredient.doctype.yaml
         - META-INF/astra/doctypes/recipe.doctype.yaml
@@ -151,6 +154,7 @@ astra:
         - META-INF/astra/doctypes/store.doctype.yaml
         - META-INF/astra/doctypes/support-ticket.doctype.yaml
         - META-INF/astra/doctypes/tax-category.doctype.yaml
+        - META-INF/astra/doctypes/tax-category-rate.doctype.yaml
         - META-INF/astra/doctypes/tenant-settings.doctype.yaml
         - META-INF/astra/doctypes/uom.doctype.yaml
         - META-INF/astra/doctypes/warehouse-account.doctype.yaml

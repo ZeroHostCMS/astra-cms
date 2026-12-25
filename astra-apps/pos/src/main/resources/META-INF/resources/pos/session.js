@@ -9,8 +9,20 @@ import { TillError, Unreachable } from './errors.js';
 
 const TOKENS = 'astra-pos.session';
 const PENDING = 'astra-pos.sign-in';
+/** From typing the password to the answer: a first sign-in may ask for more, such as a new password. In seconds. */
+const JUST_NOW = 600;
 /** Tokens are renewed this long before they expire. */
 const EARLY = 15_000;
+
+/** When the password was given, and when the answer was written, both by the clock of the identity provider. */
+function typedJustNow(idToken) {
+  try {
+    const { auth_time: typed, iat } = JSON.parse(atob(idToken.split('.')[1].replaceAll('-', '+').replaceAll('_', '/')));
+    return iat - typed <= JUST_NOW;   // false when one is missing
+  } catch {
+    return false;
+  }
+}
 
 const base64url = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
 
@@ -45,14 +57,17 @@ export function createSession({ fetch, now, after, random, sha256, tabStorage, l
   const home = () => new URL('./', location.url()).href.replace(/[?#].*$/, '');
   const endpoint = (settings, name) => `${settings.issuer}/protocol/openid-connect/${name}`;
 
-  /** Leaves the page for the identity provider. */
+  /**
+   * Leaves the page for the identity provider, which asks for the password even when it still knows somebody: the device is
+   * shared, and the next person would otherwise be the last cashier.
+   */
   async function begin(tenant) {
     const settings = await config();
     const verifier = base64url(random(new Uint8Array(32)));
     const state = base64url(random(new Uint8Array(16)));
     tabStorage.setItem(PENDING, JSON.stringify({ verifier, state, tenant: tenant ?? null }));
     location.assign(`${endpoint(settings, 'auth')}?${new URLSearchParams({ client_id: settings.posClientId, redirect_uri: home(), response_type: 'code',
-      scope: 'openid', code_challenge: base64url(await sha256(verifier)), code_challenge_method: 'S256', state, ui_locales: language() })}`);
+      scope: 'openid', code_challenge: base64url(await sha256(verifier)), code_challenge_method: 'S256', prompt: 'login', state, ui_locales: language() })}`);
   }
 
   /**
@@ -68,7 +83,8 @@ export function createSession({ fetch, now, after, random, sha256, tabStorage, l
     if (!pending || pending.state !== query.get('state') || !query.has('code')) throw new TillError('till.sign-in-failed', {}, language());
     const settings = await config();
     const tokens = await exchange(settings, { grant_type: 'authorization_code', code: query.get('code'), redirect_uri: home(), code_verifier: pending.verifier });
-    if (!tokens) throw new TillError('till.sign-in-failed', {}, language());
+    // The address could have been changed on the way so that nobody was asked.
+    if (!tokens || !typedJustNow(tokens.id)) throw new TillError('till.sign-in-failed', {}, language());
     keep({ ...tokens, user: null });
     return { tenant: pending.tenant };
   }

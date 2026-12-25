@@ -13,6 +13,7 @@ async function day(seed) {
   const pick = (list) => list[Math.floor(chance() * list.length)];
   const story = [];
   const given = new Map();      // receipts that a customer was handed
+  let carts = 0;
   let failed = 0;               // sales that sell() refused; none of them may exist
   let tabs = [first];
   let weather = () => null;
@@ -38,7 +39,11 @@ async function day(seed) {
   async function sell(tab) {
     const qty = 1 + Math.floor(chance() * 3);
     if (chance() < 0.25) tab.dieIn = 1 + Math.floor(chance() * 60);
-    const selling = tab.till.sell({ lines: latte(qty), payments: cash(55_000 * qty) }).then((r) => given.set(r.id, r), () => { failed++; });
+    const key = `cart-${++carts}`;
+    const promised = chance() < 0.4 ? await Promise.race([tab.till.reserveNumber(key).catch(() => null), tab.died]) : null;
+    if (tab.dead) return;
+    if (promised && chance() < 0.3) { await Promise.race([tab.till.releaseNumber(key).catch(() => { }), tab.died]); return; }
+    const selling = tab.till.sell({ key, lines: latte(qty), payments: cash(55_000 * qty) }).then((r) => { given.set(r.id, r); if (promised) assert.equal(r.printedNumber, promised); }, () => { failed++; });
     if (chance() < 0.5) await Promise.race([selling, tab.died]);   // or the next thing happens meanwhile
   }
 
@@ -67,6 +72,10 @@ async function day(seed) {
     },
     openShift: async (tab) => { if (tab.till.state.phase === 'no-shift') await Promise.race([tab.till.openShift({ openingCash: 0 }).catch(() => { }), tab.died]); },
     count: async (tab) => { await Promise.race([tab.till.startCounting().catch(() => { }), tab.died]); },
+    answer: async (tab) => {
+      const { unconfirmed } = tab.till.state.outbox;
+      if (unconfirmed) await Promise.race([tab.till[pick(['confirmReceipts', 'denyReceipts'])](unconfirmed.ids).catch(() => { }), tab.died]);
+    },
     goOn: async (tab) => { await Promise.race([tab.till.stopCounting().catch(() => { }), tab.died]); },
   };
   const often = ['sell', 'sell', 'sell', 'sell', 'weather', 'wait', 'wait', 'goOn', 'openShift', 'signIn', ...Object.keys(events)];
@@ -86,6 +95,11 @@ async function day(seed) {
   for (const t of [...device.tabs]) t.kill();
   await world.settle();
   const last = await (await device.open()).signIn('an', 'shop');
+  for (let i = 0; i < 5; i++) await world.advance(400_000);
+  const asked = device.records('outbox');
+  assert.ok(asked.every((r) => r.unsigned && !server.get('shop', 'PosSale', r.id)), `only what the cashier has not confirmed is left, and is nowhere else; seed ${seed}`);
+  const { unconfirmed, denied } = last.till.state.outbox;
+  await last.till.confirmReceipts([...unconfirmed?.ids ?? [], ...denied?.ids ?? []]);
   for (let i = 0; i < 5; i++) await world.advance(400_000);
 
   const say = `seed ${seed}: ${story.join(' ')}`;

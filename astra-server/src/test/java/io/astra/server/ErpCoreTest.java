@@ -249,6 +249,30 @@ class ErpCoreTest {
         }
     }
 
+    @Test
+    @TestSecurity(user = "u-accountant", roles = "/tenants/erp-later/accountant")
+    void anAccountantEntersARateBeforeItsDay() {
+        cafe("erp-later");
+        change("erp-later", "TaxCategory", "VAT8", "{\"later_rates\":[{\"first_day\":\"2031-07-01\",\"rate_percent\":12.5},{\"first_day\":\"2020-01-01\",\"rate_percent\":0}]}").statusCode(200)
+                .body("data.rate_percent", equalTo(8)).body("data.later_rates.first_day", contains("2020-01-01", "2031-07-01")).body("data.later_rates.rate_percent", contains(0, 12.5f));
+        String day = "{\"later_rates\":[{\"first_day\":\"2031-07-01\",\"rate_percent\":10},{\"first_day\":\"%s\",\"rate_percent\":%s}]}";
+        change("erp-later", "TaxCategory", "VAT8", day.formatted("2031-07-01", "5")).statusCode(422)
+                .body("details.code", contains("erp.tax.day-repeated")).body("details[0].field", equalTo("later_rates[1].first_day"));
+        for (String rate : List.of("-0.1", "100.01")) {
+            change("erp-later", "TaxCategory", "VAT8", day.formatted("2032-01-01", rate)).statusCode(422)
+                    .body("details.code", contains("erp.tax.rate-out-of-range")).body("details[0].field", equalTo("later_rates[1].rate_percent"));
+        }
+        for (String wrong : List.of("soon", "2027-1-1", "2027-02-29", "01/01/2027", "2027-01-01T00:00:00")) {
+            change("erp-later", "TaxCategory", "VAT8", day.formatted(wrong, "5")).statusCode(422)
+                    .body("details.code", contains("erp.tax.day-invalid")).body("details[0].field", equalTo("later_rates[1].first_day"));
+        }
+        change("erp-later", "TaxCategory", "VAT8", "{\"later_rates\":[{\"rate_percent\":5}]}").statusCode(422);
+        change("erp-later", "TaxCategory", "VAT8", "{\"later_rates\":[{\"first_day\":\"2031-07-01\"}]}").statusCode(422);
+        TenantContext.run("erp-later", () -> store.insert("TaxCategory", Map.of("code", "FREE", "receipt_label", "x", "treatment", "Exempt"), "fixture"));
+        change("erp-later", "TaxCategory", "FREE", "{\"later_rates\":[{\"first_day\":\"2031-07-01\",\"rate_percent\":0}]}").statusCode(422)
+                .body("details.code", contains("erp.tax.exempt-has-rate")).body("details[0].field", equalTo("later_rates"));
+    }
+
     // --- Items ---
 
     @Test
@@ -338,7 +362,7 @@ class ErpCoreTest {
     void labelsNamesAndErrorsAreInVietnamese() {
         cafe("erp-vi");
         Map.of("Company", "Công ty", "Store", "Cửa hàng", "Warehouse", "Kho", "UoM", "Đơn vị tính", "ItemGroup", "Nhóm mặt hàng", "TaxCategory", "Loại thuế",
-                "Item", "Mặt hàng", "ItemUnit", "Đơn vị quy đổi").forEach((doctype, label) ->
+                "Item", "Mặt hàng", "ItemUnit", "Đơn vị quy đổi", "TaxCategoryRate", "Thuế suất áp dụng sau").forEach((doctype, label) ->
                 in("erp-vi").header("Accept-Language", "vi").get("/api/doctype/" + doctype).then().statusCode(200).body("label", equalTo(label)));
         in("erp-vi").header("Accept-Language", "vi").get("/api/doctype/Company").then()
                 .body("fields.find { it.name == 'tax_method' }.optionLabels", equalTo(Map.of("Deduction", "Khấu trừ", "Direct", "Trực tiếp")));
