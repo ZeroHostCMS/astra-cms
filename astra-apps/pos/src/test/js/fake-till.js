@@ -35,7 +35,7 @@ export class FakeTill extends EventTarget {
 
   constructor(options = {}) {
     super();
-    this.#options = { phase: 'selling', online: true, manager: false, mine: true, storageSafe: true, sends: true, signInNeeded: false, old: false, empty: false, noBook: false, items: 0, waiting: 0, attention: 0, others: 0, unsigned: 0, denied: 0, differs: 0, clockAhead: 0, outdated: null,
+    this.#options = { phase: 'selling', online: true, manager: false, mine: true, storageSafe: true, sends: true, signInNeeded: false, old: false, empty: false, noBook: false, items: 0, waiting: 0, attention: 0, others: 0, unsigned: 0, denied: 0, differs: 0, clockAhead: 0, outdated: null, overdue: 0,
       cash: true, vietqr: true, bank: true, tenants: 1, currency: 'VND', delay: 0, sendAfter: 700, history: 0, counts: 0, fail: null, ...options };
     const o = this.#options;
     const book = o.noBook ? null : fakeBook({ items: o.items, currency: o.currency, empty: o.empty, old: o.old, fetchedAt: new Date(Date.now() - (o.old ? 30 : 0.2) * 3600e3).toISOString() });
@@ -48,7 +48,7 @@ export class FakeTill extends EventTarget {
       company: { legalName: 'Công ty TNHH Cà phê Phố Nhỏ', taxCode: '0312345678', address: '12 Nguyễn Huệ, TP. Hồ Chí Minh' },
       bank: o.bank ? { bin: '970436', account: '0071001234567', holder: 'CTY TNHH CA PHE PHO NHO' } : null,
       shift: ['selling', 'counting'].includes(o.phase) || (o.phase === 'no-shift' && !o.mine) ? { name: 'SHF-2612-00007', cashier: 'Nguyễn Thị Lan', mine: o.mine, businessDate: '2026-12-25', openedAt: opened, openingCash: 500000, counts: o.counts } : null,
-      outbox: { waiting: 0, attention: 0, others: o.others ? [{ cashier: 'hung', name: 'Phạm Văn Hùng', count: o.others }] : [], unconfirmed: null, denied: null },
+      outbox: { waiting: 0, attention: 0, overdue: o.overdue, others: o.others ? [{ cashier: 'hung', name: 'Phạm Văn Hùng', count: o.others }] : [], unconfirmed: null, denied: null },
     });
     this.#counted = o.counts;
     if (book && !o.empty) for (let i = o.history; i > 0; i--) this.#past(i);

@@ -256,6 +256,7 @@ function renderBanner() {
   const all = [problem && { id: 'problem-' + problem.code, kind: 'bad', text: app.message(problem), hide: true }, ...(quiet ? [] : [
     outbox.unconfirmed && { id: 'unsigned', kind: 'warn', text: t.unsignedNotice(outbox.unconfirmed.count, money(outbox.unconfirmed.total), state.user.name), buttons: [
       button(t.bannerDetails, { 'data-focus': 'unsigned-show', onclick: () => app.go('status') }), ...answerButtons(app, outbox.unconfirmed.ids)] },
+    outbox.overdue && { id: 'overdue', kind: 'bad', text: t.overdueText(outbox.overdue), action: t.bannerDetails, run: () => app.go('status') },
     outbox.attention && { id: 'attention', kind: 'bad', text: t.bannerAttention(outbox.attention), action: t.bannerDetails, run: () => app.go('status') },
     signInNeeded && { id: 'sign-in', kind: 'warn', text: t.bannerSignIn, action: t.signIn, run: () => app.signIn() },
     state.outdated === 'ready' && { id: 'outdated', kind: 'warn', text: t.outdatedReady, action: t.reload, run: () => location.reload() },
@@ -306,7 +307,7 @@ function changed() {
   show();
   renderHeader();
   // An unchanged banner stays as it is, or a screen reader would say it again with every sale.
-  const key = JSON.stringify([state.problem?.code, state.outbox.attention, state.outbox.unconfirmed?.ids, state.signInNeeded, state.storageSafe, Boolean(state.clockAhead), state.outdated, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
+  const key = JSON.stringify([state.problem?.code, state.outbox.attention, state.outbox.overdue, state.outbox.unconfirmed?.ids, state.signInNeeded, state.storageSafe, Boolean(state.clockAhead), state.outdated, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
   if (key !== bannerKey) renderBanner();
   bannerKey = key;
 }

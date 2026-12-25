@@ -50,11 +50,14 @@ export function receiptScreen(app, { param: id }) {
   function showUnsure() {
     const r = receipt;
     const transferred = r.payments.some((p) => p.method === 'VietQR');
-    const text = refused || r.sync === 'attention' ? (transferred ? t.returnRefusedTransfer : t.returnRefusedText) : (transferred ? t.returnHoldTransfer : t.returnHold);
+    // Refused by the server is not the same as not saved: an earlier request, whose answer was lost, may have saved it.
+    const stuck = !refused && r.sync === 'attention';
+    const [title, cash, transfer] = refused ? [t.returnRefused, t.returnRefusedText, t.returnRefusedTransfer]
+      : stuck ? [t.returnStuck, t.returnStuckText, t.returnStuckTransfer] : [t.returnUnsure, t.returnHold, t.returnHoldTransfer];
     fill(root,
       h('section', { class: 'receipt-main' },
-        h('h1', { tabindex: '-1' }, refused || r.sync === 'attention' ? t.returnRefused : t.returnUnsure),
-        note('bad', h('strong', null, text)),
+        h('h1', { tabindex: '-1' }, title),
+        note('bad', h('strong', null, transferred ? transfer : cash)),
         refused ? h('p', null, refused) : r.error ? h('p', null, app.message(r.error)) : null,
         h('div', { class: 'tags' }, h('span', { class: 'tag' }, r.printedNumber), h('span', { class: 'tag' }, icon('returned'), t.kindReturn), refused ? null : syncTag(app, r)),
         refused ? button(t.back, { kind: 'primary big', 'data-focus': 'leave', onclick: () => app.go('receipts', { replace: true }) })

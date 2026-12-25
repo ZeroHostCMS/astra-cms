@@ -42,6 +42,7 @@ export function statusScreen(app) {
         sendable && !signInNeeded ? button(t.statusSendNow, { iconName: 'send', 'data-focus': 'sync', onclick: () => app.run('sync', () => till.sync()) }) : null),
       signInNeeded ? card('lock', t.statusSignIn, 'warn', h('p', null, t.statusSignInText), button(t.signIn, { kind: 'primary', 'data-focus': 'sign-in', onclick: () => app.signIn() })) : null,
       attentionCard,
+      outbox.overdue ? card('alert', t.overdueTitle, 'bad', h('p', null, t.overdueText(outbox.overdue))) : null,
       outbox.others.length ? card('user', t.statusOthers, 'warn', h('p', null, t.statusOthersText), user?.manager ? h('p', null, t.statusOthersManager) : null,
         h('ul', { class: 'others' }, outbox.others.map(({ cashier, name, count }) => h('li', null, h('span', null, h('strong', null, name), h('span', { class: 'muted' }, t.statusWaiting(count))),
           user?.manager ? button(t.statusSendFor, { 'data-focus': 'for-' + cashier, disabled: !online, onclick: () => sendFor(cashier, name, count) }) : null)))) : null,
