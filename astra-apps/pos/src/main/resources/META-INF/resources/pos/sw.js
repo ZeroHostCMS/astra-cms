@@ -6,8 +6,10 @@
 'use strict';
 
 /** Every file of the till, `./` being index.html. A test compares the list with the folder. */
-const FILES = ['./', 'api.js', 'browser.js', 'errors.js', 'manifest.webmanifest', 'outbox.js', 'pricing.js', 'qr.js', 'receipts.js', 'session.js', 'store.js',
-  'till-texts.js', 'till.js', 'values.js', 'vietqr.js'];
+const FILES = ['./', 'api.js', 'app.js', 'apple-touch-icon.png', 'browser.js', 'cart.js', 'draft.js', 'errors.js', 'icon-192.png', 'icon-512.png',
+  'icon-maskable-512.png', 'icon.svg', 'manifest.webmanifest', 'outbox.js', 'pos.css', 'pricing.js', 'print.js', 'qr.js', 'receipts.js',
+  'screen-close.js', 'screen-options.js', 'screen-pay.js', 'screen-receipt.js', 'screen-receipts.js', 'screen-return.js', 'screen-sell.js',
+  'screen-start.js', 'screen-status.js', 'session.js', 'store.js', 'texts.js', 'till-texts.js', 'till.js', 'ui.js', 'values.js', 'vietqr.js'];
 
 const SET = 'astra-pos-files-';
 /** Which set is the newest, and which one each open page has. */

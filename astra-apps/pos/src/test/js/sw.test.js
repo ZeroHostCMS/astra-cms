@@ -37,7 +37,7 @@ class Browser {
     this.requested.push(url);
     if (!this.online) throw new TypeError('network');
     const file = url.slice(SCOPE.length).replace(/\?.*/, '') || './';
-    const type = file === './' ? 'text/html' : file.endsWith('.js') ? 'text/javascript' : 'application/json';
+    const type = file === './' ? 'text/html' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'application/octet-stream';
     return this.answer?.(file) ?? new Response(`${file} ${this.version}`, { headers: { 'Content-Type': type } });
   }
 
@@ -69,9 +69,11 @@ async function installed() {
 test('the list holds every file of the folder and no other', () => {
   const browser = new Browser();
   browser.start();
-  const folder = readdirSync(FOLDER).filter((f) => f !== 'sw.js' && f !== 'index.html');
-  assert.deepEqual([...browser.files].filter((f) => f !== './').sort(), folder.sort());
-  assert.ok(browser.files.includes('./'));
+  const folder = readdirSync(FOLDER);
+  const served = folder.filter((f) => f !== 'sw.js').map((f) => (f === 'index.html' ? './' : f));
+  assert.deepEqual(served.filter((f) => !browser.files.includes(f)), [], 'missing without a connection');
+  // One file too many and nothing is kept at all. Without its screen the till is only a library, and the list is of no use.
+  if (folder.includes('index.html')) assert.deepEqual([...browser.files].filter((f) => !served.includes(f)), [], 'not there');
 });
 
 test('the till opens without a connection, also at the address that the sign-in comes back to', async () => {

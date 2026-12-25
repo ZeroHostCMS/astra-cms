@@ -45,7 +45,8 @@
  * @property {?{status: string, number: ?string, lookup: ?string}} invoice   only from receipt(), once the server has told about it
  *
  * @typedef {Object} TillState    a frozen snapshot; a new one is made for every change
- * @property {'starting'|'signed-out'|'no-register'|'no-shift'|'selling'|'counting'} phase
+ * @property {'starting'|'signed-out'|'no-register'|'no-shift'|'selling'|'counting'} phase   `no-register` also while a user of
+ *   several tenants has not chosen one: user.tenant is then null
  * @property {boolean} online     the server answered lately; not navigator.onLine
  * @property {?{id: string, name: string, tenant: string, tenants: string[], roles: string[], manager: boolean}} user   the cashier of the
  *   open shift while signInNeeded
@@ -82,16 +83,18 @@
  * @property {(register: string) => Promise<void>} bindRegister   a manager; the others get the server's refusal
  * @property {(shift: {openingCash: number}) => Promise<void>} openShift
  * @property {(lines: CartLine[], at?: Date) => Priced} price     at once and without a connection; throws a TillError with the code of the rule that is broken
- * @property {(sale: {lines: CartLine[], payments: Payment[], buyer?: Buyer, at?: Date, cart?: string}) => Promise<Receipt>} sell
+ * @property {(sale: {lines: CartLine[], payments: Payment[], buyer?: Buyer, at?: Date, key?: string}) => Promise<Receipt>} sell
  *   resolves when the sale is stored on the device, not when it is sent. at: when price() gave the amount that the customer was
- *   told, so that no promotion ends in between. cart: a random identifier that the screen makes for each new cart; selling
+ *   told, so that no promotion ends in between. key: a random identifier that the screen makes for each new cart; selling
  *   the same one again gives the first receipt and no second sale
- * @property {(query?: {text?: string, limit?: number}) => Promise<Receipt[]>} receipts   newest first: of this device, and of the server when it can be reached; text is searched in the printed number
+ * @property {(key: string) => Promise<?Receipt>} sold            the receipt that a cart became, for a screen that comes back with it after a crash
+ * @property {(query?: {text?: string, sync?: string, limit?: number}) => Promise<Receipt[]>} receipts   newest first: of this device, and of the server when it can be reached; text is searched in the printed number;
+ *   sync: only receipts in that state
  * @property {(id: string) => Promise<Receipt>} receipt
  * @property {(back: {original: string, lines: {row: string, qty: number, restock?: boolean}[]}) => Promise<Receipt>} previewReturn   what the server would give back; saves nothing that counts
- * @property {(back: {original: string, lines: {row: string, qty: number, restock?: boolean}[], payments: Payment[]}) => Promise<Receipt>} giveBack   a manager, online. With
+ * @property {(back: {original: string, lines: {row: string, qty: number, restock?: boolean}[], payments: Payment[], key?: string}) => Promise<Receipt>} giveBack   a manager, online. With
  *   `till.return-pending` nobody knows yet whether the server has it: hand out no money until its receipt is `sent`. Calling again
- *   with the same original and lines goes on with that return and makes no second one
+ *   with the same key, or without one with the same lines, goes on with that return and makes no second one
  * @property {() => Promise<void>} startCounting                  stops selling; needs a connection and no unsent receipt of this shift;
  *   a manager may go on when all that is left needs attention
  * @property {() => Promise<void>} stopCounting                            selling goes on; a count that was saved becomes void with the next receipt
@@ -120,8 +123,8 @@ const OLD_BOOK = 24 * 3600_000;
 const CLEAN = 24 * 3600_000;
 /** What a cashier may count; the server decides, this only says what is left. */
 const COUNTS = 2;
-/** The identifiers of so many carts are remembered, far more than a double tap or a restart can be behind. */
-const CARTS = 100;
+/** The keys of so many carts are remembered, far more than a double tap or a restart can be behind. */
+const KEYS = 100;
 
 /**
  * @param {Object} [env]   what the till needs of its device, see browser.js; tests bring their own
@@ -260,7 +263,7 @@ export async function createTill(env = browser()) {
   async function load() {
     const known = book;
     const found = await store.read(async (tx) => {
-      const at = (isLive() && session.user().tenant) || ((await tx.get('meta', 'tenant')) ?? null);
+      const at = isLive() ? session.user().tenant : (await tx.get('meta', 'tenant')) ?? null;
       const latest = at && await tx.get('meta', `${at}/book`);
       return {
         at,
@@ -281,7 +284,7 @@ export async function createTill(env = browser()) {
 
   function phaseFor(user) {
     if (!started) return 'starting';
-    if (!user?.tenant) return 'signed-out';
+    if (!user?.tenants.length) return 'signed-out';
     if (!shop?.register) return 'no-register';
     if (shift && (shift.cashier.id === user.id || user.manager)) return shift.counting ? 'counting' : 'selling';
     return 'no-shift';
@@ -409,7 +412,8 @@ export async function createTill(env = browser()) {
   async function identify() {
     const me = await data('GET', '/api/iam/me');
     const last = signedInFor ?? await store.read((tx) => tx.get('meta', 'tenant'));
-    const at = (me.tenants.find((t) => t.tenant === last) ?? me.tenants[0])?.tenant;
+    // Whoever works for several says which one: a sale in the wrong shop is hard to undo.
+    const at = me.tenants.find((t) => t.tenant === last || me.tenants.length === 1)?.tenant;
     const user = { id: me.id, name: me.name || me.username || me.id, tenants: me.tenants.map((t) => t.tenant),
       memberships: me.tenants.map((t) => ({ tenant: t.tenant, roles: [...t.roles], timeZone: t.timeZone })) };
     await store.write(async (tx) => {
@@ -421,7 +425,7 @@ export async function createTill(env = browser()) {
     // Refused for what this user was not allowed to do then: their roles may have been corrected since.
     await outbox.revive((r) => r.cashier === user.id && /^(permission|tenant)\./.test(r.error?.code ?? ''));
     refreshedAt = -Infinity;
-    if (!at) problem = fail('till.no-tenant');
+    if (!me.tenants.length) problem = fail('till.no-tenant');
     await changed();
   }
 
@@ -584,8 +588,8 @@ export async function createTill(env = browser()) {
   });
 
   offer('chooseTenant', (at) => inTurn(async () => {
-    const user = requireUser();
-    if (!user.tenants.includes(at)) throw fail('till.no-tenant');
+    if (!isLive()) throw new SignInNeeded();
+    if (!session.user().tenants.includes(at)) throw fail('till.no-tenant');
     session.setUser(member(session.user(), at));
     await store.write((tx) => tx.put('meta', 'tenant', at));
     previewed = null;
@@ -652,7 +656,7 @@ export async function createTill(env = browser()) {
 
   offer('sell', async (sale) => {
     // Copies, because the screen may go on with its own while this waits for the store.
-    const { lines, payments, buyer, cart } = structuredClone(sale);
+    const { lines, payments, buyer, key } = structuredClone(sale);
     const user = who();
     const mine = shift;
     const used = book;
@@ -667,16 +671,14 @@ export async function createTill(env = browser()) {
     }
     const id = uuidV7(now(), random);
     const stored = await store.write(async (tx) => {
-      const carts = (await tx.get('meta', `${mine.tenant}/carts`)) ?? [];
-      const sold = cart && carts.find((c) => c.cart === cart);
-      const earlier = sold && ((await tx.get('outbox', sold.id)) ?? (await tx.get('sent', sold.id)));
+      const earlier = await madeWith(tx, key);
       if (earlier) return earlier;
       const open = await tx.get('meta', shiftKey(mine.tenant));   // another tab may have closed it, or be counting
       if (open?.name !== mine.name || open.counting) throw fail('till.wrong-phase');
       const counter = await nextCounter(tx, open);
       const { body, receipt } = saleOf({ id, number: receiptNumber(open.register, open.businessDate, counter), shift: open, at, offset,
         book: { ...used.content, version: used.version }, lines, priced: amounts, payments, buyer });
-      if (cart) await tx.put('meta', `${mine.tenant}/carts`, [{ cart, id }, ...carts].slice(0, CARTS));
+      await remember(tx, key, id);
       return outbox.add(tx, { ...recordOf(open, open.cashier, id, counter), body: JSON.stringify(body), receipt });
     });
     // From here on the sale is there, whatever happens to this tab.
@@ -690,6 +692,21 @@ export async function createTill(env = browser()) {
     await changed();
     return shownReceipt(sent ?? left ?? stored);
   });
+
+  offer('sold', async (key) => {
+    const record = await store.read((tx) => madeWith(tx, key));
+    return record ? shownReceipt(record) : null;
+  });
+
+  /** The receipt that was made with a key of the screen, wherever it is by now. */
+  async function madeWith(tx, key) {
+    const id = key && ((await tx.get('meta', 'keys')) ?? []).find((k) => k.key === key)?.id;
+    return id ? (await tx.get('outbox', id)) ?? (await tx.get('sent', id)) : undefined;
+  }
+
+  async function remember(tx, key, id) {
+    if (key) await tx.put('meta', 'keys', [{ key, id }, ...((await tx.get('meta', 'keys')) ?? []).filter((k) => k.key !== key)].slice(0, KEYS));
+  }
 
   const whereIs = (id) => store.read(async (tx) => ({ sent: await tx.get('sent', id), left: await tx.get('outbox', id) }));
 
@@ -708,11 +725,11 @@ export async function createTill(env = browser()) {
   /** Whether to try the server at all: without a connection the screen should not have to wait for a timeout. */
   const reachable = () => online && isLive() && book !== null && shop !== null;
 
-  offer('receipts', async ({ text = '', limit = 50 } = {}) => {
+  offer('receipts', async ({ text = '', sync, limit = 50 } = {}) => {
     const typed = text.trim().toUpperCase();
     const stored = await store.read(async (tx) => [...await tx.all('outbox'), ...await tx.all('sent')]);
     const found = new Map(stored.filter((r) => r.tenant === tenant && r.receipt.printedNumber.includes(typed)).map((r) => [r.id, shownReceipt(r)]));
-    if (reachable()) {
+    if (reachable() && (!sync || sync === 'sent')) {
       const filters = { docstatus: 1, limit: Math.min(limit, 200) };
       // The server finds whole numbers only: the last digits of a paper are completed for the open shift.
       if (typed) filters.printed_number = shift && /^\d{1,9}$/.test(typed) ? receiptNumber(shift.register, shift.businessDate, Number(typed)) : typed;
@@ -723,7 +740,7 @@ export async function createTill(env = browser()) {
         if (!(e instanceof Unreachable || e instanceof SignInNeeded || e instanceof Refused)) throw e;   // the device's own are still worth showing
       }
     }
-    return [...found.values()].sort((a, b) => Date.parse(b.time) - Date.parse(a.time) || (a.id < b.id ? 1 : -1)).slice(0, limit);
+    return [...found.values()].filter((r) => !sync || r.sync === sync).sort((a, b) => Date.parse(b.time) - Date.parse(a.time) || (a.id < b.id ? 1 : -1)).slice(0, limit);
   });
 
   offer('receipt', async (id) => {
@@ -784,8 +801,10 @@ export async function createTill(env = browser()) {
   offer('giveBack', (back) => inTurn(async () => {
     const { user, open } = returning();
     const what = JSON.stringify(back.lines.map((l) => [l.row, l.qty, l.restock ?? null]));
-    const pending = (await store.read((tx) => tx.all('outbox'))).find((r) => r.original === back.original && r.cashier === user.id);
-    if (pending && pending.what !== what) throw fail('till.return-pending');
+    const { made, pending } = await store.read(async (tx) => ({ made: await madeWith(tx, back.key),
+      pending: (await tx.all('outbox')).find((r) => r.original === back.original && r.cashier === user.id) }));
+    if (made?.sentAt !== undefined) return shownReceipt(made);
+    if (pending && (back.key ? made?.id !== pending.id : pending.what !== what)) throw fail('till.return-pending');
     const id = pending?.id ?? uuidV7(now(), random);
     if (pending) {
       await outbox.revive((r) => r.id === id);
@@ -797,6 +816,7 @@ export async function createTill(env = browser()) {
         if (still?.name !== open.name || still.counting) throw fail('till.wrong-phase');
         const counter = await nextCounter(tx, still);
         const number = receiptNumber(still.register, still.businessDate, counter);
+        await remember(tx, back.key, id);
         await outbox.add(tx, { ...recordOf(still, user, id, counter), original: back.original, what,
           body: JSON.stringify({ ...withPayments(body, back.payments, still.currency), receipt_id: id, receipt_number: number }),
           receipt: { ...receipt, id, printedNumber: number, cashier: user.name, payments: back.payments.map((p) => ({ ...p, change: 0 })) } });

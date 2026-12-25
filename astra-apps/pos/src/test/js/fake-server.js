@@ -9,7 +9,7 @@ export const BOOK = { rules: 1, currency: 'VND', tax_method: 'Deduction',
   promotions: [{ name: 'HAPPY', title: 'Giờ vàng', priority: 1, kind: 'PercentOff', percent: '50', items: ['BREAD'], first: '2026-01-01', from: '14:00', until: '16:00' }] };
 
 const USERS = {
-  an: { id: 'u-an', name: 'An', tenants: { shop: ['cashier'], other: ['cashier'] } },
+  an: { id: 'u-an', name: 'An', tenants: { other: ['cashier'], shop: ['cashier'] } },
   binh: { id: 'u-binh', name: 'Bình', tenants: { shop: ['cashier'] } },
   mai: { id: 'u-mai', name: 'Mai', tenants: { shop: ['store-manager'] } },
   nobody: { id: 'u-nobody', name: 'Nobody', tenants: {} },

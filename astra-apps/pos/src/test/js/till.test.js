@@ -11,7 +11,7 @@ test('a manager binds the device, a cashier signs in, opens a shift and sells', 
   const { world, tab, server } = await sellingWorld();
   const { state } = tab.till;
   assert.equal(state.phase, 'selling');
-  assert.deepEqual(state.user, { id: 'u-an', name: 'An', tenant: 'shop', tenants: ['shop', 'other'], roles: ['cashier'], manager: false });
+  assert.deepEqual(state.user, { id: 'u-an', name: 'An', tenant: 'shop', tenants: ['other', 'shop'], roles: ['cashier'], manager: false });
   assert.deepEqual(state.bank, { bin: '970436', account: '123', holder: 'CONG TY' });
   assert.equal(state.book.items.length, 2);
   const receipt = await tab.till.sell(oneLatte());
@@ -96,13 +96,16 @@ test('two tabs never give out one number', async () => {
 
 test('the same cart is sold once', async () => {
   const { world, tab, server } = await sellingWorld();
-  const sale = { ...oneLatte(), cart: 'c-1' };
+  const sale = { ...oneLatte(), key: 'c-1' };
   const [a, b] = await Promise.all([tab.till.sell(sale), tab.till.sell(sale)]);
   assert.equal(a.id, b.id);
   await world.settle();
   const again = await (await tab.reload()).till.sell(sale);
   assert.equal(again.id, a.id);
   assert.equal(server.receipts().length, 1);
+  const [last] = world.device.tabs;
+  assert.equal((await last.till.sold('c-1')).id, a.id);
+  assert.equal(await last.till.sold('c-2'), null);
 });
 
 test('one refused sale needs attention and does not hold up the others', async () => {
@@ -299,7 +302,7 @@ test('a device that lost its data in the shift finds a free number before anythi
   server.put('shop', 'PosSale', 'r', { kind: 'Return', shift: shift.name, register: 'K1', business_date: '2026-12-25', printed_number: 'K1-261225-0002', receipt_number: 'K1-261225-0002', lines: [], payments: [], total: 0 }, 'u-mai', 1);
   tab.kill();
   for (const store of Object.values(device.data)) store.clear();
-  let next = await (await device.open()).signIn('an');
+  let next = await (await device.open()).signIn('an', 'shop');
   // The register is bound to what the device is called now, by a manager elsewhere.
   server.get('shop', 'PosRegister', 'K1').data.device = device.data.meta.get('device');
   await next.till.sync();
@@ -373,19 +376,20 @@ test('a return is confirmed or pending, and never made twice', async () => {
   await assert.rejects(tab.till.giveBack({ original: sold.id, lines: [], payments: [] }), code('pos.return.not-allowed'));
   const manager = await tab.signIn('mai');
   assert.equal(manager.till.state.phase, 'selling');
-  const back = { original: sold.id, lines: [{ row: 'r2', qty: 1 }] };
+  const back = { original: sold.id, lines: [{ row: 'r2', qty: 1 }], key: 'k-1' };
   const preview = await manager.till.previewReturn(back);
   assert.equal(preview.total, 55_000);
   assert.equal(server.receipts().length, 1);
   server.fault = (r) => (r.query.get('submit') ? 'lost' : null);
   await assert.rejects(manager.till.giveBack({ ...back, payments: cash(55_000) }), code('till.return-pending'));
-  await assert.rejects(manager.till.giveBack({ ...back, lines: [{ row: 'r2', qty: 2 }], payments: cash(110_000) }), code('till.return-pending'));
+  await assert.rejects(manager.till.giveBack({ ...back, key: 'k-2', payments: cash(55_000) }), code('till.return-pending'));
   server.fault = () => null;
   const receipt = await manager.till.giveBack({ ...back, payments: cash(55_000) });
   assert.deepEqual([receipt.kind, receipt.sync, receipt.total], ['Return', 'sent', 55_000]);
+  assert.equal((await manager.till.giveBack({ ...back, payments: cash(55_000) })).id, receipt.id, 'and pressing again changes nothing');
   assert.equal(server.receipts().length, 2);
   await assert.rejects(manager.till.giveBack({ original: sold.id, lines: [{ row: 'r2', qty: 2 }], payments: cash(110_000) }), code('pos.return.too-many-pieces'));
-  await assert.rejects(manager.till.giveBack({ ...back, payments: cash(54_000) }), code('pos.payment.total-differs'));
+  await assert.rejects(manager.till.giveBack({ ...back, key: 'k-3', payments: cash(54_000) }), code('pos.payment.total-differs'));
   assert.equal(manager.till.state.outbox.attention, 0, 'a refused return leaves nothing behind');
 });
 
@@ -465,6 +469,31 @@ test('a state is never changed, only replaced, and the book stays the same objec
   await world.settle();
   assert.ok(changes > 0 && tab.till.state !== before && Object.isFrozen(before.outbox));
   assert.equal(tab.till.state.book, before.book);
+});
+
+test('whoever works in several shops says which one, and is asked once', async () => {
+  const world = new World();
+  let tab = await (await world.device.open()).signIn('an');
+  assert.deepEqual([tab.till.state.phase, tab.till.state.user.tenant, tab.till.state.user.tenants], ['no-register', null, ['other', 'shop']]);
+  await tab.till.chooseTenant('shop');
+  assert.equal(tab.till.state.user.tenant, 'shop');
+  tab.session.clear();
+  tab = await (await tab.reload()).signIn('an');
+  assert.equal(tab.till.state.user.tenant, 'shop');
+});
+
+test('sales of one shop are sent while the cashier works in another', async () => {
+  const { world, tab, server } = await sellingWorld();
+  server.fault = () => 'down';
+  await tab.till.sell(oneLatte());
+  await world.settle();
+  server.fault = (r) => (r.path === '/api/doc/PosSale' ? 'down' : null);
+  await world.advance(120_000);
+  await tab.till.chooseTenant('other');
+  assert.equal(tab.till.state.outbox.waiting, 1);
+  server.fault = () => null;
+  await world.advance(120_000);
+  assert.deepEqual([server.receipts('shop').length, server.receipts('other').length], [1, 0]);
 });
 
 test('a user without a shop is told so', async () => {
