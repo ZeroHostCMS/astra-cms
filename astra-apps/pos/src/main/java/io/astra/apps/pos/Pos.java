@@ -4,6 +4,9 @@ import io.astra.spi.security.Caller;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 
 /** Names and values that the documents of the point of sale share. */
@@ -34,6 +37,9 @@ final class Pos {
     static boolean blank(Object v) { return v == null || v.toString().isBlank(); }
 
     static boolean yes(Object v) { return v != null && "true".equals(v.toString()); }
+
+    /** How a Datetime field keeps a moment. */
+    static String text(ZonedDateTime moment) { return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(moment.truncatedTo(ChronoUnit.SECONDS)); }
 
     /** Whether a master is in use: anything but an explicit no. */
     static boolean active(Object v) { return v == null || !"false".equals(v.toString()); }

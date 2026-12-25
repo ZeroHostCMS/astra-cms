@@ -1,0 +1,110 @@
+package io.astra.spi.integration;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+/**
+ * Tier 1 extension point (slot {@code einvoice.retail}): turns the receipts of a shop into electronic invoices with one
+ * country's service. Each country is its own plugin. It says nothing about whether an invoice satisfies the law there.
+ *
+ * <p><b>One receipt, one invoice.</b> The platform cannot know how a call ended that timed out or whose pod died, so it
+ * asks again, perhaps from another pod and with a newer version of the plugin. {@link #issue} and {@link #correct} must
+ * therefore answer a repeat, recognised by {@link Receipt#id}, with the invoice that the first call made. A plugin whose
+ * service does not promise that looks the receipt up at the service before it issues; remembering it in memory is not
+ * enough. Before a release may serve, the slot tries this with {@link Receipt#trial} receipts and refuses a plugin that
+ * answers a repeat with another invoice.
+ *
+ * <p><b>Refusing.</b> An {@link io.astra.spi.i18n.InvalidArgumentException} says that no invoice exists for the receipt
+ * and that asking again is useless until something is corrected; its message is shown to the store manager, so it should
+ * not repeat personal data of the buyer. The corrected receipt comes with the same id. Every other exception means that
+ * nobody knows, and the platform asks again later.
+ *
+ * <p>All amounts are whole numbers in the currency's smallest unit (a dong, a cent), above zero for sales and returns
+ * alike, include VAT, and are those of the receipt. They are to be passed on and not calculated again.
+ */
+public interface RetailInvoiceProvider {
+
+    /** ISO 3166-1 alpha-2 country code, for example {@code VN}. */
+    String country();
+
+    /** The invoice for a sale. */
+    Invoice issue(Receipt sale);
+
+    /**
+     * What a return does to the invoice of the sale. Called only after the original's invoice, and those of all earlier
+     * returns of the same sale, were {@link Status#ISSUED}.
+     *
+     * @param givenBack the lines and amounts that this return gives back, not what is left of the sale
+     */
+    Invoice correct(Receipt givenBack, Original original);
+
+    /** How the seller pays VAT. With {@code DIRECT} it is a tax on revenue, and no line has a rate or an amount of it. */
+    enum TaxMethod { DEDUCTION, DIRECT }
+
+    /**
+     * A sale or a return.
+     *
+     * @param id       UUID that names the receipt for good; the key that makes a repeat recognisable
+     * @param number   as printed for the customer; two receipts may have the same one when one of them arrived late
+     * @param register the till
+     * @param buyer    null when the customer did not ask for an invoice in their name
+     * @param currency ISO 4217 code of all amounts
+     * @param discount already taken off the lines
+     * @param tax      VAT contained in {@code total}
+     * @param trial    whether this only tries the plugin out: nothing that counts as an invoice may come of it, for example
+     *                 because it goes to the service's test environment. It is answered at once, with {@link Status#ISSUED}
+     */
+    record Receipt(String id, String number, OffsetDateTime time, Seller seller, Store store, String register, Buyer buyer, String currency,
+                   TaxMethod taxMethod, List<Line> lines, long discount, long total, long tax, List<Payment> payments, boolean trial) {
+        public Receipt {
+            lines = List.copyOf(lines);
+            payments = List.copyOf(payments);
+        }
+    }
+
+    record Seller(String name, String taxCode, String address) { }
+
+    record Store(String code, String name, String address) { }
+
+    /** What the customer said about themselves; each value may be null. */
+    record Buyer(String name, String taxCode, String address, String email) { }
+
+    /**
+     * @param quantity  may have decimals, such as 0.35 of a kilogram
+     * @param unit      name of the unit; may be null
+     * @param unitPrice of one unit with its options, before the discount
+     * @param net       what was paid for the line: price times quantity, less the discount, VAT included
+     * @param taxRate   in per cent; null when the line is exempt, and always with {@link TaxMethod#DIRECT}. Zero is a rate
+     * @param tax       VAT contained in {@code net}
+     */
+    record Line(String item, String description, BigDecimal quantity, String unit, long unitPrice, long discount, long net, BigDecimal taxRate, long tax) { }
+
+    /** @param method {@code Cash} or {@code VietQR} */
+    record Payment(String method, long amount) { }
+
+    /**
+     * The sale that a return belongs to.
+     *
+     * @param receipt    {@link Receipt#id} of the sale
+     * @param number     {@link Receipt#number} of the sale
+     * @param invoice    as the provider answered it
+     * @param correction 1 for the first return of the sale, 2 for the next
+     */
+    record Original(String receipt, String number, Invoice invoice, int correction) { }
+
+    enum Status {
+        ISSUED,
+        /** The service has the receipt and is not done with it. The platform asks again later, with the same call. */
+        PROCESSING
+    }
+
+    /**
+     * @param series        the series that {@code number} counts in; null where there is none
+     * @param number        required once it is issued
+     * @param authorityCode given by the tax authority; null where there is none
+     * @param lookupCode    with which the customer finds the invoice; may be null
+     * @param issuedAt      required once it is issued
+     */
+    record Invoice(Status status, String series, String number, String authorityCode, String lookupCode, OffsetDateTime issuedAt) { }
+}
