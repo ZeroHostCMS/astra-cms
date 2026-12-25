@@ -15,6 +15,12 @@ const LONG = 3600_000;
 /** After so many receipts in a row without an answer a round ends, because each may take as long as a timeout. */
 const SILENT = 3;
 const SILENT_NOW = 10;
+/** So many receipts in a row for which the server does not even answer the question where they are, when somebody waits for the round. */
+const DOWN_NOW = 2;
+/** When it may as well be the server, a receipt pauses no longer than this, so that all go on soon after it is back. */
+const SHORT = 30_000;
+/** Refusals of the rules for receipts. They come after the server has looked for the receipt, so it did not have it. */
+const BY_THE_RULES = /^(pos|doctype)\./;
 
 /** The server may already have the receipt; only looking for it can tell. */
 const MAYBE_THERE = ['doc.idempotency.conflict', 'doc.already-exists', 'pos.sale.already-submitted'];
@@ -38,6 +44,8 @@ const ONLY_NOW = ['doc.concurrent-modification', 'doc.idempotency.busy', 'pos.sa
  * @property {'waiting'|'attention'} state
  * @property {boolean} [trying]   needs attention, because the server takes others and not this one, and is still sent again and
  *                                again: nobody knows whether it arrived. Without it, attention means that the server refused it
+ * @property {boolean} [tried]    a return that was sent before, and what the server said is not known. Later refusals can then come from
+ *                                something that never looked whether it has it
  * @property {?Object} [onServer] what the server has under this identifier, when that is something else
  * @property {null|'asked'|'denied'} unsigned   made while nobody was signed in: the cashier has not said yet whether it is theirs, or has
  *                                said that it is not. Until they say yes, only a manager sends it for them
@@ -80,6 +88,10 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
    */
   async function strike(record, atLeast) {
     pause(record.id, atLeast);
+    await count(record);
+  }
+
+  async function count(record) {
     const p = pauses.get(record.id);
     p.strikes = (p.strikes ?? 0) + 1;
     p.first ??= { at: elapsed(), decided };
@@ -111,15 +123,18 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
       const wanted = records.filter((r) => r.cashier === cashier && (!how.only || r.id === how.only) && (!how.tenant || r.tenant === how.tenant)
         && isOpen(r, how.again) && (how.vouched || !r.unsigned)).sort((a, b) => strikes(a) - strikes(b) || a.seq - b.seq);
       let silent = 0;
+      let down = 0;
       for (const { id } of wanted) {
         if (!how.now && (pauses.get(id)?.until ?? 0) > elapsed()) continue;
         try {
           await send(id, how.again);
-          silent = 0;
+          silent = down = 0;
         } catch (e) {
           if (e instanceof StorageFailed) return { sends: true, reached: true };   // what was sent will be sent again
-          if (e instanceof SignInNeeded || (e instanceof Unreachable && !await isOnlyThis(id))) return { sends: true, reached: false };
+          if (e instanceof SignInNeeded) return { sends: true, reached: false };
           if (!(e instanceof Unreachable)) throw e;
+          if (await isOnlyThis(id)) down = 0;
+          else if (++down >= (how.now ? DOWN_NOW : 1)) return { sends: true, reached: false };   // the next round begins with another one
           if (++silent >= (how.now ? SILENT_NOW : SILENT)) break;
         }
       }
@@ -137,24 +152,34 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
 
   /** After a request without an answer: whether the server answers when it is asked for the same receipt. */
   async function isOnlyThis(id) {
+    let record;
     try {
-      const record = await store.read((tx) => tx.get('outbox', id));
+      record = await store.read((tx) => tx.get('outbox', id));
       if (!record) return true;
       const there = await ask(record, 'GET', `/api/doc/PosSale/${id}`);
       // Asking is enough when only the answer was lost.
       if (there.ok && has(record, there.data) && rules.same(record, there.data.data)) await settle(id, there.data);
-      else if (there.status >= 500) return false;
+      else if (there.status >= 500) throw new Unreachable();
       else await strike(record);
       return true;
     } catch (e) {
-      if (e instanceof Unreachable || e instanceof SignInNeeded || e instanceof StorageFailed) return false;
-      throw e;
+      if (e instanceof Unreachable) {
+        pause(id);
+        await count(record);
+        const p = pauses.get(id);
+        if (p.first.decided === decided) p.until = Math.min(p.until, elapsed() + SHORT);
+      } else if (!(e instanceof SignInNeeded || e instanceof StorageFailed)) throw e;
+      return false;
     }
   }
 
   async function send(id, again) {
     let record = await store.read((tx) => tx.get('outbox', id));
     for (let numbers = 0; record && isOpen(record, again);) {
+      const { tried } = record;
+      // Stored before it is sent: the tab may die before the answer.
+      if (record.receipt.kind === 'Return' && !tried) record = await note(record.id, { tried: true });
+      if (!record) return;
       const answer = await ask(record, 'POST', '/api/doc/PosSale?submit=true', { body: record.lateBody ?? record.body, headers: { 'Idempotency-Key': record.id } });
       if (answer.ok && has(record, answer.data)) return settle(record.id, answer.data);
       if (answer.codes.includes('pos.shift.closed') && record.lateBody === null && record.receipt.kind === 'Sale') {
@@ -172,13 +197,35 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
         // That name may hold something else, sent by somebody else: the receipt then exists only here, and stays.
         if (there.ok && has(record, there.data) && rules.same(record, there.data.data)) return settle(record.id, there.data);
         if (there.status >= 500) return pause(record.id, there.retryAfter);
+        if (record.receipt.kind === 'Return') return doubt(record.id, answer);
         return refuse(record.id, answer, there.ok && there.data?.docstatus === 1 ? rules.shown(record, there.data) : null);
       }
       if (answer.status === 408 || answer.status === 429 || ONLY_NOW.includes(answer.code)) return pause(record.id, answer.retryAfter);
       const explained = !answer.ok && answer.status < 500 && answer.code !== null;
-      return explained ? refuse(record.id, answer) : strike(record, answer.retryAfter);
+      if (!explained) return strike(record, answer.retryAfter);
+      if (tried) {
+        const there = await ask(record, 'GET', `/api/doc/PosSale/${record.id}`);
+        if (there.ok && has(record, there.data) && rules.same(record, there.data.data)) return settle(record.id, there.data);
+        if (there.status !== 404 || !BY_THE_RULES.test(answer.code)) return doubt(record.id, answer);
+      }
+      return refuse(record.id, answer);
     }
   }
+
+  /**
+   * Refused now, but an earlier request may have saved this return. Until that is known it stays, keeps others from giving
+   * back the same goods, and is sent again.
+   */
+  async function doubt(id, answer) {
+    await change(id, (r) => ({ ...r, state: 'attention', trying: true, error: { code: answer.code, params: answer.params, message: answer.message } }));
+    pause(id, answer.retryAfter);
+  }
+
+  const note = (id, what) => store.write(async (tx) => {
+    const record = await tx.get('outbox', id);
+    if (record) await tx.put('outbox', id, { ...record, ...what });
+    return record && { ...record, ...what };
+  });
 
   /** Whether the server's document is this receipt, and counts. */
   function has(record, doc) {
@@ -213,7 +260,7 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
   }
 
   async function refuse(id, answer, onServer = null) {
-    await change(id, (r) => ({ ...r, state: 'attention', trying: false, onServer, error: { code: answer.code, params: answer.params, message: answer.message } }));
+    await change(id, (r) => ({ ...r, state: 'attention', trying: false, tried: false, onServer, error: { code: answer.code, params: answer.params, message: answer.message } }));
     pauses.delete(id);
     decided++;
   }
