@@ -593,23 +593,27 @@ public class DocumentStore implements DocumentService {
     }
 
     /**
-     * In a month-partitioned table the unique key also holds {@code created_at}, so PostgreSQL only rejects a
-     * duplicate name within one month. A name chosen by the caller (field naming, amendment) is checked across
-     * months here, under a transaction-scoped advisory lock on the name so two concurrent creations cannot both
-     * pass. Series and random names are unique by construction and skip this.
+     * In a month-partitioned table the unique key also holds {@code created_at}, so PostgreSQL does not reject a
+     * duplicate name. A name chosen by the caller (field naming, amendment) is checked across months here, under a
+     * transaction-scoped advisory lock on the name so two concurrent creations cannot both pass. Series and random
+     * names are unique by construction and skip this.
+     *
+     * <p>The lock and the look are two statements: one statement sees the data as it was before it waited, and would
+     * miss the document whose creation it waited for.
      */
     private static void requireUniqueAcrossMonths(Connection conn, String table, Document doc) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT pg_advisory_xact_lock(hashtextextended(? || '/' || ? || '/' || ?, 0)), "
-                        + "EXISTS (SELECT 1 FROM " + table + " WHERE doctype = ? AND name = ?)")) {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT pg_advisory_xact_lock(hashtextextended(? || '/' || ? || '/' || ?, 0))")) {
             ps.setString(1, TenantContext.require());
             ps.setString(2, doc.doctype());
             ps.setString(3, doc.name());
-            ps.setString(4, doc.doctype());
-            ps.setString(5, doc.name());
+            ps.execute();
+        }
+        try (PreparedStatement ps = conn.prepareStatement("SELECT EXISTS (SELECT 1 FROM " + table + " WHERE doctype = ? AND name = ?)")) {
+            ps.setString(1, doc.doctype());
+            ps.setString(2, doc.name());
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
-                if (rs.getBoolean(2)) throw DocValidationException.of("doc.already-exists", "doctype", doc.doctype(), "name", doc.name());
+                if (rs.getBoolean(1)) throw DocValidationException.of("doc.already-exists", "doctype", doc.doctype(), "name", doc.name());
             }
         }
     }
