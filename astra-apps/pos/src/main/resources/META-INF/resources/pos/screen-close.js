@@ -32,7 +32,7 @@ export function closeScreen(app) {
       cart ? note('warn', t.closeCartOpen(cart)) : null,
       !online ? note('warn', t.closeOffline) : null,
       unsent ? note('warn', t.closeUnsent(unsent), ' ', button(t.closeGoStatus, { 'data-focus': 'unsent', onclick: () => app.go('status') })) : null,
-      button(t.closeStart, { kind: 'primary big', 'data-focus': 'start', disabled: !online || unsent > 0, onclick: () => app.run('start-count', async () => { message = null; await till.startCounting(); }, (text) => { message = text; show(); }) }));
+      button(t.closeStart, { kind: 'primary big', 'data-focus': 'start', disabled: !online, onclick: () => app.run('start-count', async () => { message = null; await till.startCounting(); }, (text) => { message = text; show(); }) }));
   }
 
   let field = null;
@@ -74,7 +74,11 @@ export function closeScreen(app) {
       goOn());
   }
 
-  const goOn = () => h('div', { class: 'go-on' }, button(t.closeBack, { kind: 'quiet', iconName: 'back', 'data-focus': 'go-on', onclick: () => { till.stopCounting(); app.go(''); } }), h('p', { class: 'hint' }, t.closeBackText));
+  const goBack = () => app.run('stop-count', async () => {
+    if (app.state.phase === 'counting') await till.stopCounting();
+    app.go('');
+  });
+  const goOn = () => h('div', { class: 'go-on' }, button(t.closeBack, { kind: 'quiet', iconName: 'back', 'data-focus': 'go-on', onclick: goBack }), h('p', { class: 'hint' }, t.closeBackText));
 
   function close() {
     return app.run('close', async () => {
@@ -102,7 +106,7 @@ export function closeScreen(app) {
   }
 
   show();
-  return { title: t.closeTitle, element: root, update: () => show(), back: () => { if (app.state.phase === 'counting') till.stopCounting(); app.go(''); } };
+  return { title: t.closeTitle, element: root, update: () => show(), back: goBack };
 }
 
 /** The result, in figures that a cashier can write into the cash book. */

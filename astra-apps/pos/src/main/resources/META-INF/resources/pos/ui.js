@@ -19,9 +19,14 @@ function add(node, children) {
   }
 }
 
+// A node that is used again leaves the page, and loses the focus, while the new content is still being put together.
+let focused = null;
+document.addEventListener('focusin', (e) => { focused = e.target; });
+
 /** Replaces the content of a node. The focus stays on the element with the same `data-focus`, so keyboards keep their place. */
 export function fill(container, ...children) {
-  const active = container.contains(document.activeElement) ? document.activeElement : null;
+  const active = container.contains(document.activeElement) ? document.activeElement
+    : document.activeElement === document.body && focused && !focused.isConnected ? focused : null;
   const key = active?.closest('[data-focus]')?.dataset.focus;
   const fresh = document.createDocumentFragment();
   add(fresh, children);
@@ -205,6 +210,8 @@ export function guardDoubleTaps(root) {
   root.addEventListener('click', (e) => {
     const now = performance.now();
     const byKey = e.detail === 0;
+    // Choosing with the arrow keys clicks as well, and so does a label for its box; neither can press the wrong button.
+    if (byKey && e.target.closest('input, label')) return;
     const near = last && (byKey ? last.byKey : !last.byKey && Math.hypot(e.clientX - last.x, e.clientY - last.y) < SAME_PLACE);
     if (near && now - changedAt < SETTLE && now - last.at < SETTLE * 2) {
       e.preventDefault();

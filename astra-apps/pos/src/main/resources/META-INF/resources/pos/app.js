@@ -108,7 +108,8 @@ const SCREENS = {
 
 function wanted() {
   const [, name = '', param = ''] = location.hash.split('/');
-  const { phase, user } = app.state;
+  const { state } = app;
+  const { phase, user } = state;
   if (phase === 'starting') return { name: 'starting' };
   if (name === 'status') return { name: 'status' };
   if (phase === 'signed-out') return { name: 'signIn' };
@@ -117,7 +118,7 @@ function wanted() {
   if (phase === 'no-register' || (name === 'registers' && phase === 'no-shift')) return { name: 'registers' };
   if (name === 'receipts') return { name: 'receipts' };
   if (name === 'receipt' && param) return { name: 'receipt', param: decodeURIComponent(param) };
-  if (phase === 'no-shift') return { name: app.closed ? 'closed' : 'open' };
+  if (phase === 'no-shift') return { name: app.closed ? 'closed' : state.shift ? 'sell' : 'open' };
   if (phase === 'counting' || name === 'close') return { name: 'close' };
   if (name === 'return' && param) return { name: 'return', param: decodeURIComponent(param) };
   if (name === 'pay' && app.sellsHere && app.draft.lines.length) return { name: 'pay' };
@@ -127,8 +128,11 @@ function wanted() {
 function show(force = false) {
   const next = wanted();
   if (!force && current?.name === next.name && current.param === next.param) {
-    if (current.view !== next.view) viewChanged();
-    current.view = next.view;
+    if (current.view !== next.view) {
+      current.view = next.view;
+      viewChanged();
+      renderHeader();
+    }
     current.screen.update?.(next);
     return;
   }
@@ -167,7 +171,8 @@ function connection() {
 
 function renderHeader() {
   const { t, state } = app;
-  const inner = current && !ROOTS.has(current.name);
+  // Before there is a register, no other screen could be behind the back button.
+  const inner = current && !ROOTS.has(current.name) && !(state.phase === 'no-register' && current.name !== 'status');
   if (state.phase === 'starting') return fill(element('header'));
   const { kind, picture, text } = connection();
   fill(element('header'),
@@ -177,7 +182,7 @@ function renderHeader() {
     h('img', { class: 'mark' + (inner ? ' wide-only' : ''), src: 'icon.svg', alt: '', width: 32, height: 32 }),
     h('div', { class: 'where' },
       h('strong', null, state.register?.title ?? t.appName),
-      h('span', null, state.shift?.cashier ?? state.user?.name ?? '')),
+      h('span', null, (app.sellsHere && state.shift?.cashier) || (state.user?.name ?? ''))),
     h('button', { type: 'button', class: 'chip ' + kind, 'data-focus': 'status', 'aria-label': `${text}. ${t.statusOpen}`, onclick: () => app.go('status') }, icon(picture), h('span', null, text)),
     iconButton('menu', t.menu, { 'data-focus': 'menu', onclick: openMenu }));
   return undefined;
@@ -225,14 +230,14 @@ function setLanguage(language) {
 
 function renderBanner() {
   const { t, state } = app;
-  const { signInNeeded, storageSafe, book, outbox } = state;
+  const { signInNeeded, storageSafe, book, outbox, problem } = state;
   const quiet = state.phase === 'starting' || state.phase === 'signed-out' || current?.name === 'status';
-  const all = quiet ? [] : [
+  const all = [problem && { id: 'problem-' + problem.code, kind: 'bad', text: app.message(problem), hide: true }, ...(quiet ? [] : [
     outbox.attention && { id: 'attention', kind: 'bad', text: t.bannerAttention(outbox.attention), action: t.bannerDetails, run: () => app.go('status') },
     signInNeeded && { id: 'sign-in', kind: 'warn', text: t.bannerSignIn, action: t.signIn, run: () => app.signIn() },
     book?.old && { id: 'prices', kind: 'warn', text: t.bannerOldPrices(dateTime(book.fetchedAt)), hide: true },
     !storageSafe && { id: 'storage', kind: 'warn', text: t.bannerStorage, action: t.bannerDetails, run: () => app.go('status'), hide: true },
-  ].filter((b) => b && !hidden.has(b.id));
+  ])].filter((b) => b && !hidden.has(b.id));
   const banner = all[0];
   fill(element('banner'), banner && h('div', { class: 'banner ' + banner.kind, role: 'status' }, icon('alert'), h('span', null, banner.text),
     banner.action && button(banner.action, { 'data-focus': 'banner', onclick: banner.run }),
@@ -247,7 +252,7 @@ let bannerKey = '';
 function changed() {
   const { state } = app;
   if (state.book?.currency !== before?.book?.currency) setFormat(app.language, state.book?.currency);
-  if (state.shift) app.closed = null;
+  if (state.shift?.mine) app.closed = null;
   if (state.user?.tenant && app.draft.tenant && app.draft.tenant !== state.user.tenant) app.clearDraft();
   if (restored && state.phase === 'selling' && app.sellsHere) {
     if (app.draft.lines.length) toast(app.t.cartRestored(pieces(app.draft.lines), time(restored)));
@@ -258,7 +263,7 @@ function changed() {
   show();
   renderHeader();
   // An unchanged banner stays as it is, or a screen reader would say it again with every sale.
-  const key = JSON.stringify([state.outbox.attention, state.signInNeeded, state.storageSafe, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
+  const key = JSON.stringify([state.problem?.code, state.outbox.attention, state.signInNeeded, state.storageSafe, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
   if (key !== bannerKey) renderBanner();
   bannerKey = key;
 }

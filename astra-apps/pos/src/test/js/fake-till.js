@@ -40,14 +40,14 @@ export class FakeTill extends EventTarget {
     const book = o.noBook ? null : fakeBook({ items: o.items, currency: o.currency, empty: o.empty, old: o.old, fetchedAt: new Date(Date.now() - (o.old ? 30 : 0.2) * 3600e3).toISOString() });
     const opened = new Date(Date.now() - 3 * 3600e3).toISOString();
     this.state = Object.freeze({
-      phase: o.phase, online: o.online, signInNeeded: o.signInNeeded, storageSafe: o.storageSafe, sends: o.sends, book,
+      phase: o.phase, online: o.online, signInNeeded: o.signInNeeded, storageSafe: o.storageSafe, sends: o.sends, book, problem: null,
       user: o.phase === 'signed-out' || o.phase === 'starting' ? null : { id: 'u1', name: o.manager ? 'Trần Minh Quân' : 'Nguyễn Thị Lan', tenant: o.tenants > 1 && o.noTenant ? null : 'pho-nho', tenants: ['pho-nho', 'tiem-banh-moc', 'quan-goc-pho'].slice(0, o.tenants), roles: [], manager: o.manager },
       register: ['signed-out', 'starting', 'no-register'].includes(o.phase) ? null : { name: 'K1', title: 'Quầy 1', takesCash: o.cash, takesVietqr: o.vietqr },
       store: { name: 'S1', title: 'Phố Nhỏ Nguyễn Huệ', address: '12 Nguyễn Huệ, Phường Sài Gòn, TP. Hồ Chí Minh' },
       company: { legalName: 'Công ty TNHH Cà phê Phố Nhỏ', taxCode: '0312345678', address: '12 Nguyễn Huệ, TP. Hồ Chí Minh' },
       bank: o.bank ? { bin: '970436', account: '0071001234567', holder: 'CTY TNHH CA PHE PHO NHO' } : null,
-      shift: ['selling', 'counting'].includes(o.phase) ? { name: 'SHF-2612-00007', cashier: 'Nguyễn Thị Lan', mine: o.mine, businessDate: '2026-12-25', openedAt: opened, openingCash: 500000, counts: o.counts } : null,
-      outbox: { waiting: 0, attention: 0, others: o.others ? [{ cashier: 'Phạm Văn Hùng', count: o.others }] : [] },
+      shift: ['selling', 'counting'].includes(o.phase) || (o.phase === 'no-shift' && !o.mine) ? { name: 'SHF-2612-00007', cashier: 'Nguyễn Thị Lan', mine: o.mine, businessDate: '2026-12-25', openedAt: opened, openingCash: 500000, counts: o.counts } : null,
+      outbox: { waiting: 0, attention: 0, others: o.others ? [{ cashier: 'hung', name: 'Phạm Văn Hùng', count: o.others }] : [] },
     });
     this.#counted = o.counts;
     if (book && !o.empty) for (let i = o.history; i > 0; i--) this.#past(i);
@@ -173,7 +173,7 @@ export class FakeTill extends EventTarget {
     this.set({ phase: 'counting' });
   }
 
-  stopCounting() { if (this.state.phase === 'counting') this.set({ phase: 'selling' }); }
+  async stopCounting() { if (this.state.phase === 'counting') this.set({ phase: 'selling' }); }
 
   async count(cash) {
     await this.#work('count', true);

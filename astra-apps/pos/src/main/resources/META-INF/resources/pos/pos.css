@@ -188,7 +188,7 @@ input.money-input { font-size: 24px; font-weight: 700; text-align: right; font-v
 .search .clear { position: absolute; right: 2px; top: 2px; }
 .groups { display: flex; gap: 4px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; }
 .groups:empty { display: none; }
-.group { min-height: 44px; padding: 8px 12px; border: 0; border-bottom: 3px solid transparent; background: none; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.group { flex: none; min-height: 44px; min-width: 48px; padding: 8px 12px; border: 0; border-bottom: 3px solid transparent; background: none; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .group:focus-visible { outline-offset: -3px; }
 .group[aria-pressed=true] { color: var(--accent); border-bottom-color: var(--accent); }
 .menu-scroll { overflow: auto; overscroll-behavior: contain; padding: 4px 12px 16px; }
@@ -244,6 +244,8 @@ input.money-input { font-size: 24px; font-weight: 700; text-align: right; font-v
   .tile { min-height: 88px; }
 }
 @media (max-width: 719px) { .wide-only { display: none; } }
+@media (max-width: 479px) { #header .mark:not(:first-child) { display: none; } }
+@media (max-width: 399px) { #header:has(.chip.warn, .chip.bad) .mark { display: none; } }
 @media (max-width: 599px) { .dialog-footer .btn { font-size: 16px; line-height: 1.2; } .dialog-footer .btn:has(.btn-price) { flex-direction: column; gap: 2px; } }
 
 /* Dialogs: a sheet from below on a phone */

@@ -65,7 +65,7 @@ const vi = {
   // Banners
   bannerAttention: (n) => `${n} phiếu máy chủ chưa nhận. Mở ra xem lý do.`,
   bannerSignIn: 'Vẫn bán được, nhưng phiếu chưa gửi đi. Hãy đăng nhập lại.',
-  bannerStorage: 'Trình duyệt chưa hứa giữ dữ liệu trên máy này. Đừng xóa dữ liệu duyệt web khi còn phiếu chờ gửi.',
+  bannerStorage: 'Phiếu chờ gửi trên máy này có thể bị trình duyệt xóa.',
   bannerOldPrices: (when) => `Bảng giá đã cũ, tải lúc ${when}. Hãy nối mạng để cập nhật.`,
   bannerDetails: 'Xem',
   dismiss: 'Ẩn thông báo này',
@@ -368,7 +368,7 @@ const en = {
   signOutShift: 'The shift stays open. At the end of your work, count the cash and close it first.',
   bannerAttention: (n) => `The server has not accepted ${n === 1 ? '1 receipt' : `${n} receipts`}. Open to see why.`,
   bannerSignIn: 'You can go on selling, but receipts are not sent. Please sign in again.',
-  bannerStorage: 'The browser has not promised to keep the data on this device. Do not clear browsing data while receipts are waiting.',
+  bannerStorage: 'The browser might delete receipts that wait on this device.',
   bannerOldPrices: (when) => `These prices are old, from ${when}. Connect to update them.`,
   bannerDetails: 'Show',
   dismiss: 'Hide this message',

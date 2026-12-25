@@ -106,7 +106,8 @@ export function sellScreen(app, { view }) {
   }
 
   function searchKey(e) {
-    if (e.key === 'Enter' && !e.repeat && !e.isComposing) {
+    if (e.key === '/' && !input.value) e.preventDefault();   // the shortcut, pressed when the focus is here already
+    else if (e.key === 'Enter' && !e.repeat && !e.isComposing) {
       const first = results.querySelector('.tile');
       if (input.value.trim() && first) pick(items.get(first.dataset.item), true);
     } else if (e.key === 'Escape' && input.value) {
@@ -220,11 +221,11 @@ export function sellScreen(app, { view }) {
       h('div', { class: 'cart-foot' },
         error ? note('bad', app.message(error)) : null,
         priced?.discount ? h('div', { class: 'sum-row' }, h('span', null, t.discount), h('span', { class: 'saving' }, '−' + amount(priced.discount))) : null,
-        h('div', { class: 'sum-row grand' }, h('span', null, t.total), h('strong', null, money(priced?.total ?? 0))),
+        h('div', { class: 'sum-row grand' }, h('span', null, t.total), h('strong', null, error ? '–' : money(priced?.total ?? 0))),
         button(t.pay, { kind: 'primary big', iconName: 'cash', 'data-focus': 'pay', 'aria-keyshortcuts': 'F9', disabled: !priced, onclick: pay })));
 
     fill(bar, lines.length ? [
-      h('button', { type: 'button', class: 'bar-open', 'data-focus': 'bar-open', 'aria-label': `${t.cartOpen}: ${t.pieces(count)}, ${money(priced?.total ?? 0)}`, onclick: () => app.go('cart') },
+      h('button', { type: 'button', class: 'bar-open', 'data-focus': 'bar-open', 'aria-label': `${t.cartOpen}: ${t.pieces(count)}, ${error ? t.syncAttention : money(priced.total)}`, onclick: () => app.go('cart') },
         h('span', null, `${t.pieces(count)} · ${t.cartOpen}`), h('strong', null, error ? t.syncAttention : money(priced.total))),
       button(t.pay, { kind: 'primary big', iconName: 'cash', 'data-focus': 'bar-pay', onclick: pay }),
     ] : null);
@@ -280,6 +281,6 @@ function notMine(app) {
   return {
     title: '',
     element: h('div', { class: 'page narrow' }, h('h1', null, t.notMineTitle(state.shift.cashier)), h('p', { class: 'muted' }, t.notMineText),
-      h('div', { class: 'stack' }, action('cash', t.goClose, 'close', 'primary'), action('receipt', t.goReceipts, 'receipts', ''), action('send', t.goStatus, 'status', ''))),
+      h('div', { class: 'stack' }, state.phase === 'selling' ? action('cash', t.goClose, 'close', 'primary') : null, action('receipt', t.goReceipts, 'receipts', ''), action('send', t.goStatus, 'status', ''))),
   };
 }

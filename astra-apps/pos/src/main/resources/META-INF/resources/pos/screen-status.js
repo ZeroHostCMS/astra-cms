@@ -22,8 +22,8 @@ export function statusScreen(app) {
       signInNeeded ? card('lock', t.statusSignIn, 'warn', h('p', null, t.statusSignInText), button(t.signIn, { kind: 'primary', 'data-focus': 'sign-in', onclick: () => app.signIn() })) : null,
       outbox.attention ? card('alert', t.statusAttention, 'bad', h('p', null, t.statusAttentionText), attention) : null,
       outbox.others.length ? card('user', t.statusOthers, 'warn', h('p', null, t.statusOthersText), user?.manager ? h('p', null, t.statusOthersManager) : null,
-        h('ul', { class: 'others' }, outbox.others.map(({ cashier, count }) => h('li', null, h('span', null, h('strong', null, cashier), h('span', { class: 'muted' }, t.statusWaiting(count))),
-          user?.manager ? button(t.statusSendFor, { 'data-focus': 'for-' + cashier, disabled: !online, onclick: () => sendFor(cashier, count) }) : null)))) : null,
+        h('ul', { class: 'others' }, outbox.others.map(({ cashier, name, count }) => h('li', null, h('span', null, h('strong', null, name), h('span', { class: 'muted' }, t.statusWaiting(count))),
+          user?.manager ? button(t.statusSendFor, { 'data-focus': 'for-' + cashier, disabled: !online, onclick: () => sendFor(cashier, name, count) }) : null)))) : null,
       book ? card('clock', t.statusPrices, book.old ? 'warn' : 'ok', h('p', null, t.statusPricesAt(dateTime(book.fetchedAt))), book.old ? h('p', null, t.statusPricesOld) : null) : null,
       card('storage', t.statusStorage, storageSafe ? 'ok' : 'warn', h('p', null, storageSafe ? t.statusStorageSafe : t.statusStorageUnsafe)));
     if (outbox.attention !== shown) { shown = outbox.attention; if (shown) load(); }
@@ -42,8 +42,8 @@ export function statusScreen(app) {
     }
   }
 
-  async function sendFor(cashier, count) {
-    if (!(await confirm({ title: t.statusSendForTitle(cashier), text: t.statusSendForText(count, cashier), yes: t.statusSendFor, no: t.cancel, closeLabel: t.close }))) return;
+  async function sendFor(cashier, name, count) {
+    if (!(await confirm({ title: t.statusSendForTitle(name), text: t.statusSendForText(count, name), yes: t.statusSendFor, no: t.cancel, closeLabel: t.close }))) return;
     await app.run('send-for', async () => {
       const { sent, left } = await till.sendFor(cashier);
       toast(t.statusSendForDone(sent, left), { kind: left ? 'bad' : 'ok' });
