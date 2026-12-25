@@ -4,6 +4,9 @@ import io.agroal.api.AgroalDataSource;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.store.MaterialisedProjections;
 import io.astra.doctype.store.MonthPartitions;
+import io.astra.doctype.store.TenantTransactions;
+import io.astra.spi.doc.DocValidationException;
+import io.astra.spi.tenant.TenantContext;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.security.TestSecurity;
 import io.restassured.specification.RequestSpecification;
@@ -18,12 +21,19 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -42,6 +52,7 @@ class StorageLayoutTest {
     @Inject AgroalDataSource dataSource;
     @Inject MaterialisedProjections materialised;
     @Inject MonthPartitions partitions;
+    @Inject TenantTransactions transactions;
 
     private static RequestSpecification as(String tenant) {
         return given().header("X-Astra-Tenant", tenant).contentType("application/json");
@@ -144,6 +155,41 @@ class StorageLayoutTest {
         as(t).body("{\"code\":\"X-1\"}").post("/api/doc/TestParcelCode").then().statusCode(422)
                 .body("errors", hasItem("TestParcelCode 'X-1' already exists"));
         as(t).body("{\"code\":\"X-2\"}").post("/api/doc/TestParcelCode").then().statusCode(201);
+    }
+
+    @Test
+    void ofTwoDocumentsCreatedAtOnceOneGetsTheName() throws Exception {
+        String t = "st-unique-race";
+        CountDownLatch created = new CountDownLatch(1);
+        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<String> first = threads.submit(() -> TenantContext.call(t, () -> transactions.inTenantTx(conn -> {
+                String name = store.insert("TestParcelCode", Map.of("code", "Y-1"), "one").name();
+                created.countDown();
+                awaitWaiter(conn);   // not committed yet: the other one waits for the name and has not seen it
+                return name;
+            })));
+            Future<String> second = threads.submit(() -> TenantContext.call(t, () -> {
+                assertTrue(created.await(30, TimeUnit.SECONDS));
+                return assertThrows(DocValidationException.class, () -> store.insert("TestParcelCode", Map.of("code", "Y-1"), "two"))
+                        .messages().getFirst().code();
+            }));
+            assertEquals("Y-1", first.get());
+            assertEquals("doc.already-exists", second.get());
+        }
+        assertEquals(1, TenantContext.call(t, () -> store.find("TestParcelCode", Map.of("code", "Y-1"), 10).size()));
+    }
+
+    /** Until somebody waits for an advisory lock that this connection holds. */
+    private static void awaitWaiter(Connection conn) throws Exception {
+        for (int i = 0; i < 200; i++) {
+            try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT count(*) FROM pg_locks w JOIN pg_locks h "
+                    + "USING (locktype, database, classid, objid, objsubid) WHERE w.locktype = 'advisory' AND NOT w.granted AND h.granted AND h.pid = pg_backend_pid()")) {
+                rs.next();
+                if (rs.getInt(1) > 0) return;
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("nobody waited for the name");
     }
 
     @Test
