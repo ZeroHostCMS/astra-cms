@@ -179,6 +179,38 @@ class StorageLayoutTest {
         assertEquals(1, TenantContext.call(t, () -> store.find("TestParcelCode", Map.of("code", "Y-1"), 10).size()));
     }
 
+    @Test
+    void ofTwoAmendmentsMadeAtOnceOneGetsTheName() throws Exception {
+        String t = "st-amend-race";
+        ExpressFixtures.tenant(store, t);
+        String cancelled = TenantContext.call(t, () -> {
+            String name = store.insert("TestParcel", Map.of("customer", "C001"), "one").name();
+            store.submit("TestParcel", name).orElseThrow();
+            return store.cancel("TestParcel", name).orElseThrow().name();
+        });
+        CountDownLatch amended = new CountDownLatch(1);
+        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<String> first = threads.submit(() -> TenantContext.call(t, () -> transactions.inTenantTx(conn -> {
+                String name = store.amend("TestParcel", cancelled, "one").orElseThrow().name();
+                amended.countDown();
+                awaitWaiter(conn);
+                return name;
+            })));
+            Future<String> second = threads.submit(() -> TenantContext.call(t, () -> {
+                assertTrue(amended.await(30, TimeUnit.SECONDS));
+                return assertThrows(DocValidationException.class, () -> store.amend("TestParcel", cancelled, "two")).messages().getFirst().code();
+            }));
+            assertEquals(cancelled + "-1", first.get());
+            assertEquals("doc.already-exists", second.get());
+        }
+        try (Connection c = tenantConnection(t); Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT count(*) FROM astra_doc_txn WHERE amended_from = '" + cancelled + "'")) {
+            rs.next();
+            assertEquals(1, rs.getInt(1));
+            c.rollback();
+        }
+    }
+
     /** Until somebody waits for an advisory lock that this connection holds. */
     private static void awaitWaiter(Connection conn) throws Exception {
         for (int i = 0; i < 200; i++) {

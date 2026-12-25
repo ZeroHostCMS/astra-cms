@@ -4,6 +4,7 @@
 name: TestParcel
 module: test
 kind: transaction
+submittable: true
 partition: month
 naming: { series: "PCL-.YYYYMMDD.-.#######", gapless: false }
 
