@@ -39,7 +39,7 @@ export function receiptScreen(app, { param: id }) {
               : h('div', { class: 'big-sum' }, h('span', null, t.total), h('strong', null, money(r.total)), h('small', null, t.noChange)),
         ] : h('h1', { tabindex: '-1' }, t.receiptTitle(r.printedNumber)),
         h('div', { class: 'tags' }, fresh ? h('span', { class: 'tag' }, r.printedNumber) : null, isReturn && !fresh ? h('span', { class: 'tag' }, icon('returned'), t.kindReturn) : null, syncTag(app, r), r.late ? h('span', { class: 'tag warn' }, icon('clock'), t.syncLate) : null),
-        r.sync === 'attention' && r.error ? note('bad', r.error.message, ' ', button(t.goStatus, { kind: 'quiet', onclick: () => app.go('status') })) : null,
+        r.sync === 'attention' && r.error ? note('bad', app.message(r.error), ' ', button(t.goStatus, { kind: 'quiet', onclick: () => app.go('status') })) : null,
         r.invoice?.number ? note('ok', `${t.invoice}: ${r.invoice.number}`, r.invoice.lookup ? h('div', null, `${t.invoiceLookup}: ${r.invoice.lookup}`) : null) : null,
         h('div', { class: 'receipt-actions' },
           button(t.printReceipt, { kind: 'big', iconName: 'print', 'data-focus': 'print', onclick: () => printPaper(receiptPaper(app, receipt)) }),

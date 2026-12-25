@@ -35,7 +35,7 @@ export function statusScreen(app) {
       const receipts = await till.receipts({ sync: 'attention', limit: 200 });
       fill(attention, h('ul', { class: 'troubles' }, receipts.map((r) => h('li', null,
         h('button', { type: 'button', class: 'link', 'data-focus': 'open-' + r.id, onclick: () => app.go('receipt/' + encodeURIComponent(r.id)) }, h('strong', null, r.printedNumber), ` · ${dateTime(r.time)} · ${money(r.total)}`),
-        r.error ? h('p', null, r.error.message) : null,
+        r.error ? h('p', null, app.message(r.error)) : null,
         button(t.statusRetry, { 'data-focus': 'retry-' + r.id, onclick: () => app.run('retry-' + r.id, async () => { await till.retry(r.id); toast(t.statusRetried); shown = -1; show(); }) })))));
     } catch (error) {
       fill(attention, note('bad', app.message(error)), button(t.tryAgain, { onclick: load }));

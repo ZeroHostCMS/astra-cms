@@ -131,8 +131,7 @@ export function payScreen(app) {
     let picture;
     try {
       picture = qrPath(qrMatrix(vietQr({ bin: bank.bin, account: bank.account, amount: sum, note: transferNote })));
-    } catch (error) {
-      console.error(error);
+    } catch {
       return note('bad', t.qrFailed);
     }
     const row = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value));

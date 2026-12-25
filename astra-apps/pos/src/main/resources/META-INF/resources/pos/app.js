@@ -72,7 +72,11 @@ const app = {
     }
   },
 
-  message(error) { return error?.code && error.message ? error.message : this.t.unexpected; },
+  /** The sentence of an error, begun with a capital: those of the server and the till are written to stand after a colon. */
+  message(error) {
+    const text = error?.code && error.message ? error.message : this.t.unexpected;
+    return text.charAt(0).toLocaleUpperCase(this.language) + text.slice(1);
+  },
 
   /** Runs one action at a time under a name, so that a second tap while the first still works does nothing. */
   async run(name, action, failed = (text) => toast(text, { kind: 'bad' })) {
@@ -82,7 +86,6 @@ const app = {
     try {
       return await action();
     } catch (error) {
-      if (!error?.code) console.error(error);
       failed(this.message(error), error);
       return undefined;
     } finally {
@@ -308,7 +311,6 @@ function localStorageOrNone() {
 }
 
 main().catch((error) => {
-  console.error(error);
   const t = app.t ?? TEXTS.vi;
   fill(element('main'), h('div', { class: 'center' }, icon('alert'), h('h1', null, t.startFailed), h('p', { role: 'alert' }, app.message(error)),
     button(t.tryAgain, { kind: 'primary', onclick: () => location.reload() })));
