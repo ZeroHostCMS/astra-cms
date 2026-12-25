@@ -21,7 +21,7 @@ export function signInScreen(app) {
     title: t.signIn,
     focus: signIn,
     element: h('div', { class: 'center' }, h('img', { src: 'icon.svg', alt: '', width: 72, height: 72 }), h('h1', null, t.signInTitle), h('p', { class: 'muted' }, t.signInText),
-      signIn, h('p', { class: 'hint' }, t.signInOther), unsent ? note('info', t.unsentKept(unsent)) : null),
+      signIn, h('p', { class: 'hint' }, t.signInOther), h('p', { class: 'hint' }, t.signInTabs), unsent ? note('info', t.unsentKept(unsent)) : null),
   };
 }
 
@@ -60,7 +60,11 @@ export function registersScreen(app) {
   const bind = async (register) => {
     if (register.boundHere) return app.go('');
     if (register.bound && !(await confirm({ title: t.registerMoveTitle(register.title), text: t.registerMoveText, yes: t.registerMove, no: t.cancel, closeLabel: t.close }))) return undefined;
-    return app.run('bind', async () => { await app.till.bindRegister(register.name); app.go(''); }, (text) => fill(error, note('bad', text)));
+    return app.run('bind', async () => { await app.till.bindRegister(register.name); app.go(''); }, (text, e) => {
+      // Refused because of receipts that are still here: the way on is where they are sent.
+      fill(error, note('bad', text, ' ', e?.code === 'till.register-has-receipts' ? button(t.goStatus, { 'data-focus': 'go-status', onclick: () => app.go('status') }) : null));
+      error.scrollIntoView({ block: 'nearest' });
+    });
   };
 
   const load = () => app.run('registers', async () => {

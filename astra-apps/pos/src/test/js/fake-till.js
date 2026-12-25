@@ -11,6 +11,7 @@ const MESSAGES = {
   'till.outbox-not-empty': ['Còn phiếu chưa gửi. Hãy gửi hết trước khi đếm tiền.', 'Some receipts have not been sent. Send them before you count.'],
   'till.storage-failed': ['Không lưu được phiếu trên máy này. Phiếu chưa được ghi; hãy thử lại.', 'The receipt could not be stored on this device. Nothing was sold; try again.'],
   'till.return-pending': ['mất kết nối nên chưa biết phiếu trả hàng đã được lưu hay chưa', 'the connection broke, and it is not known yet whether the return was saved'],
+  'till.register-has-receipts': ['còn 2 phiếu của quầy K2 chưa gửi lên máy chủ; hãy gửi hết trước khi gắn thiết bị này với quầy khác', '2 receipts of register K2 have not reached the server yet; send them before this device gets another register'],
   'till.wrong-phase': ['Không làm được việc này lúc này.', 'This is not possible now.'],
   'pos.shift.difference-too-large': ['Tiền đếm được không khớp; hãy đếm lại hoặc nhờ quản lý cửa hàng đóng ca.', 'The counted cash does not match; count it again, or ask a store manager to close the shift.'],
   'pos.shift.counted-too-often': ['Tiền của ca này đã được đếm 2 lần; hãy nhờ quản lý cửa hàng.', 'The cash was already counted twice; ask a store manager.'],
@@ -35,7 +36,7 @@ export class FakeTill extends EventTarget {
 
   constructor(options = {}) {
     super();
-    this.#options = { phase: 'selling', online: true, manager: false, mine: true, storageSafe: true, sends: true, signInNeeded: false, old: false, empty: false, noBook: false, items: 0, waiting: 0, attention: 0, others: 0, unsigned: 0, denied: 0, differs: 0, clockAhead: 0, outdated: null, overdue: 0,
+    this.#options = { phase: 'selling', online: true, manager: false, mine: true, storageSafe: true, sends: true, signInNeeded: false, old: false, empty: false, noBook: false, items: 0, waiting: 0, attention: 0, others: 0, unsigned: 0, denied: 0, differs: 0, clockAhead: 0, outdated: null, overdue: 0, registerKept: 0,
       cash: true, vietqr: true, bank: true, tenants: 1, currency: 'VND', delay: 0, sendAfter: 700, history: 0, counts: 0, fail: null, ...options };
     const o = this.#options;
     const book = o.noBook ? null : fakeBook({ items: o.items, currency: o.currency, empty: o.empty, old: o.old, fetchedAt: new Date(Date.now() - (o.old ? 30 : 0.2) * 3600e3).toISOString() });
@@ -100,6 +101,7 @@ export class FakeTill extends EventTarget {
 
   async bindRegister(name) {
     await this.#work('bindRegister', true);
+    if (this.#options.registerKept) throw this.error('till.register-has-receipts', { count: 2, register: 'K2' });
     this.set({ phase: 'no-shift', register: { name, title: { K1: 'Quầy 1', K2: 'Quầy mang đi', K3: 'Quầy sân vườn' }[name], takesCash: true, takesVietqr: true } });
   }
 
