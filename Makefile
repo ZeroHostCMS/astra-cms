@@ -1,4 +1,4 @@
-.PHONY: build test infra-up infra-down dev image k3d-up k3d-down demo demo-iam demo-seed demo-express demo-hrm demo-stms demo-sso demo-reset demo-tiers demo-traffic
+.PHONY: build test test-js infra-up infra-down dev image k3d-up k3d-down demo demo-iam demo-seed demo-express demo-hrm demo-stms demo-sso demo-reset demo-tiers demo-traffic
 
 export PATH := $(HOME)/.local/bin:$(PATH)
 
@@ -14,6 +14,9 @@ build:            ## compile and package all modules
 
 test:             ## run tests (Dev Services starts PostgreSQL in Docker)
 	./mvnw -q test
+
+test-js:          ## run the JavaScript tests of the POS till (Node 22.7 or newer; no server, no packages)
+	node --test 'astra-apps/pos/src/test/js/**/*.test.js'
 
 infra-up:         ## PostgreSQL, Redis and Keycloak (:8180) via docker compose for local dev
 	docker compose -f deploy/docker/docker-compose.yml up -d --wait
