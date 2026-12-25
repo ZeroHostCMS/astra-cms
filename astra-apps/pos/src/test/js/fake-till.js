@@ -85,7 +85,9 @@ export class FakeTill extends EventTarget {
 
   setLanguage(language) { this.#language = language; }
 
-  async signIn() { await this.#work('signIn'); this.set({ phase: this.state.phase === 'signed-out' ? 'no-shift' : this.state.phase, signInNeeded: false, user: this.state.user ?? { id: 'u1', name: 'Nguyễn Thị Lan', tenant: 'pho-nho', tenants: ['pho-nho'], roles: [], manager: false }, register: this.state.register ?? { name: 'K1', title: 'Quầy 1', takesCash: true, takesVietqr: true } }); }
+  async signIn() { await this.#work('signIn'); this.#after = this.state.phase === 'signed-out' ? 'no-shift' : this.state.phase; this.set({ phase: 'confirm-user', signInNeeded: false, user: this.state.user ?? { id: 'u1', name: 'Nguyễn Thị Lan', tenant: 'pho-nho', tenants: ['pho-nho'], roles: [], manager: false }, register: this.state.register ?? { name: 'K1', title: 'Quầy 1', takesCash: true, takesVietqr: true } }); }
+
+  async confirmUser() { await this.#work('confirmUser'); this.set({ phase: this.#after }); }
 
   async signOut() { await this.#work('signOut'); this.set({ phase: 'signed-out', user: null, shift: null }); }
 
@@ -116,6 +118,7 @@ export class FakeTill extends EventTarget {
   }
 
   #numbers = new Map();   // key of a cart -> the number promised to it
+  #after = 'selling';     // the phase once the user has said that the name is theirs
   #given = new Set();     // every number that was ever promised
 
   nextNumber() {
