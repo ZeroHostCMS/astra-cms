@@ -168,8 +168,18 @@ a public no-argument constructor and implements `AstraPlugin` plus the slot's SP
 | `runtime.timeout` | no | `300ms` | deadline per call (`ms` or `s`) |
 | `runtime.max-concurrency` | no | `32` | bulkhead permits per tenant |
 | `runtime.circuit-breaker.failure-rate`, `.window` | no | `0.5`, `30s` | breaker opens at this failure share (after 10 calls) for one window |
-| `config` | no | none | string settings, read with `PluginContext.config()` |
+| `config` | no | none | string settings, the same for every tenant, read with `PluginContext.config()`; never a secret, because the jar is in the database |
 | `provenance` | no | | informational; the release records the real `generator` |
+
+What differs by tenant, such as credentials at a partner, comes from `PluginContext.settings()`. The operator enters each
+value as a file `<tenant>.<plugin id>.<name>` in `astra.partners.directory`, on Kubernetes through the Secret
+`astra-partners` ([example](retail-invoices.md#enter-the-credentials-of-a-shop)). A plugin gets its own values for the
+tenant that was bound when the platform made the call, and nothing outside a call. The host blanks the values out in
+exceptions and in `PluginContext.log()`, except those that `config` has a default for and those shorter than six
+characters. It does not look into what a plugin returns, so return none. Whoever approves a jar trusts its `id`: a jar
+that claims the ID of another plugin would be given the values of that one.
+
+`PartnerHttp` sends headers only to granted origins. It never follows a redirect; the plugin gets the 3xx answer.
 
 Keep no per-tenant state in fields: one instance serves every tenant that runs the same jar. Release it with
 `POST /api/doc/AppRelease` (`slot`, `tier: isolated-jvm`, `artifact` as base64), then an admin submits it.
@@ -187,7 +197,7 @@ Keep no per-tenant state in fields: one instance serves every tenant that runs t
 | What | Command | Notes |
 | --- | --- | --- |
 | Everything in the reactor | `./mvnw test` | PostgreSQL, Redis and Seata through Dev Services; 180 tests |
-| Tier 1 host only (fast, no Docker) | `./mvnw -pl astra-plugin-host -am test` | `IsolatedJvmHostTest`: isolation, hot swap under load, leak, bulkhead and breaker per tenant, zip bomb |
+| Tier 1 host only (fast, no Docker) | `./mvnw -pl astra-plugin-host -am test` | `PartnerSettingsTest`: whose settings a plugin gets, and where they never appear. `IsolatedJvmHostTest`: isolation, hot swap under load, leak, bulkhead and breaker per tenant, zip bomb |
 | Release and rollout end to end | `./mvnw -pl astra-server -am test -Dtest=ReleaseRolloutTest` | canary by pod, promote, rollback, pins, approval rules, no code before approval |
 | Rules | `./mvnw -pl astra-kernel test` and `-Dtest=StandardTariffRulesTest` in `astra-server` | validator attacks; the rule set reproduces the old tariff on 864 cases |
 | Sample plugins | `./mvnw -f astra-apps/express-integrations/pom.xml test` | needs `./mvnw -pl astra-spi install` first |
@@ -214,6 +224,7 @@ Follow the same pattern when you add an engine (a template engine, a scripting r
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `POD_NAME` (env, downward API) | host name | canary targets pods by this name; returned as `X-Astra-Pod` |
+| `astra.partners.directory` (`ASTRA_PARTNERS_DIRECTORY`) | `/etc/astra/partners` | what plugins are given for each tenant; read again by every call |
 | `astra.rollout.every` | `2s` | rollout tick: heartbeat, health flush, re-read, promote (off in tests) |
 | `astra.scripts.max-memory-pages` | `16` (1 MB) | Wasm memory ceiling |
 | `astra.scripts.max-timeout-ms` | `200` | ceiling on any Wasm deadline a caller asks for |
