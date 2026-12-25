@@ -1,0 +1,14 @@
+name: WarehouseAccount
+module: stock
+kind: child
+
+fields:
+  - { name: warehouse,         type: Link, options: Warehouse, required: true, label: Warehouse }
+  - { name: inventory_account, type: Link, options: Account,   required: true, label: Inventory }
+
+translations:
+  vi:
+    label: Tài khoản theo kho
+    fields:
+      warehouse: Kho
+      inventory_account: Hàng tồn kho

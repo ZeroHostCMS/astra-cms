@@ -30,6 +30,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -226,6 +227,23 @@ public class DocumentStore implements DocumentService {
                 if (notBefore.isPresent()) ps.setObject(3, notBefore.get());
                 try (ResultSet rs = ps.executeQuery()) {
                     return rs.next() ? Optional.of(read(rs)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    @Override
+    public Map<String, Document> getAll(String doctype, Collection<String> names) {
+        if (names.isEmpty()) return Map.of();
+        String table = DocTables.of(overlays.effective(doctype));
+        return inTenantTx(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM " + table + " WHERE doctype = ? AND name = ANY (?)")) {
+                ps.setString(1, doctype);
+                ps.setArray(2, conn.createArrayOf("text", names.stream().distinct().toArray()));
+                try (ResultSet rs = ps.executeQuery()) {
+                    Map<String, Document> out = new java.util.HashMap<>();
+                    while (rs.next()) out.put(rs.getString("name"), read(rs));
+                    return out;
                 }
             }
         });

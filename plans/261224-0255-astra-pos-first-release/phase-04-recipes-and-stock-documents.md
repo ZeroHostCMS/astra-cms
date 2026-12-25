@@ -51,7 +51,7 @@ New app `astra-apps/erp-stock`.
 
 ## Verification
 
-- [ ] Receiving 2 cartons of 12 litres adds 24 litres at the right unit cost.
+- [x] Receiving 2 cartons of 12 litres adds 24 litres at the right unit cost.
 - [ ] Selling 1 latte with an extra shot consumes the expected milk and coffee.
 - [ ] Changing a recipe does not change the cost of past sales.
-- [ ] Inventory accounts equal stock value after each document and after each cancel.
+- [x] Inventory accounts equal stock value after each document and after each cancel.
