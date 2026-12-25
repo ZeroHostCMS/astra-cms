@@ -153,9 +153,9 @@ export class FakeServer {
     if (doctype === 'PosShift') {
       if (doc.docstatus) return refusal('doc.submitted-immutable');
       const receipts = this.receipts(tenant).filter((s) => s.data.shift === name).length;
-      if (doc.data.counted_cash !== body.counted_cash || doc.data.counted_receipts !== receipts) {
+      if (doc.data.counted_cash !== body.counted_cash || doc.data.counted_receipts !== receipts || doc.data.counted_by !== me.id) {
         if (!me.manager && (doc.data.counts ?? 0) >= 2) return refusal('pos.shift.counted-too-often', 'counted_cash');
-        Object.assign(doc.data, { counts: (doc.data.counts ?? 0) + 1, counted_receipts: receipts });
+        Object.assign(doc.data, { counts: (doc.data.counts ?? 0) + 1, counted_receipts: receipts, counted_by: me.id });
       }
     }
     const changed = { ...doc.data, ...structuredClone(body) };
@@ -191,10 +191,15 @@ export class FakeServer {
     const receipts = this.receipts(tenant).filter((s) => s.data.shift === name);
     if (shift.data.counted_cash === undefined) return refusal('pos.shift.not-counted', 'counted_cash');
     if (shift.data.counted_receipts !== receipts.length) return refusal('pos.shift.receipts-after-count', 'counted_cash');
-    const cash = receipts.flatMap((s) => s.data.payments.map((p) => (p.method === 'Cash' ? p.amount : 0) * (s.data.kind === 'Return' ? -1 : 1))).reduce((a, b) => a + b, 0);
+    const sum = (amounts) => amounts.reduce((a, b) => a + b, 0);
+    const paid = (method) => sum(receipts.flatMap((s) => s.data.payments.filter((p) => p.method === method).map((p) => (s.data.kind === 'Return' ? -p.amount : p.amount))));
+    const total = (back) => sum(receipts.filter((s) => (s.data.kind === 'Return') === back).map((s) => s.data.total));
+    const cash = paid('Cash');
     const expected = shift.data.opening_cash + cash;
     Object.assign(shift.data, { expected_cash: expected, cash_difference: shift.data.counted_cash - expected, sales_count: receipts.filter((s) => s.data.kind !== 'Return').length,
-      returns_count: receipts.filter((s) => s.data.kind === 'Return').length, cash_total: cash, vietqr_total: 0, drafts: 0 });
+      returns_count: receipts.filter((s) => s.data.kind === 'Return').length, cash_total: cash, vietqr_total: paid('VietQR'),
+      sales_total: total(false), returns_total: total(true),
+      drafts: this.all(tenant, 'PosSale').filter((s) => s.docstatus === 0 && s.data.shift === name && (s.data.kind !== 'Return' || s.data.payments.length)).length });
     shift.docstatus = 1;
     return { status: 200, body: FakeServer.view(shift) };
   }
@@ -234,16 +239,20 @@ export class FakeServer {
   fillReturn(tenant, data) {
     const original = this.get(tenant, 'PosSale', data.original);
     if (!original || original.docstatus !== 1) return refusal('pos.return.not-a-sale', 'original');
-    let total = 0;
+    const sums = { total: 0, discount: 0, tax: 0 };
+    // Each piece has its fixed share, so that all returns together give back what was sold.
+    const part = (amount, before, upTo, all) => Math.floor(amount * upTo / all) - Math.floor(amount * before / all);
     for (const line of data.lines) {
       const of = original.data.lines.find((l) => l.row_id === line.original_line && l.item === line.item);
       if (!of) return refusal('pos.return.line-unknown', 'lines[0].original_line');
       const before = this.receipts(tenant).filter((r) => r.data.original === original.name).flatMap((r) => r.data.lines).filter((l) => l.original_line === line.original_line).reduce((a, l) => a + l.quantity, 0);
       if (line.quantity > of.quantity - before) return refusal('pos.return.too-many-pieces', 'lines[0].quantity');
-      Object.assign(line, { unit_price: of.unit_price, options: of.options, net: of.net / of.quantity * line.quantity, discount: 0, tax: 0, tax_rate: of.tax_rate });
-      total += line.net;
+      const share = (amount) => part(amount, before, before + line.quantity, of.quantity);
+      Object.assign(line, { unit_price: of.unit_price, options: of.options, promotion: of.promotion, net: share(of.net), tax: share(of.tax ?? 0), tax_rate: of.tax_rate });
+      line.discount = of.unit_price * line.quantity - line.net;
+      sums.total += line.net; sums.discount += line.discount; sums.tax += line.tax;
     }
-    Object.assign(data, { total, discount: 0, tax: 0 });
+    Object.assign(data, sums);
     return null;
   }
 }

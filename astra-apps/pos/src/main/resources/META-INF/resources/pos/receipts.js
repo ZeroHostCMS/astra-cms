@@ -83,7 +83,7 @@ export function saleOf(sale) {
     total: money(priced.total),
     payments: sale.payments.map((p) => payment(p, book.currency)) };
   for (const [name, field] of Object.entries(BUYER)) if (sale.buyer?.[name]?.trim()) body[field] = sale.buyer[name].trim();
-  const receipt = { id: sale.id, printedNumber: sale.number, kind: 'Sale', time: body.device_time, cashier: shift.cashier.name, late: false,
+  const receipt = { id: sale.id, printedNumber: sale.number, kind: 'Sale', time: body.device_time, cashier: shift.cashier.name, late: false, original: null,
     lines: sale.lines.map((line, i) => {
       const p = priced.lines[i];
       return { row: line.row, item: line.item, qty: line.qty, options: [...line.options], title: titleOf(book.items, line.item),
@@ -105,18 +105,41 @@ export function returnOf(back, original) {
 
 export const withPayments = (body, payments, currency) => ({ ...body, payments: payments.map((p) => payment({ ...p, tendered: undefined }, currency)) });
 
+const blank = (value) => value === undefined || value === null || value === '';
+const optionsOf = (text) => (blank(text) ? [] : String(text).split(',').map((o) => o.trim()).filter(Boolean));
+
+function sameValue(field, mine, theirs) {
+  if (Array.isArray(mine)) return mine.length === (theirs ?? []).length && mine.every((row, i) => sameFields(row, theirs[i]));
+  if (field === 'options') return optionsOf(mine).sort().join() === optionsOf(theirs).sort().join();
+  if (field === 'device_time') return Date.parse(mine) === Date.parse(theirs);
+  if (blank(mine) || blank(theirs)) return blank(mine) && blank(theirs);
+  return typeof mine === 'number' ? mine === Number(theirs) : mine === theirs;
+}
+
+const sameFields = (mine, theirs) => Object.entries(mine).every(([field, value]) => sameValue(field, value, theirs[field]));
+
+/**
+ * Whether the server's document says what the device wrote in its request. Only what the request says is looked at: the server
+ * adds more. A late receipt gets another number, and keeps the printed one.
+ */
+export function sameContent({ receipt_id: _, receipt_number: number, late: __, ...body }, data) {
+  return sameFields({ kind: 'Sale', printed_number: number, ...body }, data);
+}
+
 /**
  * A document of the server as a receipt.
  * @param {{currency: string, timeZone: string, book: ?Object, people: Object}} shop   people: names by user id, which the server does not know
+ * @param {?string} [originalNumber]   the printed number of the receipt that a return gives back
  */
-export function receiptFrom(doc, { currency, timeZone, book, people }) {
+export function receiptFrom(doc, { currency, timeZone, book, people }, originalNumber = null) {
   const data = doc.data;
   const money = (amount) => fromServer(amount, currency);
   const cashier = data.cashier ?? doc.owner;
   return { id: doc.name, printedNumber: data.printed_number ?? data.receipt_number, kind: data.kind === 'Return' ? 'Return' : 'Sale',
     time: shopTime(Date.parse(data.device_time), timeZone), cashier: people[cashier] ?? cashier, late: data.late === true,
+    original: data.kind === 'Return' ? { id: data.original, printedNumber: originalNumber } : null,
     lines: (data.lines ?? []).map((l) => {
-      const options = l.options ? String(l.options).split(',').map((o) => o.trim()).filter(Boolean) : [];
+      const options = optionsOf(l.options);
       return { row: l.row_id, item: l.item, qty: Number(l.quantity), options, title: titleOf(book?.items, l.item), optionTitles: options.map((o) => optionTitle(book, o)),
         unitPrice: money(l.unit_price), discount: money(l.discount), net: money(l.net), promotionTitle: promotionTitle(book, l.promotion),
         taxRate: l.tax_rate === null || l.tax_rate === undefined || l.tax_rate === '' ? null : String(l.tax_rate), tax: money(l.tax) };

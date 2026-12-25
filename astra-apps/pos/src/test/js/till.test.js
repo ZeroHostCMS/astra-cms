@@ -294,6 +294,119 @@ test('a key used for other content is looked up before anybody is bothered', asy
   assert.equal(posts(server).length, sentSoFar, 'and never repeated by itself');
 });
 
+/** Puts something under the name of a stored sale, as somebody with the right to do so could. */
+function instead(server, record, change) {
+  const body = { ...JSON.parse(record.body), late: true };
+  change(body);
+  server.sale('shop', body, { id: 'u-mai', manager: true }, record.id, true, 'sent by somebody else');
+}
+
+const DIFFERENT = {
+  'another payment': (b) => { b.payments = [{ method: 'VietQR', amount: 55_000, confirmed: true }]; },
+  'another option': (b) => { b.lines[0].options = 'SIZE:M'; },
+  'another item': (b) => { b.lines[0].item = 'BREAD'; },
+  'the pieces and the price exchanged': (b) => { b.lines[0].quantity = 5; b.lines[0].unit_price = 11_000; },
+  'a line more': (b) => { b.lines.push({ item: 'BREAD', quantity: 1, unit_price: 0, discount: 0, net: 0 }); },
+  'another total': (b) => { b.total = 50_000; b.payments = [{ method: 'Cash', amount: 50_000, tendered: 100_000 }]; },
+};
+
+for (const [what, change] of Object.entries(DIFFERENT)) {
+  test(`a receipt under whose name the server has ${what} is kept and shown, also after a reload and when a manager sends it`, async () => {
+    const { world, tab, server, device } = await sellingWorld();
+    server.fault = () => 'down';
+    const sold = await tab.till.sell(oneLatte());
+    const before = device.data.outbox.get(sold.id);
+    instead(server, before, change);
+    server.fault = () => null;
+    await world.advance(120_000);
+    const kept = (t) => {
+      assert.equal(device.data.outbox.get(sold.id).body, before.body);
+      assert.equal(device.records('sent').length, 0);
+      assert.equal(t.till.state.outbox.attention + t.till.state.outbox.others.length, 1);
+    };
+    kept(tab);
+    let next = await tab.reload();
+    await world.advance(8 * 24 * 3600_000);
+    kept(next);
+    next = await (next.till.state.phase === 'signed-out' || next.till.state.signInNeeded ? next.signIn('an') : next);
+    const [shown] = await next.till.receipts({ sync: 'attention' });
+    assert.deepEqual([shown.id, shown.total, shown.error.code], [sold.id, 55_000, 'doc.idempotency.conflict']);
+    await next.till.retry(sold.id);
+    kept(next);
+    next = await next.signIn('mai');
+    assert.deepEqual(await next.till.sendFor('u-an'), { sent: 0, left: 1 });
+    kept(next);
+  });
+}
+
+test('after a conflict the receipt waits as long as it cannot be looked up', async () => {
+  const { world, tab, server, device } = await sellingWorld();
+  server.fault = () => 'down';
+  const sold = await tab.till.sell(oneLatte());
+  instead(server, device.data.outbox.get(sold.id), () => { });
+  server.fault = (r) => (r.path === `/api/doc/PosSale/${sold.id}` ? { status: 503, body: { code: 'x', error: 'x' } } : null);
+  await world.advance(120_000);
+  assert.deepEqual([tab.till.state.outbox.waiting, tab.till.state.outbox.attention], [1, 0]);
+  server.fault = () => null;
+  await world.advance(400_000);
+  assert.equal((await tab.till.receipt(sold.id)).sync, 'sent', 'the same content, but for being late');
+});
+
+test('the number promised for a transfer is the one of the receipt, after a reload, a cancelled payment and beside another tab', async () => {
+  const { world, tab, server, device } = await sellingWorld();
+  server.fault = () => 'down';
+  const other = await device.open(undefined, new Map(tab.session));
+  const promised = await tab.till.reserveNumber('a');
+  assert.equal(promised, 'K1-261225-0001');
+  const theirs = await other.till.reserveNumber('b');
+  const cashSale = await other.till.sell({ ...oneLatte(), key: 'c' });
+  assert.deepEqual([theirs, cashSale.printedNumber], ['K1-261225-0002', 'K1-261225-0003']);
+  assert.equal(await tab.till.reserveNumber('a'), promised, 'the payment was cancelled and begun again');
+  const next = await tab.reload();
+  assert.equal(await next.till.reserveNumber('a'), promised);
+  assert.equal((await next.till.sell({ ...oneLatte(), key: 'a' })).printedNumber, promised);
+  assert.equal(await next.till.reserveNumber('a'), promised, 'also once it is sold');
+  // Given up: the next receipt takes it, so that none is missing.
+  await other.till.releaseNumber('b');
+  await next.till.releaseNumber('a');
+  assert.equal((await next.till.sell({ ...oneLatte(), key: 'd' })).printedNumber, theirs);
+  assert.equal((await next.till.sell({ ...oneLatte(), key: 'e' })).printedNumber, 'K1-261225-0004');
+  server.fault = () => null;
+  await world.advance(400_000);
+  assert.deepEqual(names(server.receipts()).sort(), [1, 2, 3, 4].map((n) => `K1-261225-000${n}`));
+});
+
+test('a promise that dies with its tab at any step loses no number and gives none out twice', async () => {
+  for (let step = 1; step < 40; step++) {
+    const { world, tab, server, device } = await sellingWorld();
+    tab.dieIn = step;
+    const promised = await Promise.race([tab.till.reserveNumber('a'), tab.died]);
+    tab.kill();
+    const next = await device.open(undefined, tab.session);
+    await next.till.sell({ ...oneLatte(), key: 'b' });
+    const mine = await next.till.reserveNumber('a');
+    if (promised) assert.equal(mine, promised, `step ${step}`);
+    await next.till.sell({ ...oneLatte(), key: 'a' });
+    await world.advance(120_000);
+    assert.deepEqual(names(server.receipts()).sort(), ['K1-261225-0001', 'K1-261225-0002'], `step ${step}`);
+    next.kill();
+  }
+});
+
+test('a promise is void once another device may have used the number', async () => {
+  const { world, tab, server } = await sellingWorld();
+  await tab.till.reserveNumber('old');
+  await tab.till.startCounting();
+  await tab.till.count(500_000);
+  await tab.till.closeShift();
+  server.put('shop', 'PosSale', 'elsewhere', { printed_number: 'K1-261225-0001', receipt_number: 'K1-261225-0001', register: 'K1', business_date: '2026-12-25', shift: 'x', lines: [], payments: [], total: 0 }, 'u-binh', 1);
+  await tab.till.openShift({ openingCash: 0 });
+  assert.equal(await tab.till.reserveNumber('old'), 'K1-261225-0002');
+  await tab.till.sell({ ...oneLatte(), key: 'old' });
+  await world.settle();
+  assert.equal(tab.till.state.outbox.attention, 0);
+});
+
 test('selling goes on when the session has ended, and sending waits for the cashier', async () => {
   const { world, tab, server } = await sellingWorld();
   server.sessionsEnd = true;
@@ -402,8 +515,49 @@ test('closing: no sale can come between, and a lost answer is no second closing'
   server.fault = (r) => (r.path.endsWith('/submit') ? 'lost' : null);
   await assert.rejects(tab.till.closeShift(), code('till.offline'));
   server.fault = () => null;
-  assert.deepEqual(await tab.till.closeShift(), { expected: 610_000, counted: 610_000, difference: 0, sales: 2, returns: 0, cash: 110_000, vietqr: 0, late: 0, drafts: 0 });
+  assert.deepEqual(await tab.till.closeShift(), { expected: 610_000, counted: 610_000, difference: 0, sales: 2, salesTotal: 110_000, returns: 0, returnsTotal: 0, cash: 110_000, vietqr: 0, late: 0, drafts: 0 });
   assert.equal(tab.till.state.phase, 'no-shift');
+});
+
+test('closing counts transfers, and what was given back, with its VAT', async () => {
+  const { world, tab, server } = await sellingWorld();
+  const transfer = (amount) => [{ method: 'VietQR', amount, confirmed: true }];
+  const sold = await tab.till.sell({ lines: latte(3), payments: transfer(165_000) });
+  await tab.till.sell(oneLatte());
+  await world.settle();
+  const manager = await tab.signIn('mai');
+  const [{ data: { lines: [line] } }] = server.receipts();
+  await world.advance(60_000);
+  const back = await manager.till.giveBack({ key: 'b1', original: sold.id, lines: [{ row: line.row_id, qty: 1 }], payments: transfer(55_000) });
+  assert.deepEqual(back.original, { id: sold.id, printedNumber: sold.printedNumber });
+  assert.equal(back.tax, Math.floor(sold.tax / 3));
+  assert.deepEqual((await manager.till.receipt(back.id)).original, back.original);
+  assert.deepEqual((await manager.till.receipts()).map((r) => r.original), [back.original, null, null]);
+  await manager.till.startCounting();
+  await manager.till.count(555_000);
+  assert.deepEqual(await manager.till.closeShift(), { expected: 555_000, counted: 555_000, difference: 0, sales: 2, salesTotal: 220_000, returns: 1, returnsTotal: 55_000,
+    cash: 55_000, vietqr: 110_000, late: 0, drafts: 0 });
+});
+
+test('a count whose answer was lost is looked up, and not counted twice', async () => {
+  const { tab, server } = await sellingWorld();
+  await tab.till.startCounting();
+  const counts = () => server.all('shop', 'PosShift')[0].data.counts ?? 0;
+  server.fault = (r) => (r.method === 'PUT' ? 'lost' : null);
+  await assert.rejects(tab.till.count(500_000), code('till.offline'));
+  assert.equal(counts(), 1);
+  server.fault = () => null;
+  const next = await tab.reload();
+  const puts = server.requests.filter((r) => r.method === 'PUT').length;
+  assert.deepEqual(await next.till.count(500_000), { countsLeft: 1 });
+  assert.equal(server.requests.filter((r) => r.method === 'PUT').length, puts);
+  // One that never arrived is sent.
+  server.fault = (r) => (r.method === 'PUT' ? 'down' : null);
+  await assert.rejects(next.till.count(400_000), code('till.offline'));
+  server.fault = () => null;
+  assert.deepEqual(await next.till.count(400_000), { countsLeft: 0 });
+  await assert.rejects(next.till.count(NaN), code('till.unexpected'));
+  assert.equal(counts(), 2);
 });
 
 test('counting needs a connection', async () => {
