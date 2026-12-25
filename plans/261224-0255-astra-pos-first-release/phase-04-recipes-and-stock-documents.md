@@ -1,7 +1,7 @@
 ---
 phase: 4
 title: "Recipes and stock documents"
-status: pending
+status: in-progress
 priority: P1
 effort: ""
 dependencies: [3]
