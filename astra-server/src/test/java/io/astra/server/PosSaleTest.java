@@ -575,6 +575,44 @@ class PosSaleTest {
     }
 
     @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-novat/cashier")
+    void aLineWithoutVatAgreesWithABookThatHasNone() {
+        cafe("sale-novat");
+        TenantContext.run("sale-novat", () -> {
+            store.insert("Company", Map.of("legal_name", "Cafe", "tax_code", "0100000000", "address", "x", "tax_method", "Deduction"), "fixture");
+            store.insert("TaxCategory", Map.of("code", "EXEMPT", "receipt_label", "No VAT", "treatment", "Exempt"), "fixture");
+            store.update("Item", "WATER", Map.of("tax_category", "EXEMPT"));
+        });
+        String shift = shift("sale-novat", "K1", AN);
+        String deduction = in("sale-novat").body("{}").post("/api/doc/PosPriceBook").then().statusCode(201).extract().path("name");
+        TenantContext.run("sale-novat", () -> store.update("Company", "company", Map.of("tax_method", "Direct")));
+        String direct = in("sale-novat").body("{}").post("/api/doc/PosPriceBook").then().statusCode(201).extract().path("name");
+
+        checked("sale-novat", shift, deduction, withoutVat("WATER 1 10000"), "OK");
+        checked("sale-novat", shift, deduction, line("LATTE 1 45000"), "OK");
+        checked("sale-novat", shift, deduction, withoutVat("LATTE 1 45000"), "Mismatch");
+        Map<String, Object> zero = withoutVat("WATER 1 10000");
+        zero.put("tax_rate", 0);
+        checked("sale-novat", shift, deduction, zero, "Mismatch");   // taxed at 0 % is not the same as exempt
+        checked("sale-novat", shift, direct, withoutVat("LATTE 1 45000"), "OK");
+        checked("sale-novat", shift, direct, line("LATTE 1 45000"), "Mismatch");
+    }
+
+    private void checked(String tenant, String shift, String book, Map<String, Object> line, String expected) {
+        Map<String, Object> sale = sale(tenant, shift, "WATER 1 " + line.get("net"));
+        sale.put("price_book", book);
+        sale.put("lines", List.of(line));
+        send(tenant, sale).then().statusCode(201).body("data.price_check", equalTo(expected)).body("data.lines[0].tax_rate", equalTo(line.get("tax_rate")));
+    }
+
+    private static Map<String, Object> withoutVat(String text) {
+        Map<String, Object> line = line(text);
+        line.remove("tax_rate");
+        line.remove("tax");
+        return line;
+    }
+
+    @Test
     @TestSecurity(user = AN, roles = "/tenants/sale-time/cashier")
     void aWrongClockIsFlaggedAndALateSaleIsNot() {
         cafe("sale-time");
@@ -793,9 +831,32 @@ class PosSaleTest {
         sold("sale-counter", numbered("sale-counter", second, 10_008));
         refused("sale-counter", numbered("sale-counter", second, 12), "pos.sale.receipt-number-taken receipt_number");
 
-        sold("sale-counter", numbered("sale-counter", second, 999_999_999));
-        TenantContext.run("sale-counter", () -> tx.inTenantTx(conn -> { close(second); return null; }));
-        in("sale-counter").body(text(opening("K1"))).post("/api/doc/PosShift").then().statusCode(422).body("details.code", contains("pos.shift.receipt-numbers-used-up"));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-far/cashier")
+    void neitherADraftNorAnAbsurdNumberUsesUpTheNumbersOfARegister() {
+        cafe("sale-far");
+        String url = "/api/doc/PosSale";
+        String first = shift("sale-far", "K1", AN);
+        sold("sale-far", numbered("sale-far", first, 5));
+        refused("sale-far", numbered("sale-far", first, 100_002), "pos.sale.receipt-number-too-high receipt_number");
+        in("sale-far").body(text(numbered("sale-far", first, 999_999_999))).post(url).then().statusCode(422).body("details.code", contains("pos.sale.receipt-number-too-high"));
+        in("sale-far").body(text(numbered("sale-far", first, 100_001))).post(url).then().statusCode(201);   // the highest there can be, and only a draft
+        TenantContext.run("sale-far", () -> tx.inTenantTx(conn -> { close(first); return null; }));
+        String second = shift("sale-far", "K1", AN);
+        assertEquals("6", plain(firstCounter("sale-far", second)));
+
+        // A draft does not hold its number, and learns that when it is submitted
+        Map<String, Object> draft = numbered("sale-far", second, 6);
+        in("sale-far").body(text(draft)).post(url).then().statusCode(201);
+        sold("sale-far", numbered("sale-far", second, 6));
+        in("sale-far").post(url + "/" + draft.get("receipt_id") + "/submit").then().statusCode(422).body("details.code", contains("pos.sale.receipt-number-taken"));
+        assertEquals("98 424667", inStock("sale-far", "WATER", "W1"));
+
+        // The limit counts from where the shift began
+        sold("sale-far", numbered("sale-far", second, 100_006));
+        refused("sale-far", numbered("sale-far", second, 100_007), "pos.sale.receipt-number-too-high receipt_number");
     }
 
     private Object firstCounter(String tenant, String shift) {

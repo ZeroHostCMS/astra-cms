@@ -8,8 +8,11 @@ import java.util.regex.Pattern;
 /** The number printed on a receipt: the register, the business date of the shift and the device's counter, {@code K1-261231-0042}. */
 final class ReceiptNumber {
 
-    /** The last counter that a number has room for. */
-    static final int MAX_COUNTER = 999_999_999;
+    /**
+     * How far a shift may count beyond its first counter. No till sells that much, so whatever is above comes from a
+     * device that is wrong, and taking it would push the counters of every later shift of the day up with it.
+     */
+    static final int MOST_A_SHIFT = 100_000;
 
     /** One spelling for each number: filled up to four digits, and no zeros in front of longer ones. */
     private static final Pattern COUNTER = Pattern.compile("(?!0000)[0-9]{4}|[1-9][0-9]{4,8}");

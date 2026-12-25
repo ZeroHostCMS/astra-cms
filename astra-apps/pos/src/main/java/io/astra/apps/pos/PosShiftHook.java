@@ -80,15 +80,15 @@ public class PosShiftHook implements DocLifecycleHook {
     }
 
     /**
-     * One above the highest counter received for the register on that day, so that a device that was wiped or replaced does
-     * not give out numbers again. The caller has the register alone and found no open shift. Every earlier shift is
+     * One above the highest counter submitted for the register on that day, so that a device that was wiped or replaced does
+     * not give out numbers again. A draft has no claim to its number: it gets that when it is submitted, if the number is
+     * still free, and one left over from a closed shift never can be. The caller has the register alone and found no open shift. Every earlier shift is
      * therefore closed, and no sale can still arrive for it.
      */
     private int firstCounter(String register, LocalDate day) {
         String start = ReceiptNumber.start(register, day);
-        int highest = docs.find(Pos.SALE, Map.of("register", register, "business_date", day.toString()), MOST_RECEIPTS_A_DAY).stream()
+        int highest = docs.find(Pos.SALE, Map.of("register", register, "business_date", day.toString(), "docstatus", "1"), MOST_RECEIPTS_A_DAY).stream()
                 .mapToInt(s -> ReceiptNumber.counter(s.getString("receipt_number"), start).orElse(0)).max().orElse(0);
-        if (highest == ReceiptNumber.MAX_COUNTER) throw DocValidationException.of("pos.shift.receipt-numbers-used-up", "field", "register", "register", register);
         return highest + 1;
     }
 

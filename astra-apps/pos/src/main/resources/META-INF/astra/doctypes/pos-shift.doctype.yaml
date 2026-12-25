@@ -12,7 +12,7 @@ fields:
   - { name: cashier,       type: Data,     read-only: true, in-list: true, label: Cashier }   # who opened it, the only one who can sell in it
   - { name: business_date, type: Date,     read-only: true, in-list: true, projected: true, label: Business date }   # the day it was opened, also after midnight
   - { name: opened_at,     type: Datetime, read-only: true, in-list: true, label: Opened at }
-  # One above the highest counter received for this register and business date. A device counts on from the highest of
+  # One above the highest counter submitted for this register and business date. A device counts on from the highest of
   # this less one, the counters of its own sales of the shift, which it asks for when it has lost its data, and what it
   # still remembers. It does not see a return that a manager made in the shift: after losing its data it sends its first
   # sale before it goes offline, and on pos.sale.receipt-number-taken, which saves nothing, tries the next number.

@@ -10,6 +10,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.regex.Pattern;
 
 /**
@@ -51,8 +52,12 @@ final class SaleForm {
         if (id == null || !UUID_V7.matcher(id).matches()) errors.add(Message.of("pos.sale.receipt-id-invalid", "field", "receipt_id"));
         else if (sale.name() != null && !sale.name().equals(id)) errors.add(Message.of("pos.sale.receipt-id-fixed", "field", "receipt_id"));
         String start = ReceiptNumber.start(shift.getString("register"), LocalDate.parse(shift.getString("business_date")));
-        if (ReceiptNumber.counter(sale.getString("receipt_number"), start).isEmpty()) {
+        OptionalInt counter = ReceiptNumber.counter(sale.getString("receipt_number"), start);
+        int last = Pos.number(shift.get("first_counter")).intValueExact() + ReceiptNumber.MOST_A_SHIFT;
+        if (counter.isEmpty()) {
             errors.add(Message.of("pos.sale.receipt-number-invalid", "field", "receipt_number", "example", start + "0001"));
+        } else if (counter.getAsInt() > last) {
+            errors.add(Message.of("pos.sale.receipt-number-too-high", "field", "receipt_number", "last", String.valueOf(last)));
         }
         if (Pos.blank(sale.get("device_time"))) errors.add(Message.of("doctype.field.required", "field", "device_time"));
         else {
