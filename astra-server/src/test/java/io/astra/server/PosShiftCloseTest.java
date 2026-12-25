@@ -40,6 +40,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.IntStream;
 
 import static io.restassured.RestAssured.given;
@@ -474,6 +475,80 @@ class PosShiftCloseTest {
     }
 
     @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-follow/cashier")
+    void aCountHoldsUntilTheNextReceipt() {
+        shop("close-follow");
+        String shift = shift("close-follow", "K1", AN);
+        // 15,000 too much, and the limit is 5,000: selling for 10,000 without counting again would bring it down to that
+        count("close-follow", shift, OPENING + 15_000).statusCode(200).body("data.counted_receipts", equalTo(0));
+        submit("close-follow", shift).then().statusCode(422).body("details.code", contains("pos.shift.difference-too-large"));
+        Document sold = sold("close-follow", water("close-follow", shift, 1));
+        submit("close-follow", shift).then().statusCode(422).body("details.code", contains("pos.shift.receipts-after-count"));
+        count("close-follow", shift, OPENING + 15_000).statusCode(200).body("data.counts", equalTo(2)).body("data.counted_receipts", equalTo(1));
+        sold("close-follow", water("close-follow", shift, 2));
+        submit("close-follow", shift).then().statusCode(422).body("details.code", contains("pos.shift.receipts-after-count"));
+        for (long amount : new long[] {OPENING + 15_000, OPENING + 20_000}) {
+            count("close-follow", shift, amount).statusCode(422).body("details.code", contains("pos.shift.counted-too-often"));
+        }
+        TenantContext.run("close-follow", () -> {   // from here on a manager
+            assertEquals("pos.shift.receipts-after-count", closing(shift));
+            store.update("PosShift", shift, Map.of("opening_cash", OPENING + 1_000)).orElseThrow();   // corrected, not counted
+            assertEquals("pos.shift.receipts-after-count", closing(shift));
+            store.update("PosShift", shift, Map.of("counted_cash", OPENING + 21_000)).orElseThrow();
+            Map<String, Object> back = giveBack("close-follow", shift, 3, sold, 10_000, 0, true);
+            store.submit("PosSale", store.insert("PosSale", back, AN).name()).orElseThrow();
+            assertEquals("pos.shift.receipts-after-count", closing(shift));   // a return follows a count as well
+            store.update("PosShift", shift, Map.of("counted_cash", OPENING + 11_000)).orElseThrow();
+            store.submit("PosShift", shift).orElseThrow();
+        });
+        figures(shiftNow("close-follow", shift), "counts 4", "counted_receipts 3", "cash_difference 0");
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-same/cashier")
+    void theSameAmountIsCountedAgainAfterACardSale() {
+        shop("close-same");
+        String shift = shift("close-same", "K1", AN);
+        for (int i = 0; i < 3; i++) count("close-same", shift, OPENING).statusCode(200).body("data.counts", equalTo(1));
+        sold("close-same", sale("close-same", shift, 1, 0, 10_000, "WATER 1 10000 8 741 0"));
+        submit("close-same", shift).then().statusCode(422).body("details.code", contains("pos.shift.receipts-after-count"));
+        for (int i = 0; i < 3; i++) count("close-same", shift, OPENING).statusCode(200).body("data.counts", equalTo(2)).body("data.counted_receipts", equalTo(1));
+        submit("close-same", shift).then().statusCode(200);
+        figures(shiftNow("close-same", shift), "cash_difference 0", "counts 2");
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-during/cashier")
+    void aSaleSavedDuringACountMakesItVoid() throws Exception {
+        shop("close-during");
+        String shift = shift("close-during", "K1", AN);
+        CountDownLatch selling = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        Map<String, Object> sale = water("close-during", shift, 1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<?> sold = pool.submit(() -> TenantContext.run("close-during", () -> tx.inTenantTx(conn -> {
+                store.submit("PosSale", store.insert("PosSale", sale, AN).name()).orElseThrow();
+                selling.countDown();
+                assertTrue(commit.await(30, TimeUnit.SECONDS));
+                return null;
+            })));
+            try {
+                assertTrue(selling.await(30, TimeUnit.SECONDS));
+                Future<Integer> counted = pool.submit(() -> count("close-during", shift, OPENING).extract().statusCode());
+                assertThrows(TimeoutException.class, () -> counted.get(1, TimeUnit.SECONDS));   // it has not seen the sale and waits for it
+                commit.countDown();
+                sold.get(30, TimeUnit.SECONDS);
+                assertEquals(200, counted.get(30, TimeUnit.SECONDS));
+            } finally {
+                commit.countDown();
+            }
+        }
+        figures(shiftNow("close-during", shift), "counted_receipts 0");
+        submit("close-during", shift).then().statusCode(422).body("details.code", contains("pos.shift.receipts-after-count"));
+        close("close-during", shift, OPENING + 10_000);
+    }
+
+    @Test
     @TestSecurity(user = "u-manager", roles = "/tenants/close-manager/store-manager")
     void aManagerClosesWithAnyDifference() {
         shop("close-manager");
@@ -801,7 +876,6 @@ class PosShiftCloseTest {
     void ofSalesRacingAClosingEachIsInTheVoucherOrLate() throws Exception {
         shop("close-race");
         String shift = shift("close-race", "K1", AN);
-        count("close-race", shift, OPENING).statusCode(200);
         List<Map<String, Object>> sales = IntStream.rangeClosed(1, 100).mapToObj(i -> water("close-race", shift, i)).toList();
         CountDownLatch some = new CountDownLatch(20);
         List<Map<String, Object>> refused = Collections.synchronizedList(new ArrayList<>());
@@ -818,12 +892,12 @@ class PosShiftCloseTest {
                         assertEquals(201, r.statusCode(), r.asString());
                     }
                     some.countDown();
-                    Thread.sleep(10);
+                    Thread.sleep(50);
                     return null;
                 }));
             }
             assertTrue(some.await(60, TimeUnit.SECONDS));
-            submit("close-race", shift).then().statusCode(200);
+            closeBetweenSales("close-race", shift, OPENING);
             for (Future<?> f : all) f.get(60, TimeUnit.SECONDS);
         }
         int accepted = 100 - refused.size();
@@ -847,6 +921,17 @@ class PosShiftCloseTest {
         assertBooksAgree("close-race");
     }
 
+    /** Counts and closes while others sell, again and again until no receipt came in between. */
+    private static int closeBetweenSales(String tenant, String shift, long cash) {
+        for (int attempt = 0; attempt < 500; attempt++) {
+            count(tenant, shift, cash).statusCode(200);
+            Response r = submit(tenant, shift);
+            if (r.statusCode() == 200) return 200;
+            r.then().statusCode(422).body("details.code", contains("pos.shift.receipts-after-count"));
+        }
+        throw new AssertionError("the shift never closed");
+    }
+
     @Test
     @TestSecurity(user = AN, roles = "/tenants/close-twice/store-manager")
     void aShiftClosedTwiceAtOnceIsPostedOnce() throws Exception {
@@ -867,11 +952,16 @@ class PosShiftCloseTest {
     @TestSecurity(user = AN, roles = "/tenants/close-mix/store-manager")
     void closingsLateSalesStockDocumentsAndSettingsNeverDeadlock() throws Exception {
         shop("close-mix");
+        String closed = null;
         for (int round = 0; round < 6; round++) {
             String one = shift("close-mix", "K1", AN);
             String two = shift("close-mix", "K2", AN);
-            for (String s : List.of(one, two)) count("close-mix", s, OPENING).statusCode(200);
             List<Callable<Integer>> work = new ArrayList<>();
+            for (int i = 0; closed != null && i < 2; i++) {   // some that are late for certain
+                Map<String, Object> sale = late(water("close-mix", closed, round * 10 + i + 5));
+                work.add(() -> send("close-mix", sale).statusCode());
+            }
+            closed = one;
             for (String shift : List.of(one, two)) {
                 for (int i = 0; i < 4; i++) {
                     Map<String, Object> sale = water("close-mix", shift, round * 10 + i + 1);
@@ -880,7 +970,7 @@ class PosShiftCloseTest {
                         return r.statusCode() == 422 ? send("close-mix", late(sale)).statusCode() : r.statusCode();
                     });
                 }
-                work.add(() -> submit("close-mix", shift).statusCode() + 1);
+                work.add(() -> closeBetweenSales("close-mix", shift, OPENING) + 1);
             }
             for (int i = 0; i < 3; i++) {
                 int cost = 3_000 + 500 * i;
@@ -893,7 +983,7 @@ class PosShiftCloseTest {
             }));
             assertEquals(Collections.nCopies(work.size(), 201), atOnce(work));
         }
-        assertEquals(plain(-48 * 9_259), balance("close-mix", "5111"));
+        assertEquals(plain(-58 * 9_259), balance("close-mix", "5111"));
         assertBooksAgree("close-mix");
     }
 
@@ -920,6 +1010,7 @@ class PosShiftCloseTest {
             store.submit("PosSale", store.insert("PosSale", sale, AN).name());
             store.update("PosShift", shift, Map.of("counted_cash", OPENING));
             copy("PosSale", (String) sale.get("receipt_id"), 1);   // submitted, and nothing says what it took from stock
+            store.update("PosShift", shift, Map.of("counted_cash", OPENING));
             assertEquals("pos.shift.costs-differ", closing(shift));
             copy("PosSale", sale.get("receipt_id") + "/1", 19_998);
             copy("PosSaleCost", (String) sale.get("receipt_number"), 19_999);

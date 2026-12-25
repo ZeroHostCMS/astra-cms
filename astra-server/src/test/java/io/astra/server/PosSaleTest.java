@@ -1306,6 +1306,7 @@ class PosSaleTest {
             assertTrue(some.await(60, TimeUnit.SECONDS));
             int counted = TenantContext.call("sale-close", () -> tx.inTenantTx(conn -> {   // in the order that closing has to take
                 store.lock("InventoryAccounts", "inventory-accounts", LockMode.SHARED);
+                store.lock("PosShift", shift, LockMode.EXCLUSIVE);   // so that no sale follows the count
                 close(shift);
                 int found = store.find("PosSale", Map.of("shift", shift, "docstatus", "1"), 5000).size();
                 Thread.sleep(300);   // sales that arrive now have to wait

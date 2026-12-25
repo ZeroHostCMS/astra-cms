@@ -27,6 +27,7 @@ fields:
   - { name: counted_cash,    type: Currency, label: Counted cash }
   - { name: first_count,     type: Currency, read-only: true, label: First count }
   - { name: counts,          type: Int,      read-only: true, label: Times counted }   # a cashier counts twice at most, a manager as often as needed
+  - { name: counted_receipts, type: Int,     read-only: true, label: Receipts when it was counted }   # with more than these the count is void
   # Written when the shift is closed, and never changed afterwards. The cashier reads them, so none tells a cost or an
   # account.
   - { name: expected_cash,   type: Currency, read-only: true, label: Expected cash }              # opening cash, and cash taken less given back
@@ -75,6 +76,7 @@ translations:
       counted_cash: Tiền đếm được
       first_count: Lần đếm đầu tiên
       counts: Số lần đếm
+      counted_receipts: Số phiếu lúc đếm
       expected_cash: Tiền phải có
       cash_difference: Chênh lệch tiền
       sales_count: Số phiếu bán

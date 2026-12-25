@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -130,6 +131,11 @@ public class PosShiftHook implements DocLifecycleHook {
      * A manager may correct what was typed in, but not the register: what was copied from it belongs to it. A cashier
      * counts the cash and nothing else, and at most {@link #MOST_COUNTS} times. The first count stays beside a corrected one.
      * Of two counts saved at one moment the kernel refuses the second, because the shift has changed since it was read.
+     *
+     * <p>A count holds for the receipts there were, and {@link ShiftPosting#close} refuses it once there are more: otherwise a
+     * cashier could move the difference with small sales until it is accepted. The same amount saved again is therefore a new
+     * count when receipts were added, and else the same one. A receipt that is being saved meanwhile is not seen here, so it
+     * can only make a good count invalid, never a stale one valid.
      */
     private void change(Document shift) {
         Document stored = docs.get(Pos.SHIFT, shift.name()).orElseThrow();
@@ -139,22 +145,27 @@ public class PosShiftHook implements DocLifecycleHook {
         }
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
         boolean manager = Pos.manages(caller);
-        if (!manager) requireOnlyCounted(stored, shift);
-        if (!Pos.blank(shift.get(COUNT)) && !same(stored.get(COUNT), shift.get(COUNT))) {   // the same amount again is the same count
+        Optional<String> other = changedBesidesCount(stored, shift);
+        if (!manager && other.isPresent()) throw new LocalizedException(403, Message.of("pos.shift.only-count", "field", other.get()));
+        int receipts = posting.receipts(shift.name());
+        boolean sameAmount = same(stored.get(COUNT), shift.get(COUNT));
+        // Whoever corrects another field has not counted, though the amount is among what is saved.
+        boolean countedAgain = sameAmount && other.isEmpty() && !same(stored.get("counted_receipts"), receipts);
+        if (!Pos.blank(shift.get(COUNT)) && (!sameAmount || countedAgain)) {
             int counts = Pos.blank(stored.get("counts")) ? 0 : Pos.number(stored.get("counts")).intValueExact();
             if (!manager && counts >= MOST_COUNTS) throw DocValidationException.of("pos.shift.counted-too-often", "field", COUNT, "max", MOST_COUNTS);
             shift.set("counts", counts + 1);
+            shift.set("counted_receipts", receipts);
         }
         if (Pos.blank(stored.get("first_count")) && !Pos.blank(shift.get(COUNT))) shift.set("first_count", shift.get(COUNT));
     }
 
-    private static void requireOnlyCounted(Document stored, Document shift) {
+    /** A field other than the count that differs from what is stored. */
+    private static Optional<String> changedBesidesCount(Document stored, Document shift) {
         Set<String> fields = new TreeSet<>(stored.data().keySet());
         fields.addAll(shift.data().keySet());   // also one that an overlay added
         fields.remove(COUNT);
-        for (String field : fields) {
-            if (!same(stored.get(field), shift.get(field))) throw new LocalizedException(403, Message.of("pos.shift.only-count", "field", field));
-        }
+        return fields.stream().filter(field -> !same(stored.get(field), shift.get(field))).findFirst();
     }
 
     private static boolean same(Object before, Object now) {

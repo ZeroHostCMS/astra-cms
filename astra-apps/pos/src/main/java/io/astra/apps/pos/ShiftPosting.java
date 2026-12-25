@@ -31,6 +31,11 @@ class ShiftPosting {
     @Inject TenantProfile tenant;
     @Inject BusinessClock clock;
 
+    /** How many receipts of the shift are submitted by now, sales and returns; at most one more than a shift can be closed with. */
+    int receipts(String shift) {
+        return docs.findTogether(List.of(new Selection(Pos.SALE, Map.of("shift", shift, "docstatus", "1"), List.of(), Pos.MOST_RECEIPTS + 1))).getFirst().size();
+    }
+
     /** Closes the books of a shift whose cash was counted, and fills in what they say. */
     void close(Document shift, boolean mayAcceptAnyDifference) {
         Document accounts = accounts();
@@ -43,6 +48,10 @@ class ShiftPosting {
         List<Document> costs = read.get(1);
         if (receipts.size() > Pos.MOST_RECEIPTS || costs.size() > Pos.MOST_RECEIPTS) {
             throw DocValidationException.of("pos.shift.too-many-receipts", "shift", shift.name(), "max", Pos.MOST_RECEIPTS);
+        }
+        // Before anything is said about the difference, and to managers as well: the amount belongs to other receipts.
+        if (Pos.blank(shift.get("counted_receipts")) || Pos.number(shift.get("counted_receipts")).intValueExact() != receipts.size()) {
+            throw DocValidationException.of("pos.shift.receipts-after-count", "field", "counted_cash");
         }
         // Every submitted receipt has written its cost. With one missing, the voucher would be wrong and nobody would know.
         if (receipts.size() != costs.size()) throw DocValidationException.of("pos.shift.costs-differ", "shift", shift.name());
