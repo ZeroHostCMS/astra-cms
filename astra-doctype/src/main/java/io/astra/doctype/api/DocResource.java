@@ -25,9 +25,11 @@ import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
-import jakarta.ws.rs.core.UriBuilder;
 import jakarta.ws.rs.core.UriInfo;
 
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -215,8 +217,11 @@ public class DocResource {
     }
 
     private Response created(Document d) {
-        return Response.created(UriBuilder.fromPath("/api/doc/{doctype}/{name}").build(d.doctype(), d.name())).entity(toJson(d)).build();
+        return Response.created(URI.create("/api/doc/" + segment(d.doctype()) + "/" + segment(d.name()))).entity(toJson(d)).build();
     }
+
+    /** Everything that means something in a path is escaped, the semicolon too: what follows one is not part of the name. */
+    private static String segment(String text) { return URLEncoder.encode(text, StandardCharsets.UTF_8).replace("+", "%20"); }
 
     private static LocalizedException notFound(String doctype, String name) {
         return new LocalizedException(404, Message.of("doc.not-found", "doctype", doctype, "name", name));
