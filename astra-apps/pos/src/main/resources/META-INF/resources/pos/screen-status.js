@@ -3,6 +3,9 @@
 import { differsBlock } from './screen-receipt.js';
 import { button, confirm, dateTime, fill, h, icon, money, note, spinner, toast } from './ui.js';
 
+/** How wrong the clock of the device is; a positive number of minutes is ahead. */
+export const clockText = (t, minutes) => (minutes > 0 ? t.clockAhead(Math.abs(minutes)) : t.clockBehind(Math.abs(minutes)));
+
 /** The answers to "are these yours?". They are about the receipts that were shown, not about one that came later. */
 export function answerButtons(app, ids, denied = false) {
   const { t, till } = app;
@@ -30,7 +33,7 @@ export function statusScreen(app) {
     const sendable = outbox.waiting - (unconfirmed?.count ?? 0) - (denied?.count ?? 0);
     fill(root,
       h('h1', { tabindex: '-1' }, t.statusTitle),
-      unconfirmed ? card('user', t.unsignedTitle, 'warn', h('p', null, t.unsignedNotice(unconfirmed.count, money(unconfirmed.total))), listOf(unconfirmed.ids), h('div', { class: 'answers' }, answerButtons(app, unconfirmed.ids))) : null,
+      unconfirmed ? card('user', t.unsignedTitle, 'warn', h('p', null, t.unsignedNotice(unconfirmed.count, money(unconfirmed.total), user.name)), listOf(unconfirmed.ids), h('div', { class: 'answers' }, answerButtons(app, unconfirmed.ids))) : null,
       denied ? card('user', t.deniedTitle, 'warn', h('p', null, t.deniedText), listOf(denied.ids), h('div', { class: 'answers' }, answerButtons(app, denied.ids, true))) : null,
       card(online ? 'online' : 'offline', online ? t.statusOnline : t.statusOffline, online ? 'ok' : 'warn',
         online ? null : h('p', null, t.statusOfflineText),
@@ -42,6 +45,7 @@ export function statusScreen(app) {
       outbox.others.length ? card('user', t.statusOthers, 'warn', h('p', null, t.statusOthersText), user?.manager ? h('p', null, t.statusOthersManager) : null,
         h('ul', { class: 'others' }, outbox.others.map(({ cashier, name, count }) => h('li', null, h('span', null, h('strong', null, name), h('span', { class: 'muted' }, t.statusWaiting(count))),
           user?.manager ? button(t.statusSendFor, { 'data-focus': 'for-' + cashier, disabled: !online, onclick: () => sendFor(cashier, name, count) }) : null)))) : null,
+      app.state.clockOff ? card('clock', t.statusClock, 'warn', h('p', null, clockText(t, app.state.clockOff))) : null,
       book ? card('clock', t.statusPrices, book.old ? 'warn' : 'ok', h('p', null, t.statusPricesAt(dateTime(book.fetchedAt))), book.old ? h('p', null, t.statusPricesOld) : null) : null,
       card('storage', t.statusStorage, storageSafe ? 'ok' : 'warn', h('p', null, storageSafe ? t.statusStorageSafe : t.statusStorageUnsafe)));
     // A manager also looks after the receipts of others, which the till does not count as theirs.

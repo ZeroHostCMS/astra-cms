@@ -23,8 +23,10 @@ export function payScreen(app) {
   let transferNote = '';     // the number that the receipt of this cart will have
   let numberFailed = null;
   let asking = false;
+  let shown;                 // waits until a code was on the screen long enough to be scanned
 
   const alerts = h('div');
+  const former = h('div');
   const head = h('div', { class: 'due' });
   const parts = h('div');
   const chooser = h('div');
@@ -37,6 +39,14 @@ export function payScreen(app) {
   const left = () => total - paidSoFar(app.draft.paid);
   const splitAmount = () => (part !== null && part > 0 && part <= left() ? part : null);
   const due = () => (split ? splitAmount() ?? 0 : left());
+
+  const coded = () => app.draft.coded ?? [];
+
+  /** A code that is gone from the screen may still be on the phone of the customer, or paid. */
+  function showCoded() {
+    const other = coded().filter((sum) => method !== 'VietQR' || sum !== due());
+    fill(former, other.length ? note('warn', h('strong', null, t.codedTitle(other.map((sum) => money(sum)).join(', '))), ' ', t.codedText) : null);
+  }
 
   /* ---------- parts of the picture ---------- */
 
@@ -125,6 +135,7 @@ export function payScreen(app) {
   }
 
   function qrContent() {
+    clearTimeout(shown);
     const sum = due();
     if (!sum) return null;
     if (!transferNote) {
@@ -137,6 +148,7 @@ export function payScreen(app) {
     } catch {
       return note('bad', t.qrFailed);
     }
+    shown = setTimeout(() => { if (!coded().includes(sum)) app.change({ coded: [...coded(), sum] }); }, 1000);
     const row = (label, value) => h('div', null, h('dt', null, label), h('dd', null, value));
     return h('div', { class: 'transfer' },
       h('figure', null, qrPicture(picture, t.qrAlt(money(sum), bank.holder)), h('figcaption', null, t.qrTitle)),
@@ -157,6 +169,7 @@ export function payScreen(app) {
   }
 
   function showFoot() {
+    showCoded();
     const last = due() === left();
     const sum = due();
     const short = method === 'Cash' && tendered !== null && tendered < sum;
@@ -182,6 +195,7 @@ export function payScreen(app) {
   }
 
   function show() {
+    clearTimeout(shown);
     showDue();
     if (total !== null && left() <= 0) {
       fill(chooser);
@@ -219,7 +233,8 @@ export function payScreen(app) {
 
   function takePart(payment) {
     if (!stillTheSame()) return;
-    app.change({ paid: [...app.draft.paid, payment] });
+    clearTimeout(shown);
+    app.change({ paid: [...app.draft.paid, payment], coded: payment.method === 'VietQR' ? coded().filter((sum) => sum !== payment.amount) : coded() });
     split = false;
     part = null;
     tendered = null;
@@ -259,7 +274,7 @@ export function payScreen(app) {
     app.go('');
   }
 
-  const root = h('div', { class: 'pay' }, summary, h('section', { class: 'pay-main' }, h('div', { class: 'pay-scroll' }, h('h1', { class: 'sr-only' }, t.payTitle), alerts, head, parts, chooser, panel), foot));
+  const root = h('div', { class: 'pay' }, summary, h('section', { class: 'pay-main' }, h('div', { class: 'pay-scroll' }, h('h1', { class: 'sr-only' }, t.payTitle), alerts, former, head, parts, chooser, panel), foot));
   showSummary();
   show();
   return {
@@ -267,6 +282,7 @@ export function payScreen(app) {
     element: root,
     focus: finish,
     update: () => { if (!selling) stillTheSame(); },
+    leave: () => clearTimeout(shown),
     back,
   };
 }

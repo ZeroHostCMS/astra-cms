@@ -174,18 +174,24 @@ export function sellScreen(app, { view }) {
     }
   }
 
+  /** What is said when lines go away; louder when the customer of an emptied cart may have paid by a code. */
+  function sayGone(was, text) {
+    const coded = !app.draft.lines.length && was.coded?.length ? `. ${t.codedTitle(was.coded.map((sum) => money(sum)).join(', '))} ${t.codedText}` : '';
+    toast(text + coded, { kind: coded ? 'bad' : undefined, action: t.undo, onaction: () => undo(was) });
+  }
+
   function change(line, qty) {
     const was = app.draft;
     app.change({ lines: setQty(app.draft.lines, line.row, qty) });
     showCart();
-    if (qty < 1) toast(t.lineRemoved(line.title), { action: t.undo, onaction: () => undo(was) });
+    if (qty < 1) sayGone(was, t.lineRemoved(line.title));
     announce(t.totalIs(money(app.priced().priced?.total ?? 0)));
   }
 
   /** Brings back the lines, unless that cart was sold or replaced meanwhile. */
   function undo(was) {
     if (app.draft.key !== was.key) return;
-    app.change({ lines: was.lines });
+    app.change({ lines: was.lines, coded: was.coded });
     showCart();
   }
 
@@ -193,7 +199,7 @@ export function sellScreen(app, { view }) {
     const was = app.draft;
     app.change({ lines: [] });
     showCart();
-    toast(t.cartCleared, { action: t.undo, onaction: () => undo(was) });
+    sayGone(was, t.cartCleared);
   }
 
   function pay() {

@@ -123,6 +123,7 @@ input.money-input { font-size: 24px; font-weight: 700; text-align: right; font-v
 .banner.warn { background: var(--warn-soft); } .banner.warn > .icon { color: var(--warn); }
 .banner.bad { background: var(--bad-soft); } .banner.bad > .icon { color: var(--bad); }
 .banner.asks { flex-wrap: wrap; padding-bottom: 8px; } .banner.asks > span { flex-basis: 60%; }
+.who > .icon { color: var(--accent); } .who h1 { font-size: clamp(32px, 9vw, 48px); line-height: 1.15; overflow-wrap: anywhere; } .who .btn { width: min(100%, 360px); }
 .answers { display: flex; flex-wrap: wrap; gap: 8px; }
 .differs { display: grid; gap: 10px; } .differs p { margin: 0; }
 .differs dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 0; }

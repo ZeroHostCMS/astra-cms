@@ -9,6 +9,52 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <script>
+    // Watches over the start, and needs no other file for it: one that does not arrive must not leave a blank page. It stands
+    // before the style sheet, because the browser neither draws the page nor runs a script while it waits for that one.
+    (function () {
+      var root = document.documentElement;
+      var language = '';
+      try { language = localStorage.getItem('astra-pos.language') || ''; } catch (e) { /* then that of the browser */ }
+      var english = (language || navigator.language || 'vi').slice(0, 2) === 'en';
+      var say = english
+        ? ['The till could not be loaded', 'A file of the till does not arrive. Check the connection, then try again. Receipts on this device are kept.', 'Try again']
+        : ['Chưa mở được máy bán hàng', 'Một phần của máy bán hàng chưa tải được. Hãy kiểm tra mạng rồi thử lại. Phiếu trên máy này vẫn còn.', 'Thử lại'];
+      function paint() {
+        var styles = document.querySelector('link[rel=stylesheet]');
+        if (!styles || styles.sheet || styles.media === 'print') return;
+        styles.addEventListener('load', function () { styles.media = 'all'; });
+        styles.media = 'print';   // the browser no longer waits for it; app.js still does
+      }
+      function show() {
+        if (root.dataset.loaded) return;
+        if (!document.body || !document.getElementById('main')) { setTimeout(show, 200); return; }
+        paint();
+        var box = document.createElement('div');
+        box.setAttribute('role', 'alert');
+        box.style.cssText = 'max-width:420px;margin:15vh auto 0;padding:0 20px;font:17px/1.5 system-ui,sans-serif;text-align:center';
+        ['h1', 'p', 'button'].forEach(function (name, i) {
+          var part = document.createElement(name);
+          part.textContent = say[i];
+          box.appendChild(part);
+        });
+        box.firstChild.style.fontSize = '24px';
+        box.lastChild.type = 'button';
+        box.lastChild.id = 'load-again';
+        box.lastChild.style.cssText = 'margin-top:20px;min-height:48px;padding:0 28px;border:0;border-radius:10px;background:#2d5be3;color:#fff;font:600 17px system-ui,sans-serif';
+        box.lastChild.onclick = function () { location.reload(); };
+        document.getElementById('main').replaceChildren(box);
+      }
+      setTimeout(paint, 2500);
+      setTimeout(show, 10000);
+      document.addEventListener('DOMContentLoaded', function () {
+        var opening = document.getElementById('opening');
+        if (opening && english) opening.textContent = 'Opening the till…';
+      });
+      // A file that is refused, unlike one that is only late, is known at once.
+      window.addEventListener('error', function (e) { if (e.target && (e.target.tagName === 'SCRIPT' || e.target.rel === 'stylesheet')) show(); }, true);
+    })();
+  </script>
   <link rel="stylesheet" href="pos.css">
 </head>
 <body>
@@ -16,7 +62,7 @@
     <header id="header"></header>
     <div id="banner"></div>
     <main id="main">
-      <div class="center"><img src="icon.svg" alt="" width="72" height="72"><p>Astra POS</p></div>
+      <div class="center" style="text-align: center"><img src="icon.svg" alt="" width="72" height="72"><p id="opening" role="status">Đang mở máy bán hàng…</p></div>
     </main>
   </div>
   <div id="toast"></div>

@@ -14,7 +14,7 @@ import { receiptScreen } from './screen-receipt.js';
 import { receiptsScreen } from './screen-receipts.js';
 import { returnScreen } from './screen-return.js';
 import { closeScreen, closedScreen } from './screen-close.js';
-import { answerButtons, statusScreen } from './screen-status.js';
+import { answerButtons, clockText, statusScreen } from './screen-status.js';
 
 const element = (id) => document.getElementById(id);
 
@@ -54,8 +54,11 @@ const app = {
   change(changes) {
     this.draft = { ...this.draft, ...changes, tenant: this.state.user?.tenant ?? this.draft.tenant };
     this.draftSafe = this.saveDraft(this.draft);
-    // An empty cart is not kept, so nobody could give its number back later.
-    if (!this.draft.lines.length && !this.draft.paid.length) this.releaseNumber(this.draft.key);
+    // An empty cart is not kept, so nobody could give its number back later. What was shown to its customer is no matter of the next.
+    if (!this.draft.lines.length && !this.draft.paid.length) {
+      this.releaseNumber(this.draft.key);
+      if (this.draft.coded?.length) this.change({ coded: [] });
+    }
   },
 
   /** Another receipt may have the number of a cart that is given up. After a sale this does nothing. */
@@ -101,7 +104,26 @@ const app = {
     }
   },
 
-  signIn() { return this.run('sign-in', () => this.till.signIn()); },
+  signIn() {
+    known.set(null);
+    return this.run('sign-in', () => this.till.signIn());
+  },
+
+  /** The person said that the name on the screen is theirs. */
+  itIsMe() {
+    known.set(this.state.user.id);
+    show();
+  },
+};
+
+// Who has seen their name since signing in. In the tab, like the sign-in itself, so that a reload does not ask again.
+const known = {
+  id: null,
+  get() { try { return sessionStorage.getItem('astra-pos.known') ?? this.id; } catch { return this.id; } },
+  set(id) {
+    this.id = id;
+    try { if (id) sessionStorage.setItem('astra-pos.known', id); else sessionStorage.removeItem('astra-pos.known'); } catch { /* asked again after a reload */ }
+  },
 };
 
 const running = new Set();
@@ -112,7 +134,7 @@ const hidden = new Set();   // banners that were dismissed in this window
 /* ---------- which screen ---------- */
 
 const SCREENS = {
-  starting: start.startingScreen, signIn: start.signInScreen, tenant: start.tenantScreen, registers: start.registersScreen, open: start.openScreen,
+  starting: start.startingScreen, who: start.whoScreen, signIn: start.signInScreen, tenant: start.tenantScreen, registers: start.registersScreen, open: start.openScreen,
   sell: sellScreen, pay: payScreen, receipt: receiptScreen, receipts: receiptsScreen, return: returnScreen, close: closeScreen, closed: closedScreen, status: statusScreen,
 };
 
@@ -121,6 +143,7 @@ function wanted() {
   const { state } = app;
   const { phase, user } = state;
   if (phase === 'starting') return { name: 'starting' };
+  if (user && !state.signInNeeded && phase !== 'signed-out' && known.get() !== user.id) return { name: 'who' };
   if (name === 'status') return { name: 'status' };
   if (phase === 'signed-out') return { name: 'signIn' };
   if (user && !user.tenant && user.tenants.length > 1) return { name: 'tenant' };
@@ -168,7 +191,7 @@ function show(force = false) {
 /** Receipts that nobody signed for are not on their way, although they wait. */
 const unsigned = ({ unconfirmed, denied }) => (unconfirmed?.count ?? 0) + (denied?.count ?? 0);
 
-const ROOTS = new Set(['starting', 'signIn', 'open', 'sell', 'closed']);
+const ROOTS = new Set(['starting', 'who', 'signIn', 'open', 'sell', 'closed']);
 
 function connection() {
   const { t, state } = app;
@@ -197,8 +220,8 @@ function renderHeader() {
     h('div', { class: 'where' },
       h('strong', null, state.register?.title ?? t.appName),
       h('span', null, (app.sellsHere && state.shift?.cashier) || (state.user?.name ?? ''))),
-    h('button', { type: 'button', class: 'chip ' + kind, 'data-focus': 'status', 'aria-label': `${text}. ${t.statusOpen}`, onclick: () => app.go('status') }, icon(picture), h('span', null, text)),
-    iconButton('menu', t.menu, { 'data-focus': 'menu', onclick: openMenu }));
+    ...(current?.name === 'who' ? [] : [h('button', { type: 'button', class: 'chip ' + kind, 'data-focus': 'status', 'aria-label': `${text}. ${t.statusOpen}`, onclick: () => app.go('status') }, icon(picture), h('span', null, text)),
+    iconButton('menu', t.menu, { 'data-focus': 'menu', onclick: openMenu })]));   // first the name, then everything else
   return undefined;
 }
 
@@ -245,12 +268,13 @@ function setLanguage(language) {
 function renderBanner() {
   const { t, state } = app;
   const { signInNeeded, storageSafe, book, outbox, problem } = state;
-  const quiet = state.phase === 'starting' || state.phase === 'signed-out' || current?.name === 'status';
+  const quiet = state.phase === 'starting' || state.phase === 'signed-out' || current?.name === 'status' || current?.name === 'who';
   const all = [problem && { id: 'problem-' + problem.code, kind: 'bad', text: app.message(problem), hide: true }, ...(quiet ? [] : [
-    outbox.unconfirmed && { id: 'unsigned', kind: 'warn', text: t.unsignedNotice(outbox.unconfirmed.count, money(outbox.unconfirmed.total)), buttons: [
+    outbox.unconfirmed && { id: 'unsigned', kind: 'warn', text: t.unsignedNotice(outbox.unconfirmed.count, money(outbox.unconfirmed.total), state.user.name), buttons: [
       button(t.bannerDetails, { 'data-focus': 'unsigned-show', onclick: () => app.go('status') }), ...answerButtons(app, outbox.unconfirmed.ids)] },
     outbox.attention && { id: 'attention', kind: 'bad', text: t.bannerAttention(outbox.attention), action: t.bannerDetails, run: () => app.go('status') },
     signInNeeded && { id: 'sign-in', kind: 'warn', text: t.bannerSignIn, action: t.signIn, run: () => app.signIn() },
+    state.clockOff && { id: 'clock', kind: 'warn', text: clockText(t, state.clockOff), hide: true },
     book?.old && { id: 'prices', kind: 'warn', text: t.bannerOldPrices(dateTime(book.fetchedAt)), hide: true },
     !storageSafe && { id: 'storage', kind: 'warn', text: t.bannerStorage, action: t.bannerDetails, run: () => app.go('status'), hide: true },
   ])].filter((b) => b && !hidden.has(b.id));
@@ -271,6 +295,7 @@ function changed() {
   // Also at the start: a till without a price book still writes amounts and times in the chosen language.
   if (!before || state.book?.currency !== before.book?.currency) setFormat(app.language, state.book?.currency);
   if (state.shift?.mine) app.closed = null;
+  if (state.phase === 'signed-out') known.set(null);
   if (state.user?.tenant && app.draft.tenant && app.draft.tenant !== state.user.tenant) app.clearDraft();
   if (restored && state.phase === 'selling' && app.sellsHere) {
     if (app.draft.lines.length) toast(app.t.cartRestored(pieces(app.draft.lines), time(restored)));
@@ -281,7 +306,7 @@ function changed() {
   show();
   renderHeader();
   // An unchanged banner stays as it is, or a screen reader would say it again with every sale.
-  const key = JSON.stringify([state.problem?.code, state.outbox.attention, state.outbox.unconfirmed?.ids, state.signInNeeded, state.storageSafe, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
+  const key = JSON.stringify([state.problem?.code, state.outbox.attention, state.outbox.unconfirmed?.ids, state.signInNeeded, state.storageSafe, state.clockOff, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
   if (key !== bannerKey) renderBanner();
   bannerKey = key;
 }
@@ -291,11 +316,19 @@ function shortcuts(e) {
   if (e.key === '/' && !e.target.closest('input, textarea') || e.key === 'F9') current?.screen.shortcut?.(e.key, e);
 }
 
+let silent;
 async function main() {
+  // Without its styles the till is no use to anybody: until they are there, the page says that a file is missing.
+  const styles = document.querySelector('link[rel=stylesheet]');
+  if (!styles.sheet) await new Promise((resolve) => { styles.addEventListener('load', resolve, { once: true }); });
+  document.documentElement.dataset.loaded = 'files';   // index.html watches until here; from here on this page speaks for itself
   app.t = textsFor(app.language);
   document.documentElement.lang = app.language;
   guardDoubleTaps(document);
   fill(element('main'), h('div', { class: 'center' }, h('img', { src: 'icon.svg', alt: '', width: 72, height: 72 }), spinner(app.t.starting)));
+  // IndexedDB can stay silent for good, for example when the disk is full or another window holds it. It is still waited for.
+  silent = setTimeout(() => fill(element('main'), h('div', { class: 'center', role: 'alert' }, icon('alert'), h('h1', null, app.t.storageSilent), h('p', null, app.t.storageSilentText),
+    button(app.t.tryAgain, { kind: 'primary big', 'data-focus': 'start-again', onclick: () => location.reload() }))), 10_000);
   const [till, claimed] = await Promise.all([createTill(), claimDraft({ storage: localStorageOrNone(), locks: navigator.locks })]);
   app.till = till;
   app.draft = claimed.draft;
@@ -317,6 +350,7 @@ async function main() {
   setInterval(() => { if (current?.name === 'sell') current.screen.update(); }, 30_000);
   // The cart is on the device already. Ask only when that did not work.
   window.addEventListener('beforeunload', (e) => { if (app.draftSafe === false && (app.draft.lines.length || paidSoFar(app.draft.paid))) e.preventDefault(); });
+  clearTimeout(silent);
   changed();
 }
 
@@ -326,6 +360,7 @@ function localStorageOrNone() {
 }
 
 main().catch((error) => {
+  clearTimeout(silent);
   const t = app.t ?? TEXTS.vi;
   fill(element('main'), h('div', { class: 'center' }, icon('alert'), h('h1', null, t.startFailed), h('p', { role: 'alert' }, app.message(error)),
     button(t.tryAgain, { kind: 'primary', onclick: () => location.reload() })));
