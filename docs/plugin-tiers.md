@@ -45,7 +45,7 @@ Three properties hold for every dynamic tier:
 | The slots of the demo app | `astra-apps/express` | `IntegrationSlots` (`carrier.booking`, `einvoice.issue`), `PricingSlots` (`pricing.base`, `pricing.customer`), `AnomalyDetector.Slot` (`ops.anomaly`) |
 | The slot of the point of sale | `astra-apps/pos` | `RetailInvoiceSlot` (`einvoice.retail`, with a trial before approval), `RetailInvoiceJob` |
 | Callers of the slots | `astra-apps/express` | `LayeredPricing`, `CarrierBookingJob`, `EInvoiceJob`, `AnomalyDetector` |
-| Sample Tier 1 plugins | `astra-apps/express-integrations/` (separate Maven build) | `fastship-1.0.0`, `fastship-1.1.0`, `fastship-1.2.0-bad`, `einvoice-vn`, `einvoice-kh`, `retail-einvoice-vn` |
+| Sample Tier 1 plugins | `astra-apps/express-integrations/` (separate Maven build) | `fastship-1.0.0`, `fastship-1.1.0`, `fastship-1.2.0-bad`, `einvoice-vn`, `einvoice-kh`, `retail-einvoice-sepay` |
 | Sample Wasm modules | `astra-apps/express/wasm/` (Rust) | `astra-pricing-pdk`, `khaigia-shopabc`, `anomaly-ops`, `tet-promo`, `runaway` |
 
 Business apps reach the platform through `astra-spi` only. A plugin jar sees `io.astra.spi.*` and the JDK, nothing

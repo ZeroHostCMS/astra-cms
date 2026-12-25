@@ -8,10 +8,21 @@ if JDK25=$(/usr/libexec/java_home -v 25 2>/dev/null); then export JAVA_HOME="$JD
 ./mvnw -q -f astra-apps/express-integrations/pom.xml package -DskipTests
 out=astra-apps/express-integrations/plugins
 mkdir -p "$out"
-for m in fastship-1.0.0 fastship-1.1.0 fastship-1.2.0-bad einvoice-vn einvoice-kh retail-einvoice-vn; do
+for m in fastship-1.0.0 fastship-1.1.0 fastship-1.2.0-bad einvoice-vn einvoice-kh retail-einvoice-sepay; do
   dir=astra-apps/express-integrations/$m
   id=$(sed -n 's/^id: *//p' "$dir/src/main/resources/META-INF/astra-app.yaml")
   version=$(sed -n 's/^version: *//p' "$dir/src/main/resources/META-INF/astra-app.yaml")
   cp "$dir/target/plugin-$m.jar" "$out/$id-$version.jar"
   printf '%-24s %6d bytes\n' "$id-$version.jar" "$(wc -c < "$out/$id-$version.jar")"
 done
+
+# The same SePay plugin for the partner sandbox of the demo, which needs no account at SePay. Its production URL is the
+# sandbox as well, so this jar can never reach the real service.
+local_dir=$(mktemp -d)
+trap 'rm -rf "$local_dir"' EXIT
+mkdir -p "$local_dir/META-INF"
+sed 's#https://einvoice-api[a-z-]*\.sepay\.vn#http://partner-sandbox:8090#g' \
+  astra-apps/express-integrations/retail-einvoice-sepay/src/main/resources/META-INF/astra-app.yaml > "$local_dir/META-INF/astra-app.yaml"
+cp "$out/retail-einvoice-sepay-1.0.0.jar" "$out/retail-einvoice-sepay-1.0.0-sandbox.jar"
+"${JAVA_HOME:+$JAVA_HOME/bin/}jar" --update --file "$out/retail-einvoice-sepay-1.0.0-sandbox.jar" -C "$local_dir" META-INF/astra-app.yaml
+echo "retail-einvoice-sepay-1.0.0-sandbox.jar (for the partner sandbox)"

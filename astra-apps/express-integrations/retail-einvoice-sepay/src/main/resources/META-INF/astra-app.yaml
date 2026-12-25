@@ -1,0 +1,17 @@
+id: retail-einvoice-sepay
+version: 1.0.0
+tier: isolated-jvm
+entrypoint: vn.sepay.einvoice.SepayEInvoice
+spi: io.astra.spi.integration.RetailInvoiceProvider
+provenance: { author: astra-localisation-vn, generator: human }
+capabilities:
+  network: [ "https://einvoice-api-sandbox.sepay.vn", "https://einvoice-api.sepay.vn" ]
+config:
+  sandbox-url: https://einvoice-api-sandbox.sepay.vn
+  production-url: https://einvoice-api.sepay.vn
+  # Words that the invoice itself carries, so they are not translated.
+  consumer: Bán cho người tiêu dùng
+  returned: "Điều chỉnh giảm do trả lại hàng theo phiếu {receipt}, cho hóa đơn ký hiệu {series} số {number} ngày {date}"
+  # How SePay says in a Failed answer, which has no error code, that it does not know whether an invoice was made.
+  unconfirmed: chưa xác nhận được kết quả
+runtime: { timeout: 15s, max-concurrency: 16 }
