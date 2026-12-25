@@ -68,6 +68,7 @@ class ShiftPosting {
     /**
      * Posts one sale that arrived after its shift was closed, dated today like its stock. The shift keeps its figures and
      * counts the sale beside them: its cash was in the drawer when it was counted, and most likely booked as a surplus.
+     * A sale made after closing is counted apart, because nobody counted its cash.
      */
     void late(Document sale, Document shift, ShiftTotals.Cost cost) {
         Document accounts = accounts();
@@ -76,9 +77,10 @@ class ShiftPosting {
         post(sale, clock.today(), totals.voucher(used(accounts), BigDecimal.ZERO),
                 Message.of("pos.ledger.late", "receipt", sale.getString("receipt_number"), "shift", shift.name()));
         Map<String, Object> review = new LinkedHashMap<>();
-        review.put("late_sales", amount(shift.get("late_sales")).intValueExact() + 1);
-        review.put("late_total", amount(shift.get("late_total")).add(receipt.total()));
-        review.put("late_cash", amount(shift.get("late_cash")).add(receipt.cash()));
+        String kind = Pos.yes(sale.get("after_closing")) ? "after_" : "late_";
+        review.put(kind + "sales", amount(shift.get(kind + "sales")).intValueExact() + 1);
+        review.put(kind + "total", amount(shift.get(kind + "total")).add(receipt.total()));
+        review.put(kind + "cash", amount(shift.get(kind + "cash")).add(receipt.cash()));
         review.put("needs_review", true);
         docs.updateSystemFields(Pos.SHIFT, shift.name(), shift.version(), review).orElseThrow();   // the caller has it alone
     }

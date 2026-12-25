@@ -10,11 +10,16 @@ naming: { field: receipt_id }
 fields:
   - { name: receipt_id,     type: Data,     required: true, label: Receipt ID }   # a UUIDv7 made on the device, also the Idempotency-Key
   - { name: receipt_number, type: Data,     required: true, in-list: true, projected: true, label: Receipt number }   # register, business date and the device's counter: K1-261231-0042
+  # What the customer's paper says, and what to search for: two receipts can have it when one of them arrived late.
+  - { name: printed_number, type: Data,     read-only: true, in-list: true, projected: true, label: Number on the paper }
   - { name: kind,           type: Select,   options: [Sale, Return], default: Sale, in-list: true, projected: true, label: Kind }
   - { name: shift,          type: Link,     options: PosShift, required: true, in-list: true, projected: true, label: Shift }
-  # Sent only after the server answered pos.shift.closed. The sale then keeps its printed number with -L behind it and
-  # posts a voucher of its own. Said of a shift that is still open it is ignored, and a return is never late.
+  # Sent only after the server answered pos.shift.closed. The sale then keeps its printed number with -L behind it,
+  # or -L2 and so on when that is taken, and posts a voucher of its own. Said of a shift that is still open it is ignored, and a return is never late.
   - { name: late,           type: Check,    projected: true, label: Arrived after the shift was closed }
+  # The customer paid more than 10 minutes after the shift was closed, by the device's clock less clock_offset: nobody
+  # counted that cash. Such a sale is late as well.
+  - { name: after_closing,  type: Check,    read-only: true, projected: true, label: Sold after the shift was closed }
   - { name: original,       type: Link,     options: PosSale, projected: true, label: Receipt returned }
   - { name: device_time,    type: Datetime, required: true, in-list: true, label: Time on the device }
   # Seconds that the device's clock was ahead of the server's, below zero when behind, at their last contact before the
@@ -46,9 +51,11 @@ translations:
     fields:
       receipt_id: Mã phiếu
       receipt_number: Số phiếu
+      printed_number: Số in trên phiếu
       kind: { label: Loại, options: { Sale: Bán, Return: Trả hàng } }
       shift: Ca
       late: Gửi lên sau khi ca đã đóng
+      after_closing: Bán sau khi ca đã đóng
       original: Phiếu bị trả
       device_time: Giờ trên thiết bị
       clock_offset: Đồng hồ thiết bị chạy nhanh (giây)

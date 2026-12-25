@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import java.lang.management.ManagementFactory;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -43,6 +44,7 @@ import java.util.stream.IntStream;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
@@ -715,7 +717,7 @@ class PosShiftCloseTest {
 
     @Test
     @TestSecurity(user = AN, roles = "/tenants/close-draft/cashier")
-    void aDraftOfAClosedShiftIsSubmittedOnceItSaysItIsLate() {
+    void aDraftOfAClosedShiftStaysOneAndTheSaleIsSentAnewAsLate() {
         shop("close-draft");
         String shift = shift("close-draft", "K1", AN);
         Map<String, Object> sale = water("close-draft", shift, 1);
@@ -724,7 +726,58 @@ class PosShiftCloseTest {
         figures(shiftNow("close-draft", shift), "drafts 1", "needs_review true");
         in("close-draft").post("/api/doc/PosSale/" + sale.get("receipt_id") + "/submit").then().statusCode(422).body("details.code", contains("pos.shift.closed"));
         assertEquals(List.of(), voucher("close-draft", (String) sale.get("receipt_id")));
+        Map<String, Object> anew = late(sale);
+        anew.put("receipt_id", water("close-draft", shift, 1).get("receipt_id"));
+        Document sold = sold("close-draft", anew);
+        assertEquals(sale.get("receipt_number") + "-L", sold.getString("receipt_number"));
+        assertEquals(VOUCHER_OF_WATER, voucher("close-draft", sold.name()));
+        assertEquals(0, TenantContext.call("close-draft", () -> store.get("PosSale", (String) sale.get("receipt_id"))).orElseThrow().docstatus());
         assertBooksAgree("close-draft");
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-printed/store-manager")
+    void theNumberOnThePaperFindsEveryReceiptThatHasIt() {
+        shop("close-printed");
+        String first = shift("close-printed", "K1", AN);
+        close("close-printed", first, OPENING);
+        String second = shift("close-printed", "K1", AN);
+        Map<String, Object> next = water("close-printed", second, 1);
+        Map<String, Object> late = late(water("close-printed", first, 1));
+        String printed = (String) next.get("receipt_number");
+        assertEquals(printed, late.get("receipt_number"));
+        sold("close-printed", next);
+        Document sold = sold("close-printed", late);
+        assertEquals(printed + "-L", sold.getString("receipt_number"));
+        in("close-printed").queryParam("printed_number", printed).get("/api/doc/PosSale").then().statusCode(200)
+                .body("name", containsInAnyOrder(next.get("receipt_id"), late.get("receipt_id")));
+        Document back = sold("close-printed", giveBack("close-printed", second, 2, sold, 10_000, 0, true));
+        assertEquals(back.getString("receipt_number"), back.getString("printed_number"));
+        Map<String, Object> claimed = water("close-printed", second, 3);
+        claimed.put("printed_number", "K1-1");
+        send("close-printed", claimed).then().statusCode(422).body("details.code", contains("doctype.field.read-only"));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-after/cashier")
+    void aSaleMadeAfterClosingIsMarkedAndCountedApart() {
+        shop("close-after");
+        String shift = shift("close-after", "K1", AN);
+        close("close-after", shift, OPENING);
+        OffsetDateTime closed = OffsetDateTime.parse(shiftNow("close-after", shift).getString("closed_at"));
+        // Seconds after closing on the device's clock, seconds that this clock was ahead, and whether the sale is marked
+        long[][] cases = {{-60, 0, 0}, {600, 0, 0}, {601, 0, 1}, {3600 + 600, 3600, 0}, {3600 + 601, 3600, 1}, {600 - 3600, -3600, 0}, {601 - 3600, -3600, 1}};
+        int number = 0;
+        for (long[] c : cases) {
+            Map<String, Object> sale = late(water("close-after", shift, ++number));
+            sale.put("device_time", closed.plusSeconds(c[0]).toString());
+            if (c[1] != 0) sale.put("clock_offset", c[1]);
+            send("close-after", sale).then().statusCode(201).body("data.late", equalTo(true)).body("data.after_closing", equalTo(c[2] == 1));
+        }
+        figures(shiftNow("close-after", shift), "late_sales 4", "late_total 40000", "late_cash 40000", "after_sales 3", "after_total 30000", "after_cash 30000", "needs_review true");
+        assertBooksAgree("close-after");
+        String open = shift("close-after", "K1", AN);
+        send("close-after", late(water("close-after", open, 50))).then().statusCode(201).body("data.after_closing", equalTo(false));
     }
 
     // --- At once ---

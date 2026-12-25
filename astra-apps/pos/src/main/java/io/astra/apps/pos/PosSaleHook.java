@@ -139,8 +139,18 @@ public class PosSaleHook implements DocLifecycleHook {
             ZonedDateTime now = clock.now().truncatedTo(ChronoUnit.SECONDS);
             sale.set("received_at", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(now));
         }
+        sale.set("printed_number", sale.getString("receipt_number"));   // before a late sale is given another one
         sale.set("late", shift.docstatus() != 0);   // said of an open shift it means nothing
+        sale.set("after_closing", shift.docstatus() != 0 && madeAfter(sale, OffsetDateTime.parse(shift.getString("closed_at"))));
         sale.set("time_differs", clockIsWrong(sale));
+    }
+
+    /** Whether the sale was made after {@code closed}, by more than clocks may differ. Its device knew how far off its clock was. */
+    private static boolean madeAfter(Document sale, OffsetDateTime closed) {
+        BigDecimal ahead = Pos.blank(sale.get("clock_offset")) ? BigDecimal.ZERO : Pos.number(sale.get("clock_offset"));
+        BigDecimal millis = BigDecimal.valueOf(Duration.between(closed, OffsetDateTime.parse(sale.getString("device_time"))).toMillis())
+                .subtract(ahead.movePointRight(3));
+        return millis.compareTo(BigDecimal.valueOf(CLOCKS_MAY_DIFFER.toMillis())) > 0;
     }
 
     /**

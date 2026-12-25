@@ -45,6 +45,10 @@ fields:
   - { name: late_sales,      type: Int,      read-only: true, label: Late sales }
   - { name: late_total,      type: Currency, read-only: true, label: Late sales (VAT included) }
   - { name: late_cash,       type: Currency, read-only: true, label: Cash of late sales }
+  # Sales made after closing, which are not among the late ones above: nobody counted their cash.
+  - { name: after_sales,     type: Int,      read-only: true, label: Sales made after closing }
+  - { name: after_total,     type: Currency, read-only: true, label: Sales made after closing (VAT included) }
+  - { name: after_cash,      type: Currency, read-only: true, label: Cash of sales made after closing }
   - { name: needs_review,    type: Check,    read-only: true, in-list: true, projected: true, label: To be reviewed }   # late sales, open stock or drafts
 
 permissions:
@@ -86,4 +90,7 @@ translations:
       late_sales: Số phiếu gửi trễ
       late_total: Tiền phiếu gửi trễ (đã gồm VAT)
       late_cash: Tiền mặt của phiếu gửi trễ
+      after_sales: Số phiếu bán sau khi đóng ca
+      after_total: Tiền phiếu bán sau khi đóng ca (đã gồm VAT)
+      after_cash: Tiền mặt của phiếu bán sau khi đóng ca
       needs_review: Cần xem lại
