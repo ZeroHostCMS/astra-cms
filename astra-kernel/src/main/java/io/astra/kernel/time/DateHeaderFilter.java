@@ -11,7 +11,10 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
-/** Every response says what time it is on the server ({@code Date}), so that a device can tell how wrong its own clock is. */
+/**
+ * An answer of the API says what time it is on the server ({@code Date}), so that a device can tell how wrong its own clock
+ * is. What is refused before it reaches a resource, such as a request without a sign-in or an unknown path, has none.
+ */
 @Provider
 public class DateHeaderFilter implements ContainerResponseFilter {
 
