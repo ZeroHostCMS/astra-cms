@@ -252,13 +252,21 @@ public class DocumentStore implements DocumentService {
         });
     }
 
-    /** The fields themselves and those that say which currency an amount is in: {@link Document#money} needs them. */
-    private static String[] readable(DocTypeDefinition def, List<String> fields) {
+    /**
+     * The fields themselves and those that say which currency an amount is in: {@link Document#money} needs them, and so
+     * do the rows of a Table field whose currency is a field of the document.
+     */
+    private String[] readable(DocTypeDefinition def, List<String> fields) {
         Set<String> names = new LinkedHashSet<>();
         for (String name : fields) {
             FieldDefinition field = def.field(name).orElseThrow(() -> new IllegalArgumentException(def.name() + " has no field " + name));
             names.add(name);
             if (field.currencyField() != null) names.add(field.currencyField());
+            if (field.type() != FieldType.TABLE) continue;
+            DocTypeDefinition child = overlays.effective(field.options().getFirst());
+            for (FieldDefinition cell : child.fields()) {
+                if (cell.currencyField() != null && child.field(cell.currencyField()).isEmpty()) names.add(cell.currencyField());
+            }
         }
         return names.toArray(String[]::new);
     }

@@ -24,10 +24,14 @@ public interface DocumentService {
      * One list for {@link #findTogether}.
      *
      * @param filters as in {@link #find}
-     * @param fields  the declared fields to read; every other one is absent from the documents, as if it were empty
+     * @param fields  the declared fields to read; every other one is absent from the documents, as if it were empty, except
+     *                those that say which currency an amount asked for is in, also an amount in the rows of a Table field
+     * @param limit   how many documents at most
      */
     record Selection(String doctype, Map<String, String> filters, List<String> fields, int limit) {
+        /** @throws IllegalArgumentException when {@code limit} is negative */
         public Selection {
+            if (limit < 0) throw new IllegalArgumentException("the limit for " + doctype + " must not be negative: " + limit);
             filters = Map.copyOf(filters);
             fields = List.copyOf(fields);
         }

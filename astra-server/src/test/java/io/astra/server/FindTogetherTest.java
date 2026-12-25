@@ -63,6 +63,46 @@ class FindTogetherTest {
         });
     }
 
+    /** The price of a row is in the currency of the sheet, its fee in a currency of its own. */
+    @Test
+    void amountsInRowsKeepTheirCurrency() {
+        TenantContext.run("tog-rows", () -> {
+            assertEquals(List.of("12.34 USD", "0.125 KWD", "12.34 USD"), rowAmounts(Map.of("currency", "USD"), "12.34"));
+            assertEquals(List.of("12 VND", "0.125 KWD", "12 VND"), rowAmounts(Map.of(), "12"));   // the default of a tenant
+        });
+        TenantContext.run("tog-rows-eur", () -> {
+            store.insert("TenantSettings", Map.of("base_currency", "EUR"), "fixture");
+            assertEquals(List.of("12.34 EUR", "0.125 KWD", "12.34 EUR"), rowAmounts(Map.of(), "12.34"));
+            assertEquals(List.of("12.34 USD", "0.125 KWD", "12.34 USD"), rowAmounts(Map.of("currency", "USD"), "12.34"));
+        });
+    }
+
+    /** Of the newest sheet, read with nothing but its rows: price, fee and amount; the same as a full read has them. */
+    private List<String> rowAmounts(Map<String, Object> sheet, String price) {
+        Map<String, Object> data = new java.util.HashMap<>(sheet);
+        data.put("lines", List.of(Map.of("qty", 1, "price", new java.math.BigDecimal(price), "fee", new java.math.BigDecimal("0.125"), "fee_currency", "KWD")));
+        String name = store.insert("TestSheet", data, "fixture").name();
+        Document read = store.findTogether(List.of(new Selection("TestSheet", Map.of(), List.of("lines"), 1))).getFirst().getFirst();
+        assertEquals(name, read.name());
+        List<String> amounts = amounts(read);
+        assertEquals(amounts(store.get("TestSheet", name).orElseThrow()), amounts);
+        return amounts;
+    }
+
+    private static List<String> amounts(Document sheet) {
+        Document.Row row = sheet.rows("lines").getFirst();
+        return java.util.stream.Stream.of("price", "fee", "amount").map(field -> row.money(field).toString()).toList();
+    }
+
+    @Test
+    void aNegativeLimitIsRefused() {
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> new Selection("Item", Map.of(), List.of(), -1)).getMessage().contains("-1"));
+        TenantContext.run("tog-none", () -> {
+            group("G", "Group", true);
+            assertEquals(List.of(List.of()), store.findTogether(List.of(new Selection("ItemGroup", Map.of(), List.of(), 0))));
+        });
+    }
+
     @Test
     void otherTenantsAreNotFound() {
         TenantContext.run("tog-iso-a", () -> group("SECRET", "Secret", true));
