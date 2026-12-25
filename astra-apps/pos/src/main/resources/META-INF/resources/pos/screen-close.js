@@ -1,7 +1,7 @@
 // Counting the cash and closing the shift. Nothing here says or hints at what should be in the drawer, or whether too much
 // or too little was counted, before the shift is closed: a count is only worth something when nobody knows the answer.
 
-import { pieces } from './cart.js';
+import { paidSoFar, pieces } from './cart.js';
 import { button, dateTime, fill, h, icon, money, moneyField, note, time } from './ui.js';
 
 const CASHIER_COUNTS = 2;
@@ -25,6 +25,7 @@ export function closeScreen(app) {
   function before() {
     const { online, outbox, user } = app.state;
     const cart = pieces(app.draft.lines);
+    const paid = paidSoFar(app.draft.paid);
     const others = outbox.others.reduce((sum, o) => sum + o.count, 0);
     const goStatus = () => button(t.closeGoStatus, { 'data-focus': 'unsent', onclick: () => app.go('status') });
     // What the server refused is no reason to keep a shift open for ever: a manager may close with it.
@@ -32,7 +33,7 @@ export function closeScreen(app) {
     fill(root, head(),
       h('ul', { class: 'facts' }, h('li', null, icon('lock'), t.closeStops), h('li', null, icon('cash'), t.countText), h('li', { class: 'strong' }, icon('alert'), user?.manager ? t.closeManager : t.closeOnce)),
       message ? note('bad', message) : null,
-      cart ? note('warn', t.closeCartOpen(cart)) : null,
+      paid ? note('bad', t.closePaidOpen(money(paid)), ' ', button(t.closeGoCart, { 'data-focus': 'open-cart', onclick: () => app.go('cart') })) : cart ? note('warn', t.closeCartOpen(cart)) : null,
       !online ? note('warn', t.closeOffline) : null,
       outbox.waiting ? note('warn', t.closeUnsent(outbox.waiting), ' ', kept ? null : goStatus()) : null,
       kept ? note('warn', user?.manager ? t.closeManagerMay(kept) : t.closeCallManager(kept), ' ', goStatus()) : null,

@@ -61,6 +61,7 @@ export function returnScreen(app, { param: id }) {
     const mine = ++asked;
     preview = null;
     failure = null;
+    sent = false;   // it was said of the former amount
     const lines = chosen();
     if (!lines.length) { showResult(); return; }
     fill(result, spinner(t.refundCounting));

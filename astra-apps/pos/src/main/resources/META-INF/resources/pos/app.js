@@ -54,6 +54,8 @@ const app = {
   change(changes) {
     this.draft = { ...this.draft, ...changes, tenant: this.state.user?.tenant ?? this.draft.tenant };
     this.draftSafe = this.saveDraft(this.draft);
+    // Whoever wanted an invoice for these goods is not the next customer.
+    if (!this.draft.lines.length) this.buyer = null;
     // An empty cart is not kept, so nobody could give up its number later. What was shown to its customer is no matter of the next.
     if (!this.draft.lines.length && !this.draft.paid.length) {
       this.releaseNumber(this.draft.key);
@@ -296,7 +298,11 @@ function changed() {
   // Also at the start: a till without a price book still writes amounts and times in the chosen language.
   if (!before || state.book?.currency !== before.book?.currency) setFormat(app.language, state.book?.currency);
   if (state.shift?.mine) app.closed = null;
-  if (state.user?.tenant && app.draft.tenant && app.draft.tenant !== state.user.tenant) app.clearDraft();
+  if (state.user?.tenant && app.draft.tenant && app.draft.tenant !== state.user.tenant) {
+    const paid = paidSoFar(app.draft.paid);
+    app.clearDraft();
+    if (paid) toast(app.t.paidOfOtherShop(money(paid)), { kind: 'bad' });
+  }
   if (restored && state.phase === 'selling' && app.sellsHere) {
     if (app.draft.lines.length) toast(app.t.cartRestored(pieces(app.draft.lines), time(restored)));
     restored = null;

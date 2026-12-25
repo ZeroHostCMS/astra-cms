@@ -4,7 +4,7 @@
 import { bare, emailLooksRight, paidSoFar, pieces, quickAmounts, taxCodeLooksRight } from './cart.js';
 import { qrMatrix, qrPath } from './qr.js';
 import { vietQr } from './vietqr.js';
-import { amount, announce, button, confirm, currencyDigits, dialog, fill, h, icon, iconButton, money, moneyField, note, spinner } from './ui.js';
+import { amount, announce, button, confirm, currencyDigits, dialog, fill, h, icon, iconButton, money, moneyField, note, spinner, SETTLE } from './ui.js';
 
 export function payScreen(app) {
   const { t, till } = app;
@@ -23,6 +23,7 @@ export function payScreen(app) {
   let transferNote = '';     // the number that the receipt of this cart will have
   let numberFailed = null;
   let asking = false;
+  let changedAt = -Infinity; // when another amount than before was last asked for
   let shown;                 // waits until a code was on the screen long enough to be scanned
 
   const alerts = h('div');
@@ -219,10 +220,13 @@ export function payScreen(app) {
     fill(alerts, note('bad', priced ? t.priceChanged(money(total)) : app.message(error)));
     showSummary();
     show();
+    changedAt = performance.now();
     return false;
   }
 
   function take() {
+    // The second half of a double tap, or of Enter pressed twice, was meant for the amount before: nobody has seen this one paid.
+    if (performance.now() - changedAt < SETTLE) return;
     if (finish.disabled || selling || !stillTheSame()) return;
     const sum = due();
     if (left() === 0) { sell(app.draft.paid); return; }
@@ -240,6 +244,7 @@ export function payScreen(app) {
     tendered = null;
     fill(alerts);
     show();
+    changedAt = performance.now();
     announce(`${t.stillToPay} ${money(left())}`);
   }
 

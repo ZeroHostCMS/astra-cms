@@ -199,7 +199,7 @@ export function toast(text, { kind = 'info', action, onaction } = {}) {
 
 // Buttons of two steps lie on top of each other: without this, a double tap on "take payment" would also press "done".
 const SAME_PLACE = 48;
-const SETTLE = 600;
+export const SETTLE = 600;
 let changedAt = -Infinity;
 let last = null;
 

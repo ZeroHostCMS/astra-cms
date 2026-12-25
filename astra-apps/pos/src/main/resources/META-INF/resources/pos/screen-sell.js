@@ -3,10 +3,10 @@
 // The tiles are built once for each price book. A tap changes a badge and the cart, never the whole menu, so 300 items
 // stay fast on a cheap tablet.
 
-import { modifiersOf, pieces, put, search, searchIndex, setQty } from './cart.js';
+import { modifiersOf, paidSoFar, pieces, put, search, searchIndex, setQty } from './cart.js';
 import { uuid } from './draft.js';
 import { chooseOptions } from './screen-options.js';
-import { amount, announce, appeared, button, fill, h, icon, iconButton, money, note, spinner, stepper, toast } from './ui.js';
+import { amount, announce, appeared, button, confirm, fill, h, icon, iconButton, money, note, spinner, stepper, toast } from './ui.js';
 
 /** More tiles than anybody reads; typing one more letter is faster than scrolling. */
 const RESULTS = 60;
@@ -177,26 +177,44 @@ export function sellScreen(app, { view }) {
   /** What is said when lines go away; louder when the customer of an emptied cart may have paid by a code. */
   function sayGone(was, text) {
     const coded = !app.draft.lines.length && was.coded?.length ? `. ${t.codedTitle(was.coded.map((sum) => money(sum)).join(', '))} ${t.codedText}` : '';
-    toast(text + coded, { kind: coded ? 'bad' : undefined, action: t.undo, onaction: () => undo(was) });
+    const emptied = !app.draft.lines.length;
+    toast(text + coded, { kind: coded ? 'bad' : undefined, action: t.undo, onaction: () => undo(was, emptied) });
   }
 
-  function change(line, qty) {
-    const was = app.draft;
-    app.change({ lines: setQty(app.draft.lines, line.row, qty) });
+  /** Money that was received belongs to this cart. It goes back to the customer first, or the next one would pay less. */
+  async function mayEmpty() {
+    const { key, paid } = app.draft;
+    if (!paid.length) return true;
+    const parts = paid.map((p) => `${p.method === 'Cash' ? t.cash : t.vietqr} ${money(p.amount)}`).join(', ');
+    if (!(await confirm({ title: t.clearPaidTitle(money(paidSoFar(paid))), text: t.clearPaidText(parts), yes: t.clearPaidYes, no: t.cancel, closeLabel: t.close, danger: true }))) return false;
+    if (app.draft.key !== key) return false;
+    app.change({ paid: [] });
+    return true;
+  }
+
+  const before = () => ({ ...app.draft, buyer: app.buyer });
+
+  async function change(line, qty) {
+    const lines = setQty(app.draft.lines, line.row, qty);
+    if (!lines.length && !(await mayEmpty())) return;
+    const was = before();
+    app.change({ lines });
     showCart();
     if (qty < 1) sayGone(was, t.lineRemoved(line.title));
     announce(t.totalIs(money(app.priced().priced?.total ?? 0)));
   }
 
   /** Brings back the lines, unless that cart was sold or replaced meanwhile. */
-  function undo(was) {
+  function undo(was, emptied) {
     if (app.draft.key !== was.key) return;
     app.change({ lines: was.lines, coded: was.coded });
+    if (emptied) app.buyer = was.buyer;
     showCart();
   }
 
-  function clearCart() {
-    const was = app.draft;
+  async function clearCart() {
+    if (!(await mayEmpty())) return;
+    const was = before();
     app.change({ lines: [] });
     showCart();
     sayGone(was, t.cartCleared);
@@ -221,13 +239,14 @@ export function sellScreen(app, { view }) {
 
     fill(cart,
       h('div', { class: 'cart-head' }, h('h1', { tabindex: '-1' }, t.cart), count ? h('span', { class: 'muted' }, t.pieces(count)) : null,
-        lines.length ? button(t.cartClear, { kind: 'quiet', iconName: 'trash', 'data-focus': 'clear', onclick: clearCart }) : null),
+        lines.length || app.draft.paid.length ? button(t.cartClear, { kind: 'quiet', iconName: 'trash', 'data-focus': 'clear', onclick: clearCart }) : null),
       lines.length ? h('ul', { class: 'lines' }, lines.map((line) => cartLine(line, priceOf.get(line.row), titles)))
         : h('div', { class: 'empty' }, icon('receipt'), h('strong', null, t.cartEmpty), h('p', null, t.cartEmptyText)),
       h('div', { class: 'cart-foot' },
         error ? note('bad', app.message(error)) : null,
         priced?.discount ? h('div', { class: 'sum-row' }, h('span', null, t.discount), h('span', { class: 'saving' }, '−' + amount(priced.discount))) : null,
         h('div', { class: 'sum-row grand' }, h('span', null, t.total), h('strong', null, error ? '–' : money(priced?.total ?? 0))),
+        app.draft.paid.length ? h('div', { class: 'sum-row' }, h('span', null, t.paidParts), h('span', null, money(paidSoFar(app.draft.paid)))) : null,
         button(t.pay, { kind: 'primary big', iconName: 'cash', 'data-focus': 'pay', 'aria-keyshortcuts': 'F9', disabled: !priced, onclick: pay })));
 
     const newBar = lines.length > 0 && !bar.childElementCount;
