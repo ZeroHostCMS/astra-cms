@@ -62,7 +62,7 @@ SaaS sign-up, plans and billing (the next plan); managers limited to one store; 
 | 4 | [Recipes and stock documents](./phase-04-recipes-and-stock-documents.md) | Completed |
 | 5 | [Atomic, retry-safe submit](./phase-05-atomic-idempotent-submit.md) | Completed |
 | 6 | [Shift, sale and return](./phase-06-pos-shift-sale-return.md) | Completed |
-| 7 | [Shift close and posting](./phase-07-shift-close-and-posting.md) | In progress |
+| 7 | [Shift close and posting](./phase-07-shift-close-and-posting.md) | Completed |
 | 8 | [POS screen and offline mode](./phase-08-pos-screen-offline.md) | Pending |
 | 9 | [Retail e-invoice](./phase-09-retail-einvoice.md) | Pending |
 | 10 | [Agent promotions and shift investigator](./phase-10-agent-promotions-and-shift-investigator.md) | Pending |

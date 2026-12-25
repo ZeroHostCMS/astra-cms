@@ -1,7 +1,7 @@
 ---
 phase: 7
 title: "Shift close and posting"
-status: in-progress
+status: completed
 priority: P1
 effort: ""
 dependencies: [6]
@@ -56,10 +56,10 @@ Closing a shift counts the cash and posts one balanced voucher.
 
 ## Verification
 
-- [ ] A shift with cash, QR, discounts, VAT and a return matches a hand-calculated voucher.
-- [ ] The same shift under the direct tax method posts no VAT line.
-- [ ] 100 sales racing one close: every accepted sale is in the voucher exactly once.
-- [ ] A late sale keeps the trial balance balanced and flags its shift.
-- [ ] Inventory accounts equal stock value after closing.
-- [ ] A cashier sees neither the expected cash before counting nor any cost, and cannot close with a difference above the limit.
-- [ ] A late sale whose number the next shift has used is kept, and so is that shift's sale.
+- [x] A shift with cash, QR, discounts, VAT and a return matches a hand-calculated voucher.
+- [x] The same shift under the direct tax method posts no VAT line.
+- [x] 100 sales racing one close: every accepted sale is in the voucher exactly once.
+- [x] A late sale keeps the trial balance balanced and flags its shift.
+- [x] Inventory accounts equal stock value after closing.
+- [x] A cashier sees neither the expected cash before counting nor any cost, and cannot close with a difference above the limit.
+- [x] A late sale whose number the next shift has used is kept, and so is that shift's sale.
