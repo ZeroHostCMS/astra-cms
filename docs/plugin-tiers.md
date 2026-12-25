@@ -43,8 +43,9 @@ Three properties hold for every dynamic tier:
 | Rules as data | `astra-kernel` → `io.astra.kernel.rules` | `RuleValidator` (the safety boundary), `RuleEngine` (compile per SHA-256, deadline, fired-rule cap) |
 | Pod identity | `astra-kernel` → `io.astra.kernel.cluster.PodIdentity` | `POD_NAME` from the downward API, the `X-Astra-Pod` header |
 | The slots of the demo app | `astra-apps/express` | `IntegrationSlots` (`carrier.booking`, `einvoice.issue`), `PricingSlots` (`pricing.base`, `pricing.customer`), `AnomalyDetector.Slot` (`ops.anomaly`) |
+| The slot of the point of sale | `astra-apps/pos` | `RetailInvoiceSlot` (`einvoice.retail`, with a trial before approval), `RetailInvoiceJob` |
 | Callers of the slots | `astra-apps/express` | `LayeredPricing`, `CarrierBookingJob`, `EInvoiceJob`, `AnomalyDetector` |
-| Sample Tier 1 plugins | `astra-apps/express-integrations/` (separate Maven build) | `fastship-1.0.0`, `fastship-1.1.0`, `fastship-1.2.0-bad`, `einvoice-vn`, `einvoice-kh` |
+| Sample Tier 1 plugins | `astra-apps/express-integrations/` (separate Maven build) | `fastship-1.0.0`, `fastship-1.1.0`, `fastship-1.2.0-bad`, `einvoice-vn`, `einvoice-kh`, `retail-einvoice-vn` |
 | Sample Wasm modules | `astra-apps/express/wasm/` (Rust) | `astra-pricing-pdk`, `khaigia-shopabc`, `anomaly-ops`, `tet-promo`, `runaway` |
 
 Business apps reach the platform through `astra-spi` only. A plugin jar sees `io.astra.spi.*` and the JDK, nothing
@@ -68,6 +69,7 @@ sequenceDiagram
     Hook->>DB: stage Draft, generator human|claude-code
     Admin->>API: POST /submit (approval)
     API->>Hook: onSubmit
+    Hook->>Hook: Tier 1: the slot may try the jar on samples (SlotContract.trial) and refuse it
     Hook->>DB: Live if nothing serves the slot yet, else Canary on this pod; supersede older canaries
     loop every 2 s
         Job->>DB: heartbeat, add this pod's calls/errors/p99
@@ -123,6 +125,7 @@ static class Carrier implements SlotContract {
     @Override public String slot() { return "carrier.booking"; }
     @Override public String tier() { return "isolated-jvm"; }          // or "wasm", "rules"
     @Override public Class<?> spi() { return CarrierAdapter.class; }    // Tier 1 only: the interface the jar implements
+    // trial(copies) tries a Tier 1 jar while an admin approves it; without it a jar is first called after approval
     // selfTest(byte[]) runs Wasm modules and rule sets once on sample input at save; throw DocValidationException to refuse
 }
 ```
@@ -233,7 +236,9 @@ Say these out loud when you evaluate or extend the core:
 - **Deadlines are wall-clock.** On a saturated CPU a rule set or module can miss its deadline and the order falls back
   to the previous layer. [benchmark.md](benchmark.md) measures how often; size pods so this stays rare.
 - **Idempotency depends on the partner.** The platform retries with the same business key; a provider plugin for a
-  service that is not idempotent must look the order up before issuing again.
+  service that is not idempotent must look the order up before issuing again. Only `einvoice.retail` checks this
+  before approval, with trial receipts and two separately loaded copies of the plugin; the check runs inside the
+  approving request and calls the plugin's service.
 - **Canary is by pod, not by percentage of requests**, and releases are pinned by SHA-256 only: no signatures, SBOM or
   OCI registry yet.
 - **One customer's orders serialise on its credit row.** Submitting an order reserves credit through a Seata AT branch
