@@ -3,8 +3,8 @@
 import { differsBlock } from './screen-receipt.js';
 import { button, confirm, dateTime, fill, h, icon, money, note, spinner, toast } from './ui.js';
 
-/** How wrong the clock of the device is; a positive number of minutes is ahead. */
-export const clockText = (t, minutes) => (minutes > 0 ? t.clockAhead(Math.abs(minutes)) : t.clockBehind(Math.abs(minutes)));
+/** How wrong the clock of the device is; a positive number of seconds is ahead. */
+export const clockText = (t, seconds) => (seconds > 0 ? t.clockAhead : t.clockBehind)(Math.round(Math.abs(seconds) / 60));
 
 /** The answers to "are these yours?". They are about the receipts that were shown, not about one that came later. */
 export function answerButtons(app, ids, denied = false) {
@@ -45,7 +45,8 @@ export function statusScreen(app) {
       outbox.others.length ? card('user', t.statusOthers, 'warn', h('p', null, t.statusOthersText), user?.manager ? h('p', null, t.statusOthersManager) : null,
         h('ul', { class: 'others' }, outbox.others.map(({ cashier, name, count }) => h('li', null, h('span', null, h('strong', null, name), h('span', { class: 'muted' }, t.statusWaiting(count))),
           user?.manager ? button(t.statusSendFor, { 'data-focus': 'for-' + cashier, disabled: !online, onclick: () => sendFor(cashier, name, count) }) : null)))) : null,
-      app.state.clockOff ? card('clock', t.statusClock, 'warn', h('p', null, clockText(t, app.state.clockOff))) : null,
+      app.state.clockAhead ? card('clock', t.statusClock, 'warn', h('p', null, clockText(t, app.state.clockAhead))) : null,
+      app.state.outdated ? card('alert', t.outdatedTitle, 'warn', h('p', null, app.state.outdated === 'ready' ? t.outdatedReady : t.outdatedWaiting)) : null,
       book ? card('clock', t.statusPrices, book.old ? 'warn' : 'ok', h('p', null, t.statusPricesAt(dateTime(book.fetchedAt))), book.old ? h('p', null, t.statusPricesOld) : null) : null,
       card('storage', t.statusStorage, storageSafe ? 'ok' : 'warn', h('p', null, storageSafe ? t.statusStorageSafe : t.statusStorageUnsafe)));
     // A manager also looks after the receipts of others, which the till does not count as theirs.

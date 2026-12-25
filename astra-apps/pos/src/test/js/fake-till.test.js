@@ -47,7 +47,7 @@ test('a return whose connection breaks stays one return, and is not sent until t
   assert.equal((await till.receipts()).filter((r) => r.kind === 'Return').length, 1);
 });
 
-test('a number is promised to one cart, used by its sale, and free again when the cart is given up', async () => {
+test('a number is promised to one cart, used by its sale, and given to nobody else when the cart is given up', async () => {
   const till = new FakeTill({ sendAfter: 0 });
   const number = await till.reserveNumber('k');
   assert.equal(await till.reserveNumber('k'), number);
@@ -55,7 +55,8 @@ test('a number is promised to one cart, used by its sale, and free again when th
   assert.equal((await till.sell({ key: 'k', lines, payments: cash })).printedNumber, number);
   const next = await till.reserveNumber('given up');
   await till.releaseNumber('given up');
-  assert.equal(await till.reserveNumber('new'), next);
+  assert.notEqual(await till.reserveNumber('new'), next);
+  assert.notEqual(await till.reserveNumber('given up'), next);
 });
 
 test('receipts that nobody signed for wait for an answer, and none of them is dropped', async () => {
