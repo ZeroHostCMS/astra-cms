@@ -1,0 +1,16 @@
+name: TaxCategoryRate
+module: erp
+kind: child
+
+# A rate that takes over from the one before it at midnight of its first day, on the clock of the shop. Rows whose day has
+# passed stay: sales of the days before are still checked with the rate of their own day.
+fields:
+  - { name: first_day,    type: Date,  required: true, label: First day }
+  - { name: rate_percent, type: Float, required: true, label: Rate (%) }
+
+translations:
+  vi:
+    label: Thuế suất áp dụng sau
+    fields:
+      first_day: Ngày bắt đầu áp dụng
+      rate_percent: Thuế suất (%)
