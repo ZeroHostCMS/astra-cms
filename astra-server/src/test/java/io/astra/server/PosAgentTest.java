@@ -33,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -586,10 +587,10 @@ class PosAgentTest {
         });
         String explain = "{\"shift\":\"" + made.get("shift") + "\"}";
         JsonPath before = answer("agent-buyer", "pos_shift_explain", explain);
-        assertEquals("not recorded", before.getString("cash.last_count.counted_by"));
+        assertEquals("not recorded", before.getString("cash.last_count.recorded_by"));
         TenantContext.run("agent-buyer", () -> stored("PosShift", made.get("shift"), "{\"first_counted_by\":\"u-an\",\"counted_by\":\"u-manager\"}"));
         JsonPath after = answer("agent-buyer", "pos_shift_explain", explain);
-        assertEquals("u-an u-manager", after.getString("cash.first_count.counted_by") + " " + after.getString("cash.last_count.counted_by"));
+        assertEquals("u-an u-manager", after.getString("cash.first_count.recorded_by") + " " + after.getString("cash.last_count.recorded_by"));
         Map.of("pos_shift_explain", explain, "pos_promotion_backtest", offer(HAPPY_HOUR), "pos_promotion_propose", offer(startingToday("agent-buyer")),
                 "pos_stock_variance", "{\"count\":\"" + made.get("count") + "\"}").forEach((tool, arguments) -> {
             JsonPath all = tool("agent-buyer", tool, arguments);
@@ -731,7 +732,11 @@ class PosAgentTest {
             made.put("draft", store.insert("PosSale", rungUp(shift, 5, book, clock.now().toOffsetDateTime(), "CAKE 1"), AN).name());
             Map<String, Object> preview = receipt(shift, 8, clock.now().toOffsetDateTime());
             preview.putAll(Map.of("kind", "Return", "original", cakes.name(), "lines", List.of(Map.of("item", "CAKE", "original_line", cakes.rows("lines").getFirst().id(), "quantity", 1))));
-            store.insert("PosSale", preview, "u-manager");   // a return that somebody only looked at is no unsent sale
+            store.insert("PosSale", preview, "u-manager");   // a return that somebody only looked at
+            Map<String, Object> unfinished = new LinkedHashMap<>(preview);
+            unfinished.putAll(receipt(shift, 9, clock.now().toOffsetDateTime()));
+            unfinished.put("payments", List.of(Map.of("method", "Cash", "amount", 25_000)));
+            made.put("unfinished", store.insert("PosSale", unfinished, "u-manager").name());
             store.update("PosShift", shift, Map.of("counted_cash", 530_000)).orElseThrow();
             close(shift, 537_000);   // expected: 500,000 + 50,000 + 15,000 - 25,000 = 540,000
             made.put("late", sell(late(rungUp(shift, 6, book, clock.now().toOffsetDateTime(), "CAKE 1"))).name());
@@ -741,11 +746,13 @@ class PosAgentTest {
         int before = documents("agent-shift");
         JsonPath e = answer("agent-shift", "pos_shift_explain", "{\"shift\":\"" + made.get("shift") + "\"}");
         assertEquals(List.of(540_000, 537_000, 530_000, -3_000, 2), List.of(e.getInt("cash.expected_cash.value"), e.getInt("cash.last_count.value"), e.getInt("cash.first_count.value"),
-                e.getInt("cash.counted_less_expected.value"), e.getInt("cash.times_counted.value")));
+                e.getInt("cash.counted_less_expected.value"), e.getInt("cash.counts_recorded.value")));
         assertEquals(List.of(3, 85_000, 1, 25_000, 20_000), List.of(e.getInt("receipts.sales.count"), e.getInt("receipts.sold_vat_included.value"), e.getInt("receipts.returns.count"),
                 e.getInt("receipts.given_back_vat_included.value"), e.getInt("receipts.vietqr_received_less_sent_back.value")));
-        Map<String, String> lists = Map.of("returns", "return", "price_mismatches", "mismatch", "unsent_sales", "draft", "late_sales", "late");
+        Map<String, String> lists = Map.of("returns", "return", "price_mismatches", "mismatch", "late_sales", "late");
         lists.forEach((list, name) -> assertEquals(List.of(made.get(name)), e.getList(list + ".list.receipt"), list));
+        assertEquals(Set.of(made.get("draft"), made.get("unfinished")), Set.copyOf(e.getList("never_submitted.list.receipt", String.class)));
+        assertEquals(2, e.getInt("never_submitted.count"));
         assertTrue(e.getList("wrong_device_clocks.list.receipt").contains(made.get("clock")));
         assertEquals(List.of(made.get("after")), e.getList("sales_made_after_closing.list.receipt"));
         assertEquals(-5_000, e.getInt("price_mismatches.list[0].charged_less_book"));

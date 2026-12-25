@@ -39,10 +39,10 @@ public class PosShiftExplainTool implements McpTool {
     @Override public String name() { return "pos_shift_explain"; }
 
     @Override public String description() {
-        return "Facts about one point-of-sale shift for whoever looks into it: receipts and totals, expected and counted cash with the difference, how often it was counted, returns, "
-                + "sales whose price differs from the price book, late sales and sales made after closing, wrong device clocks, unsent sales (drafts a device never submitted), and stock that was not taken. "
+        return "Facts about one point-of-sale shift for whoever looks into it: receipts and totals, expected and counted cash with the difference, how often a count was recorded, returns, "
+                + "sales whose price differs from the price book, late sales and sales made after closing, wrong device clocks, receipts never submitted, and stock that was not taken. "
                 + "Every figure names the documents behind it; name them when you report it. While the shift is open and not counted, amounts that would give away the expected cash "
-                + "are left out. The tool states facts and no causes: say what is a guess of yours, and do not accuse anybody.";
+                + "are left out. The tool states facts and no causes: say what is a guess of yours, and do not accuse anybody. recorded_by is the account that saved a count, which does not prove that this person counted the cash.";
     }
 
     @Override public Map<String, Object> inputSchema() {
@@ -58,7 +58,7 @@ public class PosShiftExplainTool implements McpTool {
         List<List<Document>> found = docs.findTogether(List.of(
                 new Selection(Pos.SALE, Map.of("shift", name, "docstatus", "1"), List.of("receipt_number", "printed_number", "kind", "original", "total", "tax", "payments", "device_time",
                         "clock_offset", "received_at", "time_differs", "late", "after_closing", "price_check", "book_total", "price_book"), Pos.MOST_RECEIPTS + 1),
-                new Selection(Pos.SALE, Map.of("shift", name, "docstatus", "0", "kind", "Sale"), List.of("receipt_number", "kind", "device_time", "total"), Pos.MOST_RECEIPTS),
+                new Selection(Pos.SALE, Map.of("shift", name, "docstatus", "0"), List.of("receipt_number", "kind", "device_time", "total", "payments"), Pos.MOST_RECEIPTS),
                 new Selection(Pos.COST, Map.of("shift", name), List.of("sale", "stock_check", "refusal", "gaps"), Pos.MOST_RECEIPTS + 1),
                 new Selection(Pos.SHIFT_REVIEW, Map.of("shift", name, "docstatus", "1"), List.of("note", "reviewer", "reviewed_at"), MOST_REVIEWS)));
         List<Document> receipts = found.get(0);
@@ -83,7 +83,8 @@ public class PosShiftExplainTool implements McpTool {
         out.put("sales_made_after_closing", listed(receipts, r -> Pos.yes(r.get("after_closing")), r -> receipt(r, counted)));
         out.put("wrong_device_clocks", listed(receipts, r -> Pos.yes(r.get("time_differs")),
                 r -> with(receipt(r, false), "received_at", r.getString("received_at"), "device_clock_ahead_seconds", r.get("clock_offset"))));
-        out.put("unsent_sales", listed(found.get(1), r -> true, r -> receipt(r, counted)));
+        // A return without a payment was only looked at.
+        out.put("never_submitted", listed(found.get(1), r -> !PosSaleHook.isReturn(r) || !r.rows("payments").isEmpty(), r -> receipt(r, counted)));
         List<Document> notTaken = found.get(2).stream().filter(c -> !"Complete".equals(c.getString("stock_check"))).toList();
         // An agent's token may not read what a sale took: that is what a drink is made of.
         out.put("stock_not_taken", Pos.isAgent(caller) ? receiptsOnly(notTaken) : listed(notTaken, c -> true, PosShiftExplainTool::gaps));
@@ -125,12 +126,12 @@ public class PosShiftExplainTool implements McpTool {
         Evidence itself = Evidence.of(shift.name());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("opening_cash", itself.figure(Pos.number(shift.get("opening_cash"))));
-        out.put("times_counted", itself.figure(Pos.blank(shift.get("counts")) ? 0 : Pos.number(shift.get("counts")).intValueExact()));
+        out.put("counts_recorded", itself.figure(Pos.blank(shift.get("counts")) ? 0 : Pos.number(shift.get("counts")).intValueExact()));
         if (!Pos.blank(shift.get("first_count"))) {
-            out.put("first_count", with(itself.figure(Pos.number(shift.get("first_count"))), "counted_by", by(shift, "first_counted_by")));
+            out.put("first_count", with(itself.figure(Pos.number(shift.get("first_count"))), "recorded_by", by(shift, "first_counted_by")));
         }
         if (!Pos.blank(shift.get("counted_cash"))) {
-            Map<String, Object> last = with(itself.figure(Pos.number(shift.get("counted_cash"))), "counted_by", by(shift, "counted_by"));
+            Map<String, Object> last = with(itself.figure(Pos.number(shift.get("counted_cash"))), "recorded_by", by(shift, "counted_by"));
             if (!counted) last.put("void", "Receipts were added after this count.");
             out.put("last_count", last);
         }
