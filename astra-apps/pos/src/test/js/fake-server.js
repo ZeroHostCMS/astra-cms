@@ -71,6 +71,7 @@ export class FakeServer {
   leave(url) {
     const at = new URL(url);
     if (!at.pathname.endsWith('/logout')) throw new Error(`not a way out: ${url}`);
+    this.refreshable.clear();   // of all tabs: they share the session of the browser
     this.farewells.push({ hint: at.searchParams.get('id_token_hint') });
     return `${at.searchParams.get('post_logout_redirect_uri')}?${new URLSearchParams({ state: at.searchParams.get('state') })}`;
   }

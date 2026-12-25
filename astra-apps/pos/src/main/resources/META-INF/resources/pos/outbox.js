@@ -188,7 +188,8 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
         tell('closed');
         continue;
       }
-      if (answer.codes.includes('pos.sale.receipt-number-taken') && record.guessed && numbers++ < MOST_NUMBERS) {
+      if (answer.codes.includes('pos.sale.receipt-number-taken') && record.guessed && numbers < MOST_NUMBERS) {
+        if (numbers++ === 0 && await isThere(record)) return;   // taken by this very sale, whose answer was lost
         record = await renumber(record);
         continue;
       }
@@ -208,8 +209,24 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
         if (there.ok && has(record, there.data) && rules.same(record, there.data.data)) return settle(record.id, there.data);
         if (there.status !== 404 || !BY_THE_RULES.test(answer.code)) return doubt(record.id, answer);
       }
+      // Not every refusal comes from something that has looked for the sale. When nobody can say now, it stays and is asked again.
+      if (record.receipt.kind === 'Sale' && await isThere(record)) return;
       return refuse(record.id, answer);
     }
+  }
+
+  /** Whether the server has a sale that it has just refused, which is then settled. */
+  async function isThere(record) {
+    let there;
+    try {
+      there = await ask(record, 'GET', `/api/doc/PosSale/${record.id}`);
+    } catch (e) {
+      if (e instanceof Unreachable) return false;
+      throw e;
+    }
+    if (!(there.ok && has(record, there.data) && rules.same(record, there.data.data))) return false;
+    await settle(record.id, there.data);
+    return true;
   }
 
   /**

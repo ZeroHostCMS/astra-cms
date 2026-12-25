@@ -117,7 +117,7 @@ test('one refused sale needs attention and does not hold up the others', async (
     : { status: 422, body: { code: 'validation.failed', error: 'validation', errors: [], details: [{ code: 'pos.sale.line-differs', field: 'lines[0].net', message: 'câu của máy chủ' }] } });
   await world.advance(120_000);
   assert.equal(server.receipts().length, 1);
-  assert.deepEqual(tab.till.state.outbox, { waiting: 0, attention: 1, others: [], unconfirmed: null, denied: null });
+  assert.deepEqual(tab.till.state.outbox, { waiting: 0, attention: 1, overdue: 0, others: [], unconfirmed: null, denied: null });
   const shown = await tab.till.receipt(bad.id);
   assert.deepEqual([shown.sync, shown.error.code, shown.error.message], ['attention', 'pos.sale.line-differs', 'câu của máy chủ']);
   await assert.rejects(tab.till.startCounting(), code('till.outbox-not-empty'));
@@ -655,7 +655,7 @@ test('another user never sends the sales of the cashier; a manager does when ask
   let next = await (await tab.reload()).signIn('binh');
   await world.advance(120_000);
   assert.equal(server.receipts().length, 0);
-  assert.deepEqual(next.till.state.outbox, { waiting: 0, attention: 0, others: [{ cashier: 'u-an', name: 'An', count: 3 }], unconfirmed: null, denied: null });
+  assert.deepEqual(next.till.state.outbox, { waiting: 0, attention: 0, overdue: 0, others: [{ cashier: 'u-an', name: 'An', count: 3 }], unconfirmed: null, denied: null });
   assert.equal(next.till.state.phase, 'no-shift');
   assert.deepEqual([next.till.state.shift.cashier, next.till.state.shift.mine], ['An', false]);
   await assert.rejects(next.till.sell(oneLatte()), code('pos.sale.not-your-shift'));
@@ -1050,6 +1050,79 @@ test('after a long outage all receipts are sent within a minute', async () => {
   server.fault = () => null;
   for (let i = 0; i < 12; i++) await world.advance(5_000);
   assert.equal(server.receipts().length, 3);
+});
+
+test('somebody is told when receipts wait long although the server answers, whatever the reason', async () => {
+  const causes = {
+    'receipts get no answer': (w) => { w.server.fault = (r) => (r.path.startsWith('/api/doc/PosSale') ? 'down' : null); },
+    'receipts are answered with an error': (w) => { w.server.fault = (r) => (r.path === '/api/doc/PosSale' ? { status: 500 } : null); },
+    'somebody is always busy': (w) => { w.server.fault = (r) => (r.path === '/api/doc/PosSale' ? { status: 503, body: { code: 'pos.sale.busy', error: 'x' } } : null); },
+    'another tab holds the turn and does nothing': (w) => { w.tab.lock('astra-pos-send/u-an', {}, () => new Promise(() => { })); },
+  };
+  for (const [what, cause] of Object.entries(causes)) {
+    const w = await sellingWorld();
+    cause(w);
+    await w.world.settle();
+    for (let i = 0; i < 2; i++) await w.tab.till.sell(oneLatte());
+    for (let i = 0; i < 28; i++) await w.world.advance(60_000);
+    assert.equal(w.tab.till.state.outbox.overdue, 0, what);
+    for (let i = 0; i < 4; i++) await w.world.advance(60_000);
+    assert.equal(w.tab.till.state.outbox.overdue, 2, what);
+    w.server.fault = () => null;
+    if (what.startsWith('another')) continue;
+    await w.world.advance(400_000);
+    assert.deepEqual([w.tab.till.state.outbox.waiting, w.tab.till.state.outbox.overdue], [0, 0], what);
+  }
+  // Without a connection there is nothing to tell but that, also in the moment when it comes back.
+  const { world, tab, server } = await sellingWorld();
+  server.fault = () => 'down';
+  await tab.till.sell(oneLatte());
+  const seen = [];
+  tab.till.addEventListener('change', () => seen.push(tab.till.state.outbox.overdue));
+  for (let i = 0; i < 90; i++) await world.advance(60_000);
+  server.fault = () => null;
+  await world.advance(400_000);
+  assert.deepEqual([tab.till.state.outbox.waiting, Math.max(...seen)], [0, 0]);
+});
+
+test('a sale that was saved unheard is found, whatever refuses it later', async () => {
+  for (const code403 of ['permission.create', 'tenant.not-a-member', 'something.new']) {
+    const { world, tab, server } = await sellingWorld();
+    server.fault = (r) => (r.path.startsWith('/api/doc/PosSale') ? 'lost' : null);
+    await tab.till.sell(oneLatte());
+    await world.settle();
+    server.fault = (r) => (r.path === '/api/doc/PosSale' ? { status: 403, body: { code: code403, error: 'x' } } : null);
+    await world.advance(400_000);
+    assert.deepEqual([tab.till.state.outbox.waiting, tab.till.state.outbox.attention, server.receipts().length], [0, 0, 1], code403);
+  }
+});
+
+test('a sale with a guessed number that was saved unheard keeps that number', async () => {
+  const { world, tab, server, device } = await sellingWorld();
+  server.fault = (r) => (r.path.startsWith('/api/doc/PosSale') ? 'lost' : null);
+  const sold = await tab.till.sell(oneLatte());
+  await world.settle();
+  assert.equal(server.receipts().length, 1);
+  tab.kill();
+  device.data.outbox.set(sold.id, { ...device.data.outbox.get(sold.id), guessed: true });
+  server.fault = (r) => (r.path === '/api/doc/PosSale' ? { status: 422, body: { code: 'pos.sale.receipt-number-taken', error: 'x' } } : null);
+  const next = await tab.reload();
+  await world.advance(400_000);
+  assert.deepEqual([device.records('outbox').length, (await next.till.receipt(sold.id)).printedNumber], [0, sold.printedNumber]);
+});
+
+test('signing in in a second tab ends the session of the first, and no sale is lost', async () => {
+  const { world, tab, server, device } = await sellingWorld();
+  const second = await device.open();
+  const manager = await second.identify('mai');   // who never says that it is them
+  await world.advance(400_000);                   // the token of the first tab has expired
+  await tab.till.sync().catch(() => { });
+  assert.deepEqual([tab.till.state.phase, tab.till.state.user], ['signed-out', null]);
+  manager.kill();
+  const next = await tab.signIn('an');
+  await next.till.sell(oneLatte());
+  await world.settle();
+  assert.equal(server.receipts().length, 1);
 });
 
 test('a receipt without another one to compare with is shown after an hour in which the server wrote other things', async () => {

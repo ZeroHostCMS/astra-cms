@@ -80,8 +80,9 @@
  *   manager, who can take back, count and close in it but not sell, `selling` or `counting`
  * @property {?{version: string, fetchedAt: string, old: boolean, currency: string, groups: {code: string, title: string}[],
  *   items: Object[], modifiers: Object[], promotions: Object[]}} book   as in the price book; old: fetched more than 24 hours ago
- * @property {{waiting: number, attention: number, others: {cashier: string, name: string, count: number}[], unconfirmed: ?Unsigned, denied: ?Unsigned}} outbox
- *   waiting and attention: of the user; others: how many receipts of other cashiers of this shop wait here, `cashier` being what sendFor() takes
+ * @property {{waiting: number, attention: number, overdue: number, others: {cashier: string, name: string, count: number}[], unconfirmed: ?Unsigned, denied: ?Unsigned}} outbox
+ *   waiting and attention: of the user; overdue: how many of `waiting` could have been sent for half an hour, because the server
+ *   answers and the user is signed in, and were not, whatever the reason: tell the administrator; others: how many receipts of other cashiers of this shop wait here, `cashier` being what sendFor() takes
  * @property {boolean} storageSafe   the browser promised not to clear our data
  * @property {boolean} sends         this tab is the one that sends
  * @property {?TillError} problem     went wrong without anybody waiting for it, such as a sign-in that came back with an error
@@ -97,7 +98,9 @@
  * @typedef {Object} Till         an EventTarget; `change` is dispatched after `state` was replaced
  * @property {TillState} state
  * @property {(language: 'vi'|'en') => void} setLanguage
- * @property {(tenant?: string) => Promise<void>} signIn          leaves the page for the identity provider
+ * @property {(tenant?: string) => Promise<void>} signIn          leaves the page for the identity provider. That ends the session of
+ *   whoever is signed in in this browser, also in its other tabs: they have to sign in again when their token expires, which
+ *   is within minutes. No sale is lost by it
  * @property {() => Promise<void>} confirmUser                    whoever signed in says that `state.user.name` is them. On a shared device it
  *   can be somebody else, and receipts and cash would be in their name
  * @property {() => Promise<void>} signOut                        never touches unsent sales
@@ -165,6 +168,8 @@ const COUNTS = 2;
 const KEYS = 100;
 /** So many seconds the clock of a device may be wrong before somebody is told; the server marks its sales from there on. */
 const CLOCK_WRONG = 600;
+/** Receipts that could be sent for so long and were not are told of. */
+const OVERDUE = 30 * 60_000;
 /** The clock and the time that passed may drift apart by so much before the clock counts as set by somebody. */
 const CLOCK_SET = 5_000;
 
@@ -184,7 +189,7 @@ export async function createTill(env = browser()) {
   let sends = false;
   let storageSafe = false;
   let state = frozen({ phase: 'starting', online: false, clockAhead: null, outdated: null, user: null, signInNeeded: false, register: null, store: null, company: null, bank: null,
-    shift: null, book: null, outbox: { waiting: 0, attention: 0, others: [] }, storageSafe: false, sends: false, problem: null });
+    shift: null, book: null, outbox: { waiting: 0, attention: 0, overdue: 0, others: [] }, storageSafe: false, sends: false, problem: null });
 
   // What is in memory of the stored data. The store is right when they differ: other tabs write to it too.
   let device = null;
@@ -203,6 +208,8 @@ export async function createTill(env = browser()) {
   let heardAt = -Infinity;      // elapsed() of the last answer
   let refreshedAt = -Infinity;
   let cleanedAt = -Infinity;
+  let connected = false;        // the server answered when it was last asked for a sign of life, whatever became of a receipt since
+  const sendable = new Map();   // elapsed() since when a receipt of the user could have been sent
   let lostAt = -Infinity;       // elapsed() when the connection was last lost
   let failures = 0;             // requests in a row without an answer
   let quietUntil = 0;           // no request by itself before that
@@ -279,7 +286,9 @@ export async function createTill(env = browser()) {
 
   /** Asks for a sign of life. The answer says how to sign in; one that does not is never kept, and is null. */
   async function contact() {
+    connected = false;
     const answer = await api.request('GET', '/api/iam/config');
+    connected = true;
     if (!answer.ok) throw new Refused(answer);
     const { issuer, posClientId } = answer.data;
     if (typeof issuer !== 'string' || !/^https?:\/\//.test(issuer) || typeof posClientId !== 'string' || !posClientId) return null;
@@ -417,12 +426,24 @@ export async function createTill(env = browser()) {
     return 'no-shift';
   }
 
+  const isOverdue = (id) => sendable.has(id) && elapsed() - sendable.get(id) >= OVERDUE;
+
+  /** Looks how long receipts wait although nothing seems to be in their way. */
+  function watch() {
+    const before = state.outbox.overdue;
+    const ids = connected && isLive() && !isAsked() ? unsentRecords.filter((r) => r.cashier === session.user().id && r.state === 'waiting' && !r.unsigned).map((r) => r.id) : [];
+    for (const id of sendable.keys()) if (!ids.includes(id)) sendable.delete(id);
+    for (const id of ids) if (!sendable.has(id)) sendable.set(id, elapsed());
+    if (ids.filter(isOverdue).length !== before) show();
+  }
+
   function outboxFor(user) {
     const others = new Map();
-    const own = { waiting: 0, attention: 0, unconfirmed: null, denied: null };
+    const own = { waiting: 0, attention: 0, overdue: 0, unconfirmed: null, denied: null };
     for (const r of unsentRecords) {
       if (r.cashier === user?.id) {
         own[r.state]++;
+        if (r.state === 'waiting' && isOverdue(r.id)) own.overdue++;
         if (r.unsigned && isLive()) {
           const list = own[r.unsigned === 'denied' ? 'denied' : 'unconfirmed'] ??= { ids: [], count: 0, total: 0 };
           list.ids.push(r.id);
@@ -1169,7 +1190,7 @@ export async function createTill(env = browser()) {
   env.onNewFiles(() => { if (outdated) { outdated = 'ready'; show(); } });
   if (outdated) env.lookForFiles();
   env.onWake(() => { quietUntil = 0; work(); });
-  env.every(TICK, work);
+  env.every(TICK, () => { watch(); work(); });   // apart, because sending itself may be what hangs
   work();
   return till;
 }
