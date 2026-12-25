@@ -1,0 +1,10 @@
+{
+  "id": "/pos/",
+  "name": "Astra POS",
+  "short_name": "Astra POS",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "icons": []
+}

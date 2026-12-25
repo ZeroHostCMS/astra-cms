@@ -115,7 +115,8 @@ export class Tab {
   store() {
     const { device } = this;
     const run = (writes, work) => {
-      const turn = (writes ? device.writing : Promise.resolve()).then(async () => {
+      const before = writes ? device.writing : Promise.resolve();
+      const turn = before.then(async () => {
         await this.step();
         const draft = Object.fromEntries(STORES.map((s) => [s, new Map(device.data[s])]));
         const result = await work({
@@ -130,13 +131,15 @@ export class Tab {
         });
         if (!writes) return result;
         await this.step();
+        if (this.dead) await NEVER;   // killed by somebody else since that step
         if (device.full) throw new StorageFailed('full');
         device.data = draft;
         for (const id of draft.outbox.keys()) device.stored.add(id);
         await this.step();   // it is stored, and the tab may never learn of it
         return result;
       });
-      if (writes) device.writing = Promise.race([turn.catch(() => { }), this.died]);
+      // The next one starts when this one has ended or its tab has died, and never before those ahead of it have.
+      if (writes) device.writing = before.then(() => Promise.race([turn.catch(() => { }), this.died]));
       return turn;
     };
     return { read: (work) => run(false, work), write: (work) => run(true, work) };
@@ -172,6 +175,8 @@ export class Tab {
   }
 
   async lock(name, { ifAvailable }, work) {
+    await this.step();
+    if (this.dead) await NEVER;   // killed by somebody else since that step
     const { held } = this.device;
     if (!held.has(name)) held.set(name, []);
     const line = held.get(name);
