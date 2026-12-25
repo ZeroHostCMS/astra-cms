@@ -206,6 +206,13 @@ let last = null;
 /** Tells that the picture under the finger has just changed. */
 export function viewChanged() { changedAt = performance.now(); }
 
+/** Tells that a part has just appeared. It only matters under the finger: anywhere else, two quick taps are two taps. */
+export function appeared(node) {
+  if (!last || last.byKey) return;
+  const r = node.getBoundingClientRect();
+  if (r.height && last.y > r.top - SAME_PLACE && last.y < r.bottom + SAME_PLACE && last.x > r.left - SAME_PLACE && last.x < r.right + SAME_PLACE) viewChanged();
+}
+
 export function guardDoubleTaps(root) {
   root.addEventListener('click', (e) => {
     const now = performance.now();

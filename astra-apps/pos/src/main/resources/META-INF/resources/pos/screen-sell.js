@@ -6,7 +6,7 @@
 import { modifiersOf, pieces, put, search, searchIndex, setQty } from './cart.js';
 import { uuid } from './draft.js';
 import { chooseOptions } from './screen-options.js';
-import { amount, announce, button, fill, h, icon, iconButton, money, note, spinner, stepper, toast } from './ui.js';
+import { amount, announce, appeared, button, fill, h, icon, iconButton, money, note, spinner, stepper, toast } from './ui.js';
 
 /** More tiles than anybody reads; typing one more letter is faster than scrolling. */
 const RESULTS = 60;
@@ -224,11 +224,13 @@ export function sellScreen(app, { view }) {
         h('div', { class: 'sum-row grand' }, h('span', null, t.total), h('strong', null, error ? '–' : money(priced?.total ?? 0))),
         button(t.pay, { kind: 'primary big', iconName: 'cash', 'data-focus': 'pay', 'aria-keyshortcuts': 'F9', disabled: !priced, onclick: pay })));
 
+    const newBar = lines.length > 0 && !bar.childElementCount;
     fill(bar, lines.length ? [
       h('button', { type: 'button', class: 'bar-open', 'data-focus': 'bar-open', 'aria-label': `${t.cartOpen}: ${t.pieces(count)}, ${error ? t.syncAttention : money(priced.total)}`, onclick: () => app.go('cart') },
         h('span', null, `${t.pieces(count)} · ${t.cartOpen}`), h('strong', null, error ? t.syncAttention : money(priced.total))),
       button(t.pay, { kind: 'primary big', iconName: 'cash', 'data-focus': 'bar-pay', onclick: pay }),
     ] : null);
+    if (newBar) appeared(bar);
     showBadges();
   }
 
