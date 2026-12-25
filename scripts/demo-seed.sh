@@ -219,6 +219,15 @@ stock_accounts() {
   echo "  $1: inventory accounts 152 (or 156), 632, 1111, 642, 1381, 3381: a proposal, to be confirmed by an accountant"
 }
 
+# ---------- Point of sale: where closed shifts post (astra-apps/pos) ----------
+# A proposal as well, to be confirmed by the tenant's accountant. Uses accounts of chart_of_accounts and stock_accounts,
+# and needs InventoryAccounts to be there.
+pos_accounts() {
+  call "$1" POST /api/doc/Account '{"account_number":"33311","account_name":"Thuế GTGT đầu ra","root_type":"Liability"}' >/dev/null
+  call "$1" POST /api/doc/PosAccounts '{"cash":"1111","bank":"112","revenue":"511","vat_payable":"33311","cash_shortage":"1381","cash_surplus":"3381","difference_limit":20000}' >/dev/null
+  echo "  $1: sales accounts 1111, 112, 511, 33311, 1381, 3381, and 20,000 VND as the largest cash difference a cashier may close with: a proposal, to be confirmed by an accountant"
+}
+
 # STMS (vehicle routing): one fictional hub per tenant, three vehicles, twenty stops for STMS_DATE (default: today in
 # Vietnam). Every fifth stop must be served 09:00–11:00, three are VIP; 452 kg in total, so the plan stays feasible
 # when one vehicle breaks down (scripts/demo-stms.sh).
@@ -296,6 +305,9 @@ seed_hrm_hanoi
 echo "Stock documents"
 stock_accounts saigon-express
 stock_accounts hanoi-express
+echo "Point of sale"
+pos_accounts saigon-express
+pos_accounts hanoi-express
 seed_stms
 echo
 echo "Done. Open ${BASE}/desk/  ·  compare tenants: ${BASE}/desk/compare.html"
