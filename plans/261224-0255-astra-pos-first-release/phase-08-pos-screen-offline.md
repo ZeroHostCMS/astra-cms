@@ -44,6 +44,7 @@ A cashier sells quickly on a tablet or phone browser, with or without internet.
 - A sale is created and submitted in one request. A draft left behind can never be submitted once its shift is closed.
 - Receipts are searched by `printed_number`, which can belong to two receipts when one was late. Show both with their time and total before anything is returned.
 - A cashier has one count and one correction, then a store manager counts or closes. The screen says so before the first count.
+- The till stops selling before the count. When a sale or return followed it all the same, closing answers `pos.shift.receipts-after-count` and the till asks for a new count.
 - Open question for the shop owner: may a store manager send the unsent sales of a cashier who has left? Proposed: yes, keeping the cashier's name and recording the sender.
 
 ## Files
