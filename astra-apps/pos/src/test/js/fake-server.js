@@ -25,6 +25,7 @@ export class FakeServer {
   docs = new Map();
   keys = new Map();
   managers = {};
+  farewells = [];             // how often the identity provider was asked to end its session, and with which token
   requests = [];
   accepted = new Map();       // access token -> user
   refreshable = new Map();
@@ -64,6 +65,14 @@ export class FakeServer {
     const code = `code-${++this.sequence}`;
     this.codes.set(code, { who, challenge: q.get('code_challenge') });
     return `${q.get('redirect_uri')}?${new URLSearchParams({ code, state: q.get('state') })}`;
+  }
+
+  /** Where the identity provider sends the browser once it has ended its session. */
+  leave(url) {
+    const at = new URL(url);
+    if (!at.pathname.endsWith('/logout')) throw new Error(`not a way out: ${url}`);
+    this.farewells.push({ hint: at.searchParams.get('id_token_hint') });
+    return `${at.searchParams.get('post_logout_redirect_uri')}?${new URLSearchParams({ state: at.searchParams.get('state') })}`;
   }
 
   tokensFor(who) {

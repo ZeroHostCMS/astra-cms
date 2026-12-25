@@ -51,13 +51,15 @@
  *
  * @typedef {Object} Unsigned     receipts in the name of the user, made while nobody was signed in. They are not sent, and count among
  *   `waiting`. Null when there are none and while nobody is signed in. unconfirmed: the user has not said yet whether they are
- *   theirs; denied: the user said no, and a manager sends them with sendFor()
+ *   theirs; denied: the user said no, and a manager sends them with sendFor(). Of all shops that the user works in, so ask for
+ *   the receipts by their ids
  * @property {string[]} ids
  * @property {number} count
  * @property {number} total
  *
  * @typedef {Object} TillState    a frozen snapshot; a new one is made for every change
- * @property {'starting'|'signed-out'|'no-register'|'no-shift'|'selling'|'counting'} phase   `no-register` also while a user of
+ * @property {'starting'|'signed-out'|'confirm-user'|'no-register'|'no-shift'|'selling'|'counting'} phase   `confirm-user` after
+ *   every sign-in, until confirmUser() or signOut(): nothing is sold, shown or sent before. `no-register` also while a user of
  *   several tenants has not chosen one: user.tenant is then null
  * @property {boolean} online     the server answered lately; not navigator.onLine
  * @property {?number} clockAhead    seconds that the clock of the device is wrong, below zero when it is behind; null up to 10 minutes. The till
@@ -96,6 +98,8 @@
  * @property {TillState} state
  * @property {(language: 'vi'|'en') => void} setLanguage
  * @property {(tenant?: string) => Promise<void>} signIn          leaves the page for the identity provider
+ * @property {() => Promise<void>} confirmUser                    whoever signed in says that `state.user.name` is them. On a shared device it
+ *   can be somebody else, and receipts and cash would be in their name
  * @property {() => Promise<void>} signOut                        never touches unsent sales
  * @property {(tenant: string) => Promise<void>} chooseTenant
  * @property {() => Promise<{name: string, title: string, store: string, bound: boolean, boundHere: boolean}[]>} registers
@@ -343,6 +347,8 @@ export async function createTill(env = browser()) {
   const manages = (user) => user.roles.some((r) => MANAGERS.includes(r));
   const publicUser = ({ id, name, tenant: at, tenants, roles }) => ({ id, name, tenant: at, tenants, roles, manager: roles.some((r) => MANAGERS.includes(r)) });
   const isLive = () => session.live() && session.user() !== null;
+  /** Signed in, but they have not said yet that it is them. */
+  const isAsked = () => isLive() && !session.user().confirmed;
 
   /**
    * The signed-in user in the tenant they work in. When their session has ended they go on in their own open shift, and nobody
@@ -393,6 +399,7 @@ export async function createTill(env = browser()) {
   function phaseFor(user) {
     if (!started) return 'starting';
     if (!user?.tenants.length) return 'signed-out';
+    if (isAsked()) return 'confirm-user';
     if (!shop?.register) return 'no-register';
     if (shift && (shift.cashier.id === user.id || user.manager)) return shift.counting ? 'counting' : 'selling';
     return 'no-shift';
@@ -404,7 +411,7 @@ export async function createTill(env = browser()) {
     for (const r of unsentRecords) {
       if (r.cashier === user?.id) {
         own[r.state]++;
-        if (r.unsigned && r.tenant === user.tenant && isLive()) {
+        if (r.unsigned && isLive()) {
           const list = own[r.unsigned === 'denied' ? 'denied' : 'unconfirmed'] ??= { ids: [], count: 0, total: 0 };
           list.ids.push(r.id);
           list.count++;
@@ -519,6 +526,7 @@ export async function createTill(env = browser()) {
   // --- What the server knows ---
 
   function requireUser() {
+    if (isAsked()) throw fail('till.wrong-phase');
     if (!isLive() || !session.user().tenant) throw new SignInNeeded();
     return who();
   }
@@ -535,7 +543,7 @@ export async function createTill(env = browser()) {
       memberships: me.tenants.map((t) => ({ tenant: t.tenant, roles: [...t.roles], timeZone: t.timeZone })) };
     await store.write(async (tx) => {
       if (at) await tx.put('meta', 'tenant', at);
-      await tx.put('meta', 'last-user', user.id);
+      await tx.remove('meta', 'last-user');   // whoever that was, somebody else may be here now
       await tx.put('meta', 'people', { ...((await tx.get('meta', 'people')) ?? {}), [user.id]: user.name });
     });
     gone = false;
@@ -685,6 +693,7 @@ export async function createTill(env = browser()) {
         if (!online || elapsed() - heardAt > QUIET || clockJumped()) await contact();
         if (!session.live()) continue;
         if (!session.user()) await identify();
+        if (isAsked()) continue;
         // Sales first: whatever is wrong with the menu must not hold them up.
         await flush(session.user().id);
         if (session.user()?.tenant && elapsed() - refreshedAt > REFRESH) {
@@ -709,6 +718,14 @@ export async function createTill(env = browser()) {
     await session.begin(at ?? tenant);
   });
 
+  offer('confirmUser', async () => {
+    if (!isLive()) throw new SignInNeeded();
+    await store.write((tx) => tx.put('meta', 'last-user', session.user().id));
+    session.setUser({ ...session.user(), confirmed: true });
+    await changed();
+    work();
+  });
+
   offer('signOut', async () => {
     // A full device must not keep anybody signed in; it is stored later then.
     gone = await store.write((tx) => tx.remove('meta', 'last-user')).then(() => false, () => true);
@@ -719,6 +736,7 @@ export async function createTill(env = browser()) {
 
   offer('chooseTenant', (at) => inTurn(async () => {
     if (!isLive()) throw new SignInNeeded();
+    if (isAsked()) throw fail('till.wrong-phase');
     if (!session.user().tenants.includes(at)) throw fail('till.no-tenant');
     session.setUser(member(session.user(), at));
     await store.write((tx) => tx.put('meta', 'tenant', at));
@@ -798,7 +816,7 @@ export async function createTill(env = browser()) {
     const unsigned = isLive() ? null : 'asked';   // anybody could be standing here
     const mine = shift;
     const used = book;
-    if (!user || !mine || !shop?.register) throw fail('till.wrong-phase');
+    if (!user || isAsked() || !mine || !shop?.register) throw fail('till.wrong-phase');
     if (mine.cashier.id !== user.id) throw fail('pos.sale.not-your-shift', { field: 'shift', shift: mine.name });
     const { at, offset: ahead } = rightTime(sale.at?.getTime());
     const amounts = priced(lines, at);
@@ -833,7 +851,7 @@ export async function createTill(env = browser()) {
 
   offer('reserveNumber', async (key) => {
     const mine = shift;
-    if (!key || !mine || !shop?.register) throw fail('till.wrong-phase');
+    if (!key || isAsked() || !mine || !shop?.register) throw fail('till.wrong-phase');
     if (mine.cashier.id !== who()?.id) throw fail('pos.sale.not-your-shift', { field: 'shift', shift: mine.name });
     return store.write(async (tx) => {
       const sold = await madeWith(tx, key);
@@ -876,18 +894,19 @@ export async function createTill(env = browser()) {
   const fromDoc = (doc, originalNumber) => frozen({ ...receiptFrom(doc, { currency: book.content.currency, timeZone: shop.timeZone, book: book.content, people }, originalNumber), sync: 'sent', error: null, onServer: null });
 
   /** As on the server: a cashier sees their own receipts, a manager all. Of the others only their number is shown. */
-  const mayBeSeen = (record) => {
+  const mayBeSeen = (record, anyShop = false) => {
     const user = who();
-    return user !== null && record.tenant === user.tenant && (user.manager || record.cashier === user.id);
+    if (user === null || isAsked()) return false;
+    return record.tenant === user.tenant ? user.manager || record.cashier === user.id : anyShop && record.cashier === user.id;
   };
 
   /** Whether to try the server at all: without a connection the screen should not have to wait for a timeout. */
-  const reachable = () => online && isLive() && book !== null && shop !== null;
+  const reachable = () => online && isLive() && !isAsked() && book !== null && shop !== null;
 
   offer('receipts', async ({ text = '', sync, ids, limit = 50 } = {}) => {
     const typed = text.trim().toUpperCase();
     const stored = await store.read(async (tx) => [...await tx.all('outbox'), ...await tx.all('sent')]);
-    const found = new Map(stored.filter((r) => mayBeSeen(r) && r.receipt.printedNumber.includes(typed) && (!ids || ids.includes(r.id))).map((r) => [r.id, shownReceipt(r)]));
+    const found = new Map(stored.filter((r) => mayBeSeen(r, Boolean(ids)) && r.receipt.printedNumber.includes(typed) && (!ids || ids.includes(r.id))).map((r) => [r.id, shownReceipt(r)]));
     if (reachable() && !ids && (!sync || sync === 'sent')) {
       const filters = { docstatus: 1, limit: Math.min(limit, 200) };
       // The server finds whole numbers only: the last digits of a paper are completed for the open shift.

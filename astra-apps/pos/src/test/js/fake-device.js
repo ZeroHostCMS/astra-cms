@@ -105,10 +105,25 @@ export class Tab {
 
   tick() { for (const run of this.work) run(); }
 
-  async signIn(who, tenant) {
+  /** Asks to sign in, and comes back to the page from the end of the last session; `assigned` is then the form. */
+  async toForm(tenant) {
     await this.till.signIn(tenant);
     this.kill();
-    const back = await this.device.open(this.device.world.server.authorize(this.assigned, who), this.session);
+    return this.device.open(this.device.world.server.leave(this.assigned), this.session);
+  }
+
+  /** Signs in, up to the question whether the name is right. */
+  async identify(who, tenant) {
+    const form = await this.toForm(tenant);
+    form.kill();
+    const back = await this.device.open(this.device.world.server.authorize(form.assigned, who), form.session);
+    await this.device.world.settle();
+    return back;
+  }
+
+  async signIn(who, tenant) {
+    const back = await this.identify(who, tenant);
+    if (back.till.state.phase === 'confirm-user') await back.till.confirmUser();
     await this.device.world.settle();
     return back;
   }

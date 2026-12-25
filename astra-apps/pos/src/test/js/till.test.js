@@ -231,11 +231,11 @@ test('a cart that comes back after a crash at any step is never sold twice', asy
 test('nobody is signed in by an address that this tab did not ask for', async () => {
   const world = new World();
   const tab = await world.device.open();
-  await tab.till.signIn();
-  const url = new URL(world.server.authorize(tab.assigned, 'binh'));
+  const form = await tab.toForm();
+  const url = new URL(world.server.authorize(form.assigned, 'binh'));
   url.searchParams.set('state', 'of-somebody-else');
-  tab.kill();
-  const back = await world.device.open(url.href, tab.session);
+  form.kill();
+  const back = await world.device.open(url.href, form.session);
   await world.settle();
   assert.equal(back.till.state.phase, 'signed-out');
   assert.equal(back.till.state.problem.code, 'till.sign-in-failed');
@@ -530,18 +530,112 @@ test('a receipt that a manager could not send still needs the word of the cashie
 
 test('every sign-in asks for the password, and a reload asks for nothing', async () => {
   const { world, tab, server } = await sellingWorld();
-  await tab.till.signIn();
-  assert.equal(new URL(tab.assigned).searchParams.get('prompt'), 'login');
-  tab.assigned = null;
   const next = await tab.reload();
   await world.advance(120_000);
   assert.deepEqual([next.till.state.signInNeeded, next.assigned], [false, null]);
+  const form = await next.toForm();
+  assert.equal(new URL(form.assigned).searchParams.get('prompt'), 'login');
   // Somebody took the question out of the address, and the last cashier's session answered.
   server.typedAgo = 3600;
-  next.session.clear();
-  const other = await (await next.reload()).signIn('an');
+  form.session.clear();
+  const other = await (await form.reload()).signIn('an');
   assert.equal(other.till.state.signInNeeded, true);
   assert.equal(other.till.state.problem.code, 'till.sign-in-failed');
+});
+
+test('the last session is ended before the form, which would otherwise be tied to the last cashier', async () => {
+  const { tab, server } = await sellingWorld();
+  const token = (t) => JSON.parse(t.session.get('astra-pos.session')).id;
+  const hint = () => server.farewells.at(-1).hint;
+  let mine = token(tab);
+  let form = await tab.toForm();
+  assert.match(form.assigned, /\/auth\?/);
+  assert.equal(hint(), mine, 'with the last ID token nobody is asked whether to sign out');
+  assert.equal(form.session.get('astra-pos.session'), undefined, 'the tokens are of no use any more');
+  // The cashier goes back from the form, and it is their shift.
+  assert.deepEqual([form.till.state.phase, form.till.state.signInNeeded], ['selling', true]);
+  // Signed out without a connection: the identity provider has not heard of it yet.
+  let next = await form.signIn('an');
+  server.fault = () => 'down';
+  mine = token(next);
+  await next.till.sync().catch(() => { });
+  await next.till.signOut();
+  server.fault = () => null;
+  form = await next.toForm();
+  assert.equal(hint(), mine);
+  assert.equal(form.session.get('astra-pos.left'), undefined, 'used once');
+  // Ended by the server, and then a closed tab, which leaves nothing.
+  next = await form.signIn('an');
+  mine = token(next);
+  server.accepted.clear();
+  server.refreshable.clear();
+  await next.till.sync().catch(() => { });
+  form = await next.toForm();
+  assert.equal(hint(), mine);
+  next = await form.signIn('an');
+  next.session.clear();
+  await (await next.reload()).toForm();
+  assert.equal(hint(), null);
+});
+
+test('whoever signs in says first that it is them, and until then nothing is sold, shown or sent', async () => {
+  const { world, tab, server, device } = await sellingWorld();
+  server.fault = (r) => (r.path === '/api/doc/PosSale' ? 'down' : null);
+  const mine = await tab.till.sell(oneLatte());
+  await world.settle();
+  server.fault = () => null;
+  let next = await tab.identify('an');
+  for (const again of [false, true]) {
+    if (again) next = await next.reload();
+    await world.advance(20 * 60_000);
+    assert.deepEqual([next.till.state.phase, next.till.state.user.name], ['confirm-user', 'An']);
+    const { till } = next;
+    for (const no of [() => till.sell(oneLatte()), () => till.reserveNumber('a'), () => till.sync(), () => till.sendFor('u-an'), () => till.startCounting(), () => till.chooseTenant('other')]) {
+      await assert.rejects(no(), code('till.wrong-phase'));
+    }
+    assert.equal(till.state.user.tenant, 'shop');
+    assert.deepEqual(await till.receipts(), []);
+    await assert.rejects(till.receipt(mine.id), code('till.receipt-unknown'));
+    assert.equal(server.receipts().length, 0);
+  }
+  // It is somebody else. Nobody goes on in the name of An, also when the page is opened anew.
+  const stranger = new Map(next.session);
+  await next.till.signOut();
+  assert.deepEqual([next.till.state.phase, next.till.state.user], ['signed-out', null]);
+  next.kill();
+  let other = await device.open(undefined, stranger);
+  other.session.clear();
+  other = await other.reload();
+  assert.equal(other.till.state.phase, 'signed-out');
+  next = await other.identify('an');
+  await next.till.confirmUser();
+  await world.settle();
+  assert.equal(server.receipts().length, 1);
+  assert.equal((await next.reload()).till.state.phase, 'selling', 'asked once');
+});
+
+test('a tab that is closed before anybody has said who they are leaves nobody to sell', async () => {
+  const { tab } = await sellingWorld();
+  let next = await tab.identify('binh');
+  assert.equal(next.till.state.phase, 'confirm-user');
+  next.session.clear();
+  next = await next.reload();
+  assert.deepEqual([next.till.state.phase, next.till.state.user], ['signed-out', null]);
+});
+
+test('a sale made in another shop while nobody was signed in is asked about as well', async () => {
+  const { world, tab, server, device } = await sellingWorld();
+  tab.session.clear();
+  const nobody = await tab.reload();
+  const sale = await nobody.till.sell(oneLatte());
+  const next = await nobody.signIn('an', 'other');
+  const { unconfirmed } = next.till.state.outbox;
+  assert.deepEqual([next.till.state.user.tenant, unconfirmed.ids], ['other', [sale.id]]);
+  assert.equal((await next.till.receipts({ ids: unconfirmed.ids })).length, 1);
+  assert.equal((await next.till.receipts()).length, 0);
+  await next.till.confirmReceipts(unconfirmed.ids);
+  await world.settle();
+  assert.deepEqual([server.receipts().length, device.records('outbox').length], [1, 0]);
 });
 
 test('a token that the server refuses early is renewed, and the sale is sent', async () => {
@@ -976,10 +1070,10 @@ test('nobody sells in the name of somebody who was signed in earlier', async () 
 
 test('between a sign-in and the answer of the server the last cashier does not go on', async () => {
   const { world, tab, server } = await sellingWorld();
-  await tab.till.signIn();
-  tab.kill();
+  const form = await tab.toForm();
+  form.kill();
   server.fault = (r) => (r.path === '/api/iam/me' ? 'down' : null);
-  const next = await world.device.open(server.authorize(tab.assigned, 'binh'), tab.session);
+  const next = await world.device.open(server.authorize(form.assigned, 'binh'), form.session);
   await world.settle();
   assert.equal(next.till.state.user, null);
   await assert.rejects(next.till.sell(oneLatte()), code('till.wrong-phase'));
