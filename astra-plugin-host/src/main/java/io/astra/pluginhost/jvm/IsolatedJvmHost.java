@@ -48,13 +48,29 @@ public class IsolatedJvmHost {
         if (jar.length > MAX_JAR_BYTES) throw new InvalidArgumentException(Message.of("plugin.jar.too-large", "max", MAX_JAR_BYTES));
         String sha = WasmSandbox.sha256(jar);
         return loaded.computeIfAbsent(sha, k -> {
-            Map<String, byte[]> entries = entries(jar);
-            PluginManifest manifest = PluginManifest.of(entries);
-            LoadedPlugin plugin = new LoadedPlugin(manifest, sha, new PluginClassLoader(manifest.identity(), entries, spiLoader), threads);
-            LOG.infof("plugin %s loaded (sha256 %s, %d entries, network %s)", manifest.identity(), sha.substring(0, 12),
-                    entries.size(), manifest.network());
+            LoadedPlugin plugin = define(jar, sha);
+            LOG.infof("plugin %s loaded (sha256 %s, network %s)", plugin.identity(), sha.substring(0, 12), plugin.manifest().network());
             return plugin;
         });
+    }
+
+    /**
+     * Loads a jar beside whatever is loaded from the same bytes, in a class loader of its own, to try it out: nothing else
+     * is ever given this copy. Whoever asks for it ends it with {@link #discard}.
+     */
+    public LoadedPlugin loadApart(byte[] jar) { return define(jar, WasmSandbox.sha256(jar)); }
+
+    /** Ends a copy from {@link #loadApart}. */
+    public void discard(LoadedPlugin copy) {
+        ClassLoader loader = copy.loader();
+        copy.stop();
+        unloaded.add(new Unloaded(copy.identity(), new WeakReference<>(loader)));
+    }
+
+    private LoadedPlugin define(byte[] jar, String sha) {
+        Map<String, byte[]> entries = entries(jar);
+        PluginManifest manifest = PluginManifest.of(entries);
+        return new LoadedPlugin(manifest, sha, new PluginClassLoader(manifest.identity(), entries, spiLoader), threads);
     }
 
     /**
