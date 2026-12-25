@@ -23,23 +23,62 @@ import java.util.Set;
  * dong: {@code META-INF/astra/pos/pos-pricing-cases.json} holds the cases that they share. The rules:
  *
  * <ol>
- *   <li>One piece costs the price of its item and of its options, and never less than nothing.
- *   <li>Lines are looked at in the order of their item code, then the price of a piece, then the quantity, and never in the
- *       order of the cart: ringing up the same things in another order gives the same total and the same VAT.
- *   <li>Promotions with a higher priority choose their lines first. A line has one promotion at most, and all its pieces
- *       count as taken, also when a set needed only some of them.
- *   <li>Among promotions of one priority, the best one that works line by line is noted for each line. Each promotion that
- *       spans lines is then tried twice, on all free lines and on those for which nothing is noted. The try that saves
- *       the customer most <em>beyond</em> what is noted for the lines it uses takes those lines, and this is repeated as
- *       long as one saves more. The lines that are left get what is noted for them. When two save the same, the one
- *       listed first in the book wins, and the try on all lines before the other.
- *   <li>VAT is worked out for each line on what is paid for it; the receipt adds the lines up.
+ *   <li><b>Numbers.</b> Amounts are whole numbers. Products of amounts can be larger than JavaScript keeps exactly, so they
+ *       need whole numbers of any size; a percentage is a decimal text and is used exactly. <em>Half up</em> means to the
+ *       nearest whole number, and a half to the next larger one.
+ *   <li><b>Refusals</b>, the first that applies: {@code rules} in the book is missing or not {@link #RULES}; the cart has no
+ *       lines; it has more than {@link #MAX_LINES}. Then for each line, in the order of the cart: its quantity is not
+ *       from 1 to {@link #MAX_QUANTITY}; its item is not in the book; for each of its options in turn, no modifier group that
+ *       names the item or its item group has the option, or the line has it twice; for each of those modifier groups in
+ *       the order of the book, fewer options than {@code min} or more than {@code max} are chosen; more than one chosen option is
+ *       {@code sized}. Last, the sum over all lines of the quantity times the larger of the item's price and the price of a
+ *       piece is above 9007199254740991.
+ *   <li><b>Price of a piece:</b> the price of its item and of its options, and never less than nothing. The gross amount of a
+ *       line is that times its quantity.
+ *   <li><b>Order of the lines.</b> For all that follows, lines are put in the order of their item code, then the price of a
+ *       piece, then the quantity, each the smallest first, and never in the order of the cart: ringing up the same things
+ *       in another order gives the same total and the same VAT. Codes compare by code unit, as {@code <} does for texts in
+ *       JavaScript, and not by the rules of a language or ignoring case: {@code SYRUP} comes before {@code Soda}. Lines
+ *       that are equal in all three keep the order of the cart.
+ *   <li><b>Which promotions run.</b> The store of the cart is among {@code stores}, or there are none. With {@code from} and
+ *       {@code until}, the minute of the cart is at {@code from} or later and before {@code until}; when {@code until} is not later than
+ *       {@code from}, the hours pass midnight, and it is at {@code from} or later or before {@code until}. The day that counts
+ *       is that of the cart, or the day before when the hours pass midnight and the minute is before {@code from}. That day is
+ *       not before {@code first}, not after {@code last}, and its weekday (1 is Monday) is among {@code days}, or there are none.
+ *   <li><b>What a promotion covers.</b> Lines whose item is among {@code items} or whose item group is among {@code groups}; all
+ *       lines when it names neither. A combo covers what its parts name.
+ *   <li><b>Discount line by line.</b> {@code PercentOff}: that percentage of the gross amount, rounded half up once for the line.
+ *       {@code AmountOff}: the amount for each piece, and never more than the price of a piece.
+ *   <li><b>Priorities.</b> Promotions with a higher priority choose their lines first. A line has one promotion at most, and all
+ *       its pieces count as taken, also when a set needed only some of them.
+ *   <li><b>Within one priority</b>, the largest discount line by line is noted for each free line as its own discount, with its
+ *       promotion; when two are the same, the one listed first in the book. The own discount is zero without any. Then each
+ *       promotion that spans lines is tried twice, in the order of the book: first on all free lines, then on the free
+ *       lines whose own discount is zero. A try gains what it takes off, less the own discounts of the lines it uses. The
+ *       try with the largest gain above zero takes its lines, and of two with the same gain the one tried first. This is
+ *       repeated with the lines still free until no try gains anything. The lines that are left get their own discount.
+ *   <li><b>Row of pieces.</b> A promotion that spans lines puts pieces in a row, the dearest first. At equal prices the line with
+ *       the smaller own discount, counted for the whole line, goes first, and then the order of the lines above decides.
+ *   <li><b>{@code BuyGet}.</b> The row holds the covered pieces by their price <em>with</em> options. It is cut from the start
+ *       into sets of {@code buy + get} pieces, and the last {@code get} of each set are free. Pieces after the last full set
+ *       have no part in it.
+ *   <li><b>{@code Combo}.</b> The row holds the pieces by the price of their item <em>without</em> options. One set takes, for each
+ *       part in the order of the book, the first pieces in the row that fit and are not in the set yet. It saves the sum
+ *       of their prices without options, less the price of the combo. Sets are made one after the other out of the pieces that are left,
+ *       until one cannot be filled or saves nothing.
+ *   <li><b>Splitting.</b> What a try takes off is at most what its pieces cost with options, those in full sets only and the
+ *       paid ones too. It is split over their lines by that cost, in the order of the lines above, not that of the row:
+ *       the lines up to and including one get the discount times their cost, divided by the cost of all and rounded down,
+ *       and the line gets that less what the lines before it got.
+ *   <li><b>VAT.</b> For each line, on its gross amount less its discount: that times the rate, divided by 100 plus the rate, rounded
+ *       half up. There is none when {@code tax_method} is not {@code Deduction} or the tax of the item has no {@code rate}. The receipt
+ *       adds the lines up.
  * </ol>
  *
  * <p><b>Not always the best price.</b> Not every way to share lines among promotions of one priority is tried. In 20,000
  * random carts of two to six lines, with promotions made to overlap, a better price existed for 1.9 % of the carts with two
  * promotions of one priority, 4.5 % with three and 6.8 % with four; the customer then paid about 9,000 dong too much on
- * average and 60,000 at most. In rare carts one more item can still cost more than its price. Promotions of different
+ * average and 60,000 at most. In rare carts one more item can still raise the total by more than its price. Promotions of different
  * priorities do not compete, so a shop that wants to decide itself gives them different ones. And because a line has one
  * promotion, three lattes on one line may cost more than on three lines when a combo needs one of them.
  *
