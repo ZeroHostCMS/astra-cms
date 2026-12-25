@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>Astra POS</title>
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#161b22" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="pos.css">
+</head>
+<body>
+  <div id="app">
+    <header id="header"></header>
+    <div id="banner"></div>
+    <main id="main">
+      <div class="center"><img src="icon.svg" alt="" width="72" height="72"><p>Astra POS</p></div>
+    </main>
+  </div>
+  <div id="toast"></div>
+  <div id="announcer" class="sr-only" aria-live="polite"></div>
+  <div id="paper" aria-hidden="true"></div>
+  <noscript>Astra POS cần JavaScript. Astra POS needs JavaScript.</noscript>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

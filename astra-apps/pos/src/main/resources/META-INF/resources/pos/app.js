@@ -1,0 +1,317 @@
+// The screen of the till: shows `till.state` and turns taps into calls of the contract in till.js. Which picture is shown
+// follows from the phase of the till first and from the address (#/pay, #/receipts, …) second, so the back button of a
+// phone goes one step back instead of leaving the till.
+
+import { createTill } from './till.js';
+import { TEXTS, firstLanguage, textsFor } from './texts.js';
+import { bare, paidSoFar, pieces } from './cart.js';
+import { claimDraft, newDraft } from './draft.js';
+import { announce, button, closeDialogs, confirm, dateTime, dialog, fill, guardDoubleTaps, h, icon, iconButton, setFormat, spinner, time, toast, viewChanged } from './ui.js';
+import * as start from './screen-start.js';
+import { sellScreen } from './screen-sell.js';
+import { payScreen } from './screen-pay.js';
+import { receiptScreen } from './screen-receipt.js';
+import { receiptsScreen } from './screen-receipts.js';
+import { returnScreen } from './screen-return.js';
+import { closeScreen, closedScreen } from './screen-close.js';
+import { statusScreen } from './screen-status.js';
+
+const element = (id) => document.getElementById(id);
+
+const remembered = {
+  get(name) { try { return localStorage.getItem('astra-pos.' + name); } catch { return null; } },
+  set(name, value) { try { localStorage.setItem('astra-pos.' + name, value); } catch { /* asked again next time */ } },
+};
+
+const app = {
+  till: null,
+  language: firstLanguage(remembered.get('language'), navigator.languages),
+  t: null,
+  draft: newDraft(),
+  buyer: null,          // only in memory: personal data does not stay on the device
+  payAt: null,          // when the total was shown to the customer; the sale is priced with this moment
+  justSold: null,       // the receipt whose change is still to be given
+  closed: null,         // the result of the shift that was just closed
+  receipts: new Map(),  // seen in this window, so that a receipt opens at once
+  saveDraft: () => true,
+
+  get state() { return this.till.state; },
+
+  /** The signed-in person may sell in the open shift. */
+  get sellsHere() { return this.state.shift?.mine !== false; },
+
+  /** What the cart costs, or the rule that it breaks. */
+  priced(at) {
+    if (!this.draft.lines.length || !this.state.book) return { priced: null, error: null };
+    try {
+      return { priced: this.till.price(bare(this.draft.lines), at), error: null };
+    } catch (error) {
+      return { priced: null, error };
+    }
+  },
+
+  change(changes) {
+    this.draft = { ...this.draft, ...changes, tenant: this.state.user?.tenant ?? this.draft.tenant };
+    this.draftSafe = this.saveDraft(this.draft);
+  },
+
+  clearDraft() {
+    this.draft = newDraft();
+    this.buyer = null;
+    this.payAt = null;
+    this.draftSafe = this.saveDraft(this.draft);
+  },
+
+  go(route, { replace = false } = {}) {
+    const hash = '#/' + route;
+    if (location.hash === hash || (route === '' && location.hash === '')) return show();
+    if (!replace) location.hash = hash;
+    else {
+      history.replaceState(null, '', hash);
+      show();
+    }
+  },
+
+  /** The sentence of an error, begun with a capital: those of the server and the till are written to stand after a colon. */
+  message(error) {
+    const text = error?.code && error.message ? error.message : this.t.unexpected;
+    return text.charAt(0).toLocaleUpperCase(this.language) + text.slice(1);
+  },
+
+  /** Runs one action at a time under a name, so that a second tap while the first still works does nothing. */
+  async run(name, action, failed = (text) => toast(text, { kind: 'bad' })) {
+    if (running.has(name)) return undefined;
+    running.add(name);
+    document.body.classList.add('busy');
+    try {
+      return await action();
+    } catch (error) {
+      failed(this.message(error), error);
+      return undefined;
+    } finally {
+      running.delete(name);
+      if (!running.size) document.body.classList.remove('busy');
+    }
+  },
+
+  signIn() { return this.run('sign-in', () => this.till.signIn()); },
+};
+
+const running = new Set();
+let current = null;   // { name, param, screen }
+let restored = null;
+const hidden = new Set();   // banners that were dismissed in this window
+
+/* ---------- which screen ---------- */
+
+const SCREENS = {
+  starting: start.startingScreen, signIn: start.signInScreen, tenant: start.tenantScreen, registers: start.registersScreen, open: start.openScreen,
+  sell: sellScreen, pay: payScreen, receipt: receiptScreen, receipts: receiptsScreen, return: returnScreen, close: closeScreen, closed: closedScreen, status: statusScreen,
+};
+
+function wanted() {
+  const [, name = '', param = ''] = location.hash.split('/');
+  const { state } = app;
+  const { phase, user } = state;
+  if (phase === 'starting') return { name: 'starting' };
+  if (name === 'status') return { name: 'status' };
+  if (phase === 'signed-out') return { name: 'signIn' };
+  if (user && !user.tenant && user.tenants.length > 1) return { name: 'tenant' };
+  if (name === 'tenant' && user?.tenants.length > 1) return { name: 'tenant' };
+  if (phase === 'no-register' || (name === 'registers' && phase === 'no-shift')) return { name: 'registers' };
+  if (name === 'receipts') return { name: 'receipts' };
+  if (name === 'receipt' && param) return { name: 'receipt', param: decodeURIComponent(param) };
+  if (phase === 'no-shift') return { name: app.closed ? 'closed' : state.shift ? 'sell' : 'open' };
+  if (phase === 'counting' || name === 'close') return { name: 'close' };
+  if (name === 'return' && param) return { name: 'return', param: decodeURIComponent(param) };
+  if (name === 'pay' && app.sellsHere && app.draft.lines.length) return { name: 'pay' };
+  return { name: 'sell', view: name === 'cart' ? 'cart' : '' };
+}
+
+function show(force = false) {
+  const next = wanted();
+  if (!force && current?.name === next.name && current.param === next.param) {
+    if (current.view !== next.view) {
+      current.view = next.view;
+      viewChanged();
+      renderHeader();
+    }
+    current.screen.update?.(next);
+    return;
+  }
+  closeDialogs();
+  current?.screen.leave?.();
+  const screen = SCREENS[next.name](app, next);
+  current = { ...next, screen };
+  const main = element('main');
+  main.className = 'screen-' + next.name;
+  main.replaceChildren(screen.element);
+  main.scrollTop = 0;
+  document.title = (screen.title ? screen.title + ' · ' : '') + app.t.appName;
+  renderHeader();
+  renderBanner();
+  viewChanged();
+  const focus = screen.focus ?? main.querySelector('h1');
+  if (focus?.tagName === 'H1') focus.tabIndex = -1;
+  focus?.focus({ preventScroll: true });
+}
+
+/* ---------- header ---------- */
+
+const ROOTS = new Set(['starting', 'signIn', 'open', 'sell', 'closed']);
+
+function connection() {
+  const { t, state } = app;
+  const { waiting, attention, others } = state.outbox;
+  const unsent = waiting + others.reduce((sum, o) => sum + o.count, 0);
+  if (attention) return { kind: 'bad', picture: 'alert', text: t.needAttention(attention) };
+  if (!state.online) return { kind: 'warn', picture: 'offline', text: unsent ? t.offlineWaiting(unsent) : t.offline };
+  if (state.signInNeeded) return { kind: 'warn', picture: 'lock', text: `${t.syncWaiting}: ${unsent}` };
+  if (waiting) return { kind: 'info', picture: 'send', text: t.sending(waiting) };
+  if (unsent) return { kind: 'warn', picture: 'clock', text: `${t.syncWaiting}: ${unsent}` };
+  return { kind: 'ok', picture: 'online', text: t.online };
+}
+
+function renderHeader() {
+  const { t, state } = app;
+  // Before there is a register, no other screen could be behind the back button.
+  const inner = current && !ROOTS.has(current.name) && !(state.phase === 'no-register' && current.name !== 'status');
+  if (state.phase === 'starting') return fill(element('header'));
+  const { kind, picture, text } = connection();
+  fill(element('header'),
+    inner || current?.view === 'cart'
+      ? iconButton('back', t.back, { 'data-focus': 'back', class: current?.view === 'cart' ? 'cart-only' : '', onclick: back })
+      : null,
+    h('img', { class: 'mark' + (inner ? ' wide-only' : ''), src: 'icon.svg', alt: '', width: 32, height: 32 }),
+    h('div', { class: 'where' },
+      h('strong', null, state.register?.title ?? t.appName),
+      h('span', null, (app.sellsHere && state.shift?.cashier) || (state.user?.name ?? ''))),
+    h('button', { type: 'button', class: 'chip ' + kind, 'data-focus': 'status', 'aria-label': `${text}. ${t.statusOpen}`, onclick: () => app.go('status') }, icon(picture), h('span', null, text)),
+    iconButton('menu', t.menu, { 'data-focus': 'menu', onclick: openMenu }));
+  return undefined;
+}
+
+function back() {
+  if (current.screen.back) return current.screen.back();
+  // Opened directly or after a reload: there may be nothing of ours to go back to.
+  return app.go('');
+}
+
+function openMenu() {
+  const { t, state } = app;
+  const box = dialog({ title: t.menuTitle, closeLabel: t.close });
+  const row = (picture, label, action, hint) => h('button', { type: 'button', class: 'menu-row', onclick: () => { box.close(); action(); } },
+    icon(picture), h('span', null, h('strong', null, label), hint && h('small', null, hint)));
+  fill(box.body, h('div', { class: 'menu-list' },
+    state.phase === 'selling' || state.phase === 'no-shift' ? row('receipt', t.goReceipts, () => app.go('receipts'), t.goReceiptsText) : null,
+    row('send', t.goStatus, () => app.go('status')),
+    state.phase === 'selling' ? row('cash', t.goClose, () => app.go('close')) : null,
+    state.phase === 'no-shift' && state.user?.manager ? row('store', t.goRegister, () => app.go('registers'), state.register?.title) : null,
+    state.phase !== 'counting' && state.user?.tenants.length > 1 ? row('store', t.goTenant, () => app.go('tenant'), state.user.tenant) : null,
+    row('language', t.otherLanguage, () => setLanguage(app.language === 'vi' ? 'en' : 'vi')),
+    state.user && !state.signInNeeded ? row('exit', t.signOut, signOut, state.user.name) : null));
+}
+
+async function signOut() {
+  const { t, state } = app;
+  const notes = [state.outbox.waiting ? t.signOutUnsent(state.outbox.waiting) : null, state.shift ? t.signOutShift : null, app.draft.lines.length ? t.signOutCart : null].filter(Boolean);
+  if (notes.length && !(await confirm({ title: t.signOutTitle, text: notes.map((n) => h('span', { class: 'para' }, n)), yes: t.signOut, no: t.cancel, closeLabel: t.close }))) return;
+  await app.run('sign-out', () => app.till.signOut());
+}
+
+function setLanguage(language) {
+  app.language = language;
+  app.t = textsFor(language);
+  remembered.set('language', language);
+  document.documentElement.lang = language;
+  setFormat(language, app.state?.book?.currency);
+  app.till?.setLanguage(language);
+  if (current) show(true);
+}
+
+/* ---------- one banner at a time, the most urgent first; the status screen has them all ---------- */
+
+function renderBanner() {
+  const { t, state } = app;
+  const { signInNeeded, storageSafe, book, outbox, problem } = state;
+  const quiet = state.phase === 'starting' || state.phase === 'signed-out' || current?.name === 'status';
+  const all = [problem && { id: 'problem-' + problem.code, kind: 'bad', text: app.message(problem), hide: true }, ...(quiet ? [] : [
+    outbox.attention && { id: 'attention', kind: 'bad', text: t.bannerAttention(outbox.attention), action: t.bannerDetails, run: () => app.go('status') },
+    signInNeeded && { id: 'sign-in', kind: 'warn', text: t.bannerSignIn, action: t.signIn, run: () => app.signIn() },
+    book?.old && { id: 'prices', kind: 'warn', text: t.bannerOldPrices(dateTime(book.fetchedAt)), hide: true },
+    !storageSafe && { id: 'storage', kind: 'warn', text: t.bannerStorage, action: t.bannerDetails, run: () => app.go('status'), hide: true },
+  ])].filter((b) => b && !hidden.has(b.id));
+  const banner = all[0];
+  fill(element('banner'), banner && h('div', { class: 'banner ' + banner.kind, role: 'status' }, icon('alert'), h('span', null, banner.text),
+    banner.action && button(banner.action, { 'data-focus': 'banner', onclick: banner.run }),
+    banner.hide && iconButton('close', t.dismiss, { onclick: () => { hidden.add(banner.id); renderBanner(); } })));
+}
+
+/* ---------- start ---------- */
+
+let before = null;
+let bannerKey = '';
+
+function changed() {
+  const { state } = app;
+  if (state.book?.currency !== before?.book?.currency) setFormat(app.language, state.book?.currency);
+  if (state.shift?.mine) app.closed = null;
+  if (state.user?.tenant && app.draft.tenant && app.draft.tenant !== state.user.tenant) app.clearDraft();
+  if (restored && state.phase === 'selling' && app.sellsHere) {
+    if (app.draft.lines.length) toast(app.t.cartRestored(pieces(app.draft.lines), time(restored)));
+    restored = null;
+  }
+  if (before && before.online !== state.online) announce(state.online ? app.t.statusOnline : app.t.statusOffline);
+  before = state;
+  show();
+  renderHeader();
+  // An unchanged banner stays as it is, or a screen reader would say it again with every sale.
+  const key = JSON.stringify([state.problem?.code, state.outbox.attention, state.signInNeeded, state.storageSafe, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
+  if (key !== bannerKey) renderBanner();
+  bannerKey = key;
+}
+
+function shortcuts(e) {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+  if (e.key === '/' && !e.target.closest('input, textarea') || e.key === 'F9') current?.screen.shortcut?.(e.key, e);
+}
+
+async function main() {
+  app.t = textsFor(app.language);
+  document.documentElement.lang = app.language;
+  guardDoubleTaps(document);
+  fill(element('main'), h('div', { class: 'center' }, h('img', { src: 'icon.svg', alt: '', width: 72, height: 72 }), spinner(app.t.starting)));
+  const [till, claimed] = await Promise.all([createTill(), claimDraft({ storage: localStorageOrNone(), locks: navigator.locks })]);
+  app.till = till;
+  app.draft = claimed.draft;
+  app.saveDraft = claimed.save;
+  till.setLanguage(app.language);
+  if (claimed.restored) {
+    // The window may have died after the sale was stored and before the cart was cleared.
+    const sold = await till.sold(claimed.draft.key).catch(() => null);
+    if (sold) {
+      app.clearDraft();
+      app.receipts.set(sold.id, sold);
+      toast(app.t.cartWasSold(sold.printedNumber), { action: app.t.bannerDetails, onaction: () => app.go('receipt/' + encodeURIComponent(sold.id)) });
+    } else restored = claimed.draft.savedAt;
+  }
+  till.addEventListener('change', changed);
+  window.addEventListener('hashchange', () => show());
+  window.addEventListener('keydown', shortcuts);
+  // Promotions start and end by the clock, also while nobody touches the screen.
+  setInterval(() => { if (current?.name === 'sell') current.screen.update(); }, 30_000);
+  // The cart is on the device already. Ask only when that did not work.
+  window.addEventListener('beforeunload', (e) => { if (app.draftSafe === false && (app.draft.lines.length || paidSoFar(app.draft.paid))) e.preventDefault(); });
+  changed();
+}
+
+function localStorageOrNone() {
+  const none = { length: 0, key: () => null, getItem: () => null, removeItem() {}, setItem() { throw new Error('no storage'); } };
+  try { return window.localStorage ?? none; } catch { return none; }
+}
+
+main().catch((error) => {
+  const t = app.t ?? TEXTS.vi;
+  fill(element('main'), h('div', { class: 'center' }, icon('alert'), h('h1', null, t.startFailed), h('p', { role: 'alert' }, app.message(error)),
+    button(t.tryAgain, { kind: 'primary', onclick: () => location.reload() })));
+});
