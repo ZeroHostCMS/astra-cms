@@ -11,6 +11,7 @@ import io.astra.spi.i18n.RequestLocale;
 import io.astra.spi.i18n.RetryLaterException;
 import io.astra.spi.integration.CapabilityDeniedException;
 import io.astra.spi.integration.PartnerHttp;
+import io.astra.spi.tenant.TenantContext;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -55,14 +56,16 @@ public final class LoadedPlugin {
     private volatile Object instance; // dropped on unload with the handles and the loader
     private volatile Map<Method, MethodHandle> handles; // immutable; replaced by an empty map on unload
     private final ExecutorService threads;
+    private final PartnerSettings settings;
     private final AtomicInteger inFlight = new AtomicInteger();
     private volatile ClassLoader loader; // dropped on unload so only the WeakReference in the host remains
 
-    LoadedPlugin(PluginManifest manifest, String sha256, PluginClassLoader loader, ExecutorService threads) {
+    LoadedPlugin(PluginManifest manifest, String sha256, PluginClassLoader loader, ExecutorService threads, PartnerSettings settings) {
         this.manifest = manifest;
         this.sha256 = sha256;
         this.loader = loader;
         this.threads = threads;
+        this.settings = settings;
         try {
             this.spi = Class.forName(manifest.spi(), false, loader);
             if (!spi.isInterface() || !spi.getName().startsWith(PluginClassLoader.SPI_PACKAGE)) {
@@ -154,6 +157,7 @@ public final class LoadedPlugin {
         ClassLoader pluginLoader = loader;
         Locale locale = RequestLocale.locale();   // the call runs on another thread, where scoped values are not bound
         ZoneId zone = RequestLocale.displayZone().orElse(null);
+        PluginCall self = new PluginCall(manifest, TenantContext.current().orElse(null), settings);
         Future<Object> call;
         try {
             // The permit and in-flight count are released by the task itself (below), not by this caller: a call that
@@ -165,7 +169,7 @@ public final class LoadedPlugin {
                 thread.setContextClassLoader(pluginLoader);   // plugin code (ServiceLoader, Jackson) sees only its own loader
                 try {
                     return RequestLocale.call(locale, zone, () ->
-                            ScopedValue.where(ScopedPluginIdentity.CURRENT, identity()).call(() -> invokeHandle(handle, args)));
+                            ScopedValue.where(ScopedPluginIdentity.CURRENT, identity()).where(PluginCall.CURRENT, self).call(() -> invokeHandle(handle, args)));
                 } finally {
                     thread.setContextClassLoader(previous);
                     inFlight.decrementAndGet();
@@ -187,20 +191,21 @@ public final class LoadedPlugin {
             throw new PluginException("timeout", Message.of("plugin.timeout", "plugin", identity(), "millis", timeout.toMillis()), e);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
+            Throwable shown = self.clean(cause);
             if (cause instanceof CapabilityDeniedException denied) {
                 breaker.record(false);
-                throw new PluginException("denied", denied.localized(), denied);
+                throw new PluginException("denied", self.clean(denied.localized()), shown);
             }
             if (cause instanceof InvalidArgumentException) {
                 breaker.record(true);   // it answered
-                throw new PluginException("refused", failure(cause), cause);
+                throw new PluginException("refused", self.clean(failure(cause)), shown);
             }
             if (cause instanceof RetryLaterException) {
                 breaker.record(true);
-                throw new PluginException("later", failure(cause), cause);
+                throw new PluginException("later", self.clean(failure(cause)), shown);
             }
             breaker.record(false);
-            throw new PluginException("failed", failure(cause), cause);
+            throw new PluginException("failed", self.clean(failure(cause)), shown);
         } catch (InterruptedException e) {
             call.cancel(true);
             Thread.currentThread().interrupt();
@@ -258,8 +263,9 @@ public final class LoadedPlugin {
     private record Context(PluginManifest manifest, PartnerHttp http) implements PluginContext {
         @Override public String identity() { return manifest.identity(); }
         @Override public Map<String, String> config() { return manifest.config(); }
+        @Override public Map<String, String> settings() { return PluginCall.CURRENT.isBound() ? PluginCall.CURRENT.get().settings() : Map.of(); }
         @Override public Messages messages() { return manifest.messages()::format; }
-        @Override public System.Logger log() { return System.getLogger("plugin." + manifest.id()); }
+        @Override public System.Logger log() { return new PluginCall.Log(System.getLogger("plugin." + manifest.id())); }
     }
 
     /** The bulkhead and breaker of one view: separate per tenant, so one tenant's load cannot reject another's calls. */

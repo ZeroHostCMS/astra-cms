@@ -15,11 +15,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** {@link PartnerHttp} for one plugin version: only the origins in its manifest, within its call deadline. */
+/**
+ * {@link PartnerHttp} for one plugin version: only the origins in its manifest, within its call deadline. A redirect is
+ * handed to the plugin and never followed: the headers of a request, credentials among them, would go along to an origin
+ * that nobody has checked.
+ */
 final class GrantedPartnerHttp implements PartnerHttp {
 
     private static final Logger LOG = Logger.getLogger(GrantedPartnerHttp.class);
-    private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+            .followRedirects(HttpClient.Redirect.NEVER).build();
 
     /** A partner answer larger than this is refused: a plugin runs in the server JVM and must not buffer gigabytes. */
     static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
@@ -76,12 +81,14 @@ final class GrantedPartnerHttp implements PartnerHttp {
             String caller = ScopedPluginIdentity.current().orElse(identity);
             // WARN once per origin and plugin version, then DEBUG: a plugin that tries an ungranted host on every call
             // (FastShip 1.1 does, by design of the demo) must not flood the log.
-            if (deniedOnce.add(origin)) LOG.warnf("PartnerHttp denied %s for %s (granted: %s); further denials of this origin log at DEBUG", url, caller, granted);
-            else LOG.debugf("PartnerHttp denied %s for %s", url, caller);
+            if (deniedOnce.add(origin)) LOG.warnf("PartnerHttp denied %s for %s (granted: %s); further denials of this origin log at DEBUG", clean(url), caller, granted);
+            else LOG.debugf("PartnerHttp denied %s for %s", clean(url), caller);
             throw new CapabilityDeniedException(Message.of("plugin.capability.network-denied", "plugin", caller, "origin", origin, "granted", granted));
         }
         return URI.create(url.trim());
     }
+
+    private static String clean(String text) { return PluginCall.CURRENT.isBound() ? PluginCall.CURRENT.get().clean(text) : text; }
 
     private Response send(String url, HttpRequest.Builder request) {
         try {
