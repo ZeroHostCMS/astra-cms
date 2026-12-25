@@ -1035,6 +1035,34 @@
       "expected": {"total": 60000, "discount": 30000, "tax": 4444, "lines": [{"row": "r1", "unitPrice": 30000, "discount": 15000, "net": 45000, "promotion": "B1", "taxRate": "8", "tax": 3333}, {"row": "r2", "unitPrice": 30000, "discount": 15000, "net": 15000, "promotion": "B1", "taxRate": "8", "tax": 1111}]}
     },
     {
+      "name": "a discount of nothing leaves the line to a lower priority",
+      "book": "cafe",
+      "promotions": [{"name": "P1", "title": "P1", "priority": 5, "kind": "PercentOff", "percent": "0.01"}, {"name": "A1", "title": "A1", "priority": 0, "kind": "AmountOff", "amount": 100}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "STAMP", "qty": 1, "options": []}, {"row": "r2", "item": "SAMPLE", "qty": 1, "options": []}]},
+      "expected": {"total": 900, "discount": 100, "tax": 4, "lines": [{"row": "r1", "unitPrice": 1000, "discount": 100, "net": 900, "promotion": "A1", "taxRate": "0.5", "tax": 4}, {"row": "r2", "unitPrice": 0, "discount": 0, "net": 0, "promotion": null, "taxRate": "8", "tax": 0}]}
+    },
+    {
+      "name": "both tries of a promotion come before those of the next one",
+      "book": "cafe",
+      "promotions": [{"name": "B1", "title": "B1", "priority": 0, "kind": "BuyGet", "buy": 1, "get": 1}, {"name": "B2", "title": "B2", "priority": 0, "kind": "BuyGet", "buy": 1, "get": 1, "groups": ["TEA"]}, {"name": "A1", "title": "A1", "priority": 0, "kind": "AmountOff", "amount": 6000, "items": ["ESPRESSO"]}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "MILKTEA", "qty": 1, "options": []}, {"row": "r2", "item": "ESPRESSO", "qty": 1, "options": []}, {"row": "r3", "item": "PEACHTEA", "qty": 1, "options": []}]},
+      "expected": {"total": 79000, "discount": 36000, "tax": 5852, "lines": [{"row": "r1", "unitPrice": 50000, "discount": 18750, "net": 31250, "promotion": "B1", "taxRate": "8", "tax": 2315}, {"row": "r2", "unitPrice": 35000, "discount": 6000, "net": 29000, "promotion": "A1", "taxRate": "8", "tax": 2148}, {"row": "r3", "unitPrice": 30000, "discount": 11250, "net": 18750, "promotion": "B1", "taxRate": "8", "tax": 1389}]}
+    },
+    {
+      "name": "a line that costs nothing still names its combo",
+      "book": "cafe",
+      "promotions": [{"name": "C1", "title": "C1", "priority": 0, "kind": "Combo", "amount": 40000, "combo": [{"item": "LATTE", "qty": 1}, {"item": "SAMPLE", "qty": 1}]}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "LATTE", "qty": 1, "options": []}, {"row": "r2", "item": "SAMPLE", "qty": 1, "options": []}]},
+      "expected": {"total": 40000, "discount": 5000, "tax": 2963, "lines": [{"row": "r1", "unitPrice": 45000, "discount": 5000, "net": 40000, "promotion": "C1", "taxRate": "8", "tax": 2963}, {"row": "r2", "unitPrice": 0, "discount": 0, "net": 0, "promotion": "C1", "taxRate": "8", "tax": 0}]}
+    },
+    {
+      "name": "what combos save is limited once for all of them",
+      "book": "cafe",
+      "promotions": [{"name": "C1", "title": "C1", "priority": 0, "kind": "Combo", "amount": 1000, "combo": [{"item": "WATER", "qty": 1}]}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "WATER", "qty": 1, "options": ["CUP:OWN"]}, {"row": "r2", "item": "WATER", "qty": 1, "options": []}]},
+      "expected": {"total": 0, "discount": 10000, "tax": 0, "lines": [{"row": "r1", "unitPrice": 0, "discount": 0, "net": 0, "promotion": "C1", "taxRate": "10", "tax": 0}, {"row": "r2", "unitPrice": 10000, "discount": 10000, "net": 0, "promotion": "C1", "taxRate": "10", "tax": 0}]}
+    },
+    {
       "name": "the largest amount a till can add up",
       "book": "large",
       "promotions": [],
@@ -1061,6 +1089,27 @@
       "promotions": [{"name": "B1", "title": "B1", "priority": 0, "kind": "BuyGet", "buy": 2, "get": 1}],
       "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "PRIME", "qty": 1, "options": []}, {"row": "r2", "item": "PRIME", "qty": 1, "options": []}, {"row": "r3", "item": "BAR", "qty": 1, "options": []}]},
       "expected": {"total": 6000000000000002, "discount": 1000000000000, "tax": 444444444444444, "lines": [{"row": "r1", "unitPrice": 3000000000000001, "discount": 499916680553, "net": 2999500083319448, "promotion": "B1", "taxRate": "8", "tax": 222185191356996}, {"row": "r2", "unitPrice": 3000000000000001, "discount": 499916680554, "net": 2999500083319447, "promotion": "B1", "taxRate": "8", "tax": 222185191356996}, {"row": "r3", "unitPrice": 1000000000000, "discount": 166638893, "net": 999833361107, "promotion": "B1", "taxRate": "8", "tax": 74061730452}]}
+    },
+    {
+      "name": "a percentage of the largest amount needs exact numbers",
+      "book": "large",
+      "promotions": [{"name": "P1", "title": "P1", "priority": 0, "kind": "PercentOff", "percent": "99.99"}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "MOST", "qty": 1, "options": []}]},
+      "expected": {"total": 900719925474, "discount": 9006298534815517, "tax": 66719994480, "lines": [{"row": "r1", "unitPrice": 9007199254740991, "discount": 9006298534815517, "net": 900719925474, "promotion": "P1", "taxRate": "8", "tax": 66719994480}]}
+    },
+    {
+      "name": "another percentage of the largest amount",
+      "book": "large",
+      "promotions": [{"name": "P1", "title": "P1", "priority": 0, "kind": "PercentOff", "percent": "62.5"}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "MOST", "qty": 1, "options": []}]},
+      "expected": {"total": 3377699720527872, "discount": 5629499534213119, "tax": 250199979298361, "lines": [{"row": "r1", "unitPrice": 9007199254740991, "discount": 5629499534213119, "net": 3377699720527872, "promotion": "P1", "taxRate": "8", "tax": 250199979298361}]}
+    },
+    {
+      "name": "the shares of a large discount need exact numbers",
+      "book": "large",
+      "promotions": [{"name": "C1", "title": "C1", "priority": 0, "kind": "Combo", "amount": 1, "combo": [{"item": "PRIME", "qty": 3}]}],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "PRIME", "qty": 1, "options": []}, {"row": "r2", "item": "PRIME", "qty": 2, "options": []}]},
+      "expected": {"total": 1, "discount": 9000000000000002, "tax": 0, "lines": [{"row": "r1", "unitPrice": 3000000000000001, "discount": 3000000000000000, "net": 1, "promotion": "C1", "taxRate": "8", "tax": 0}, {"row": "r2", "unitPrice": 3000000000000001, "discount": 6000000000000002, "net": 0, "promotion": "C1", "taxRate": "8", "tax": 0}]}
     },
     {
       "name": "a very long row of pieces",
@@ -1236,6 +1285,20 @@
       "promotions": [],
       "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "Soda", "qty": 1, "options": []}]},
       "refused": "pos.price-book.rules-unknown"
+    },
+    {
+      "name": "an unknown option between two that are the same",
+      "book": "cafe",
+      "promotions": [],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "MILKTEA", "qty": 1, "options": ["TOPPING:PEARL", "TOPPING:NUTS", "TOPPING:PEARL"]}]},
+      "refused": "pos.cart.option-unknown"
+    },
+    {
+      "name": "a wrong line after one that costs far too much",
+      "book": "large",
+      "promotions": [],
+      "cart": {"store": "S1", "at": "2026-12-25T10:00:00", "lines": [{"row": "r1", "item": "MOST", "qty": 10000, "options": []}, {"row": "r2", "item": "ONE", "qty": 0, "options": []}]},
+      "refused": "pos.cart.quantity-invalid"
     },
     {
       "name": "three toppings where two are allowed",
