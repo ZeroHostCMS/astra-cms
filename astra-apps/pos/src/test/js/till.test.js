@@ -174,6 +174,74 @@ test('what is no answer of the server is taken for no answer', async () => {
   assert.equal(server.receipts().length, strangers.length);
 });
 
+test('an answer that does not hold the receipt, or that says the server is in trouble, leaves the sale waiting', async () => {
+  const { world, tab, server } = await sellingWorld();
+  const answers = [{ status: 200, body: { ok: true } }, { status: 201, body: { name: 'another', docstatus: 1, data: {} } }, { status: 503, body: { code: 'some.trouble', error: 'x' } },
+    { status: 500, body: { code: 'internal', error: 'x' } }, { status: 429, body: { code: 'slow.down', error: 'x' } }];
+  for (const answer of answers) {
+    server.fault = (r) => (r.method === 'POST' ? answer : null);
+    await tab.till.sell(oneLatte());
+    await world.advance(70_000);
+    const { waiting, attention } = tab.till.state.outbox;
+    assert.deepEqual([waiting, attention], [answers.indexOf(answer) + 1, 0], JSON.stringify(answer));
+  }
+  server.fault = () => null;
+  await world.advance(400_000);
+  assert.equal(server.receipts().length, answers.length);
+});
+
+test('a receipt that the server cannot take now holds up no other', async () => {
+  const { world, tab, server } = await sellingWorld();
+  let stuck = null;
+  server.fault = (r) => {
+    if (r.method !== 'POST') return null;
+    stuck ??= r.headers['Idempotency-Key'];
+    return r.headers['Idempotency-Key'] === stuck ? { status: 500, body: { code: 'internal', error: 'x' } } : null;
+  };
+  await tab.till.sell(oneLatte());
+  await world.settle();
+  for (let sent = 1; sent <= 3; sent++) {
+    await tab.till.sell(oneLatte());
+    await world.settle();
+    assert.equal(server.receipts().length, sent, 'at once, while the first one pauses');
+  }
+  assert.equal(tab.till.state.outbox.waiting, 1);
+});
+
+test('a cart that comes back after a crash at any step is never sold twice', async () => {
+  let crashes = 0;
+  for (let step = 1; step < 80; step++) {
+    const { world, tab, server } = await sellingWorld();
+    const sale = { ...oneLatte(), key: 'cart' };
+    tab.dieIn = step;
+    tab.till.sell(sale).catch(() => { });
+    await world.settle();
+    if (tab.dead) crashes++;
+    const next = await world.device.open(undefined, tab.session);
+    await world.settle();
+    // What the screen does with a cart that it finds.
+    if (!await next.till.sold('cart')) await next.till.sell(sale);
+    await world.advance(400_000);
+    assert.equal(server.receipts().length, 1, `died at step ${step}`);
+    next.kill();
+  }
+  assert.ok(crashes > 10, `${crashes} crashes`);
+});
+
+test('nobody is signed in by an address that this tab did not ask for', async () => {
+  const world = new World();
+  const tab = await world.device.open();
+  await tab.till.signIn();
+  const url = new URL(world.server.authorize(tab.assigned, 'binh'));
+  url.searchParams.set('state', 'of-somebody-else');
+  tab.kill();
+  const back = await world.device.open(url.href, tab.session);
+  await world.settle();
+  assert.equal(back.till.state.phase, 'signed-out');
+  assert.equal(back.till.state.problem.code, 'till.sign-in-failed');
+  assert.ok(!back.url.includes('code='));
+});
+
 test('a sale for a shift that was closed meanwhile is sent as late, and every repeat is the late one', async () => {
   const { world, tab, server, device } = await sellingWorld();
   server.fault = () => 'down';

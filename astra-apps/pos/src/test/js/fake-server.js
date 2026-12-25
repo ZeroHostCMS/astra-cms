@@ -1,4 +1,5 @@
 // A server that behaves like the real one towards a till, with a connection that can fail at the worst moment.
+import { createHash } from 'node:crypto';
 
 const VERSION = 'book-1';
 export const BOOK = { rules: 1, currency: 'VND', tax_method: 'Deduction',
@@ -119,7 +120,8 @@ export class FakeServer {
     if (body.get('grant_type') === 'authorization_code') {
       const code = this.codes.get(body.get('code'));
       this.codes.delete(body.get('code'));
-      return code && body.get('code_verifier') ? this.tokensFor(code.who) : { status: 400, body: { error: 'invalid_grant' } };
+      const proven = createHash('sha256').update(body.get('code_verifier') ?? '').digest('base64url');
+      return code && code.challenge === proven ? this.tokensFor(code.who) : { status: 400, body: { error: 'invalid_grant' } };
     }
     const who = this.refreshable.get(body.get('refresh_token'));
     return who ? this.tokensFor(who) : { status: 400, body: { error: 'invalid_grant' } };
