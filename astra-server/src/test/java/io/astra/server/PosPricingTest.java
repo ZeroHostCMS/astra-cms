@@ -24,10 +24,12 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -401,6 +403,44 @@ class PosPricingTest {
             assertTrue(books.version("0".repeat(32)).isEmpty());
             assertTrue(books.version(null).isEmpty());
         });
+    }
+
+    @Test
+    void aRateThatStartsLaterIsInTheBookBeforeItsDay() {
+        cafe("pos-later");
+        TenantContext.run("pos-later", () -> {
+            String before = make();
+            assertEquals(Set.of("code", "label", "rate"), tax(before).keySet());
+            LocalDate change = clock.today().plusDays(10);
+            LocalDate past = clock.today().minusDays(10);
+            store.update("TaxCategory", "VAT8", Map.of("later_rates", List.of(
+                    Map.of("first_day", change.toString(), "rate_percent", 10.0), Map.of("first_day", past.toString(), "rate_percent", 9))));
+            String after = make();
+            assertNotEquals(before, after);   // tills fetch it days before
+            assertEquals(List.of(Map.of("from", past.toString(), "rate", "9"), Map.of("from", change.toString(), "rate", "10")), tax(after).get("later"));
+            assertEquals(after, make());
+
+            PriceBook book = books.version(after).orElseThrow();
+            assertEquals(List.of(new BigDecimal("8"), 3333L), vat(book, past.atStartOfDay().minusSeconds(1)));   // a sale of that week that arrives now
+            assertEquals(List.of(new BigDecimal("9"), 3716L), vat(book, past.atStartOfDay()));
+            assertEquals(List.of(new BigDecimal("9"), 3716L), vat(book, change.atStartOfDay().minusSeconds(1)));
+            assertEquals(List.of(new BigDecimal("10"), 4091L), vat(book, change.atStartOfDay()));
+            assertEquals(List.of(new BigDecimal("8"), 3333L), vat(books.version(before).orElseThrow(), change.atStartOfDay()));   // a till that never fetched it
+
+            store.update("TaxCategory", "VAT8", Map.of("later_rates", List.of()));
+            assertEquals(before, make());
+        });
+    }
+
+    private Map<?, ?> tax(String version) {
+        return (Map<?, ?>) ((List<?>) ((Map<?, ?>) store.get("PosPriceBook", version).orElseThrow().get("content")).get("taxes")).getFirst();
+    }
+
+    /** The rate of a latte and the VAT in it; its price is the same on every day. */
+    private static List<Object> vat(PriceBook book, LocalDateTime at) {
+        Priced priced = book.price(new Cart("S1", at, List.of(new Cart.Line("r1", "LATTE", 1, List.of()))));
+        assertEquals(45000, priced.total());
+        return List.of(priced.lines().getFirst().taxRate(), priced.tax());
     }
 
     @Test

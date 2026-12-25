@@ -41,7 +41,7 @@ export function price(book, cart) {
     promote(running.filter((p) => p.priority === priority), ordered);
   }
 
-  const rates = new Map(book.tax_method === 'Deduction' ? (book.taxes ?? []).map((t) => [t.code, t.rate ?? null]) : []);
+  const rates = new Map(book.tax_method === 'Deduction' ? (book.taxes ?? []).map((t) => [t.code, rateOn(t, at.day)]) : []);
   const priced = { total: 0, discount: 0, tax: 0, lines: [] };
   for (const line of lines) {
     const net = line.gross - line.discount;
@@ -262,6 +262,13 @@ function share({ promotion, lines, used, cost, saved }) {
     take(line, promotion, upToHere - given);
     given = upToHere;
   }
+}
+
+// --- Taxes ----------------------------------------------------------------------------------------------------------
+
+/** The rate of a tax on a calendar day. A till that is offline over midnight changes to a later rate by itself. */
+function rateOn({ rate = null, later = [] }, day) {
+  return rate === null ? null : later.findLast((l) => l.from <= day)?.rate ?? rate;   // listed by day; days as text sort like days
 }
 
 // --- Percentages ----------------------------------------------------------------------------------------------------

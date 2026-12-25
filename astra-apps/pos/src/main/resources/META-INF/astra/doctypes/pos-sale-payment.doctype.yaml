@@ -7,7 +7,8 @@ fields:
   - { name: amount,       type: Currency, required: true, label: Amount }     # its share of the total
   - { name: tendered,     type: Currency, label: Cash received }              # empty: exactly the amount
   - { name: change,       type: Currency, read-only: true, label: Change }
-  # A person looked at a phone or an account. No bank has confirmed anything.
+  # A person looked at a phone or an account. No bank has confirmed anything. The server names the cashier of the shift,
+  # who was at the till, and for a return whoever saved it. When the sale has sent_by, only that person vouches for this.
   - { name: confirmed,    type: Check,    label: Transfer seen by staff (not confirmed by the bank) }
   - { name: confirmed_by, type: Data,     read-only: true, label: Seen by }
 

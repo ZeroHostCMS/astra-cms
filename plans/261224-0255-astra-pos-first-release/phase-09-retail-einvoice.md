@@ -30,12 +30,14 @@ First, read the current Vietnamese decrees and circulars from official sources a
 **Decisions**
 
 - The state of an invoice is a document of its own, `PosInvoice`, one for each submitted sale or return and created in the same transaction. A submitted receipt never changes, and an invoice that fails or waits does not touch it.
+- The Vietnamese provider is SePay eInvoice, chosen by the product owner on 2026-12-25. The plugin is `retail-einvoice-sepay`; the SPI and the POS app know nothing about SePay. Its API answers later, so issuing has a state "accepted, not finished". Its unique `reference_code` is derived from the receipt ID, which is what prevents a second invoice.
+- Open with SePay and the accountant: whether it offers invoices generated from a cash register, quantities with more than two decimals, sales that arrive on a later day, and whether a decreasing adjustment is right for returned goods.
 - The buyer is part of the sale: `buyer_name`, `buyer_tax_code`, `buyer_address`, `buyer_email`, all optional and `pii`.
 
 ## Files
 
 - Create `astra-spi/.../integration/RetailInvoiceProvider.java`, `RetailInvoiceJob` and the slot contract in `astra-apps/pos`
-- Create plugin `astra-apps/express-integrations/retail-einvoice-vn` and extend the partner sandbox
+- Create plugin `astra-apps/express-integrations/retail-einvoice-sepay` and extend the partner sandbox
 - Create `astra-server/src/test/java/io/astra/server/RetailInvoiceTest.java`
 
 ## Verification

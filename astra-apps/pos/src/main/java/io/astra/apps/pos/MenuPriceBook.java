@@ -8,6 +8,7 @@ import io.astra.spi.stock.Consumption;
 import io.astra.spi.stock.Consumption.Change;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -16,7 +17,9 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * Prices a cart from the content of a price book. The till does the same in {@code pricing.js}, and both must agree to the
@@ -79,7 +82,11 @@ import java.util.Set;
  *       with options, the paid ones too. It is split over their lines by that cost, in the order of the lines above, not that of the row:
  *       the lines up to and including one get the discount times their cost, divided by the cost of all and rounded down,
  *       and the line gets that less what the lines before it got.
- *   <li><b>VAT.</b> For each line, on its gross amount less its discount: that times the rate, divided by 100 plus the rate, rounded
+ *   <li><b>Tax rate.</b> The tax of an item has a {@code rate}, and may have {@code later} ones, listed by their first day
+ *       {@code from} with the earliest first. The rate of a line is that of the last one whose {@code from} is not after the
+ *       calendar day of the cart, and {@code rate} when there is none. The calendar day is the one in the time of the cart, also
+ *       when a promotion that passes midnight counts as the day before.
+ *   <li><b>VAT.</b> For each line, on its gross amount less its discount: that times its rate, divided by 100 plus the rate, rounded
  *       half up. When {@code tax_method} is not {@code Deduction} or the tax of the item has no {@code rate}, the line has no rate
  *       and its VAT is zero; a rate of 0 is a rate and is shown. The receipt adds the lines up.
  * </ol>
@@ -106,6 +113,15 @@ final class MenuPriceBook implements PriceBook {
     static final int MAX_LINES = 200;
     static final int MAX_QUANTITY = 10_000;
 
+    /** @param later the rates that take over from {@code rate}, by their first day */
+    private record Tax(BigDecimal rate, NavigableMap<LocalDate, BigDecimal> later) {
+
+        BigDecimal on(LocalDate day) {
+            Map.Entry<LocalDate, BigDecimal> last = later.floorEntry(day);
+            return last == null ? rate : last.getValue();
+        }
+    }
+
     private record Item(String group, long price, String tax) { }
 
     private record Modifier(String code, long min, long max, Set<String> items, Set<String> groups, Map<String, Long> options, Set<String> sized) {
@@ -116,7 +132,7 @@ final class MenuPriceBook implements PriceBook {
     private final String version;
     private final DocumentService docs;
     private final long rules;
-    private final Map<String, BigDecimal> rates = new HashMap<>();
+    private final Map<String, Tax> taxes = new HashMap<>();
     private final Map<String, Item> items = new HashMap<>();
     private final List<Modifier> modifiers = new ArrayList<>();
     private final List<Promotion> promotions;
@@ -128,7 +144,12 @@ final class MenuPriceBook implements PriceBook {
         rules = given.whole("rules");
         Fields book = rules == RULES ? given : new Fields(Map.of());   // other rules may come with content of another form
         if ("Deduction".equals(book.text("tax_method"))) {   // with Direct the company pays tax on revenue: prices contain no VAT
-            for (Fields t : book.list("taxes")) if (t.text("rate") != null) rates.put(t.text("code"), new BigDecimal(t.text("rate")));
+            for (Fields t : book.list("taxes")) {
+                if (t.text("rate") == null) continue;
+                NavigableMap<LocalDate, BigDecimal> later = new TreeMap<>();
+                for (Fields l : t.list("later")) later.put(LocalDate.parse(l.text("from")), new BigDecimal(l.text("rate")));
+                taxes.put(t.text("code"), new Tax(new BigDecimal(t.text("rate")), later));
+            }
         }
         for (Fields i : book.list("items")) items.put(i.text("code"), new Item(i.text("group"), i.whole("price"), i.text("tax")));
         for (Fields m : book.list("modifiers")) {
@@ -171,7 +192,8 @@ final class MenuPriceBook implements PriceBook {
         for (int i = 0; i < goods.size(); i++) {
             Goods g = goods.get(i);
             long net = g.gross() - discounts[i];
-            BigDecimal rate = rates.get(items.get(g.item()).tax());
+            Tax of = taxes.get(items.get(g.item()).tax());
+            BigDecimal rate = of == null ? null : of.on(cart.at().toLocalDate());
             long vat = rate == null ? 0 : Amounts.vatInside(net, rate);
             lines.add(new Priced.Line(cart.lines().get(i).row(), g.unit(), discounts[i], net, names[i], rate, vat));
             total += net;
