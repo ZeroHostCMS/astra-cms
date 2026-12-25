@@ -119,40 +119,12 @@ public class StockLedgerStore implements StockLedger {
             requireMasters(conn, movements);
 
             SortedMap<Place, StockValue> balances = lockBalances(conn, currency, movements.stream().map(m -> new Place(m.item(), m.warehouse())).toList());
-            List<Row> rows = new ArrayList<>();
-            Map<String, BigDecimal> costs = new HashMap<>();
-            for (Movement m : movements) {
-                StockValue balance = balances.get(new Place(m.item(), m.warehouse()));
-                BigDecimal qty = m.qty().setScale(StockValue.QTY_SCALE);
-                if (m.reason() == Reason.COUNT) {
-                    BigDecimal counted = qty;
-                    qty = counted.subtract(balance.qty());
-                    if (qty.signum() == 0) continue;
-                    if (qty.signum() > 0) {
-                        BigDecimal found = balance.worthOf(counted).subtract(balance.value());
-                        BigDecimal rate = StockValue.rateOf(found, qty);
-                        if (balance.lastRate() == null && rate.signum() > 0) balance.lastRate(rate);
-                        rows.add(move(balance, m, Kind.MOVEMENT, qty, rate, found));
-                        continue;
-                    }
-                }
-                if (qty.signum() < 0) {
-                    BigDecimal cost = balance.costOf(qty.negate());
-                    costs.put(m.row(), cost);
-                    rows.add(move(balance, m, Kind.MOVEMENT, qty, StockValue.rateOf(cost, qty.negate()), cost.negate()));
-                    continue;
-                }
-                BigDecimal cost = m.rate() != null ? balance.valueOf(qty, m.rate())
-                        : m.value() != null ? balance.payable(m.value()) : costs.get(m.costOf());
-                BigDecimal rate = m.rate() != null ? m.rate().setScale(StockValue.RATE_SCALE) : StockValue.rateOf(cost, qty);
-                BigDecimal revaluation = balance.revaluationOnReceipt(qty, cost);
-                // Free goods say nothing about what the item costs: a rate of zero would make shortages free and switch the check
-                // of reversals off.
-                boolean purchase = m.reason() == Reason.PURCHASE && rate.signum() > 0;
-                // What comes back or from another warehouse has a price of its own past; it only helps when nothing else is known.
-                if (purchase || balance.lastRate() == null && rate.signum() > 0) balance.lastRate(rate);
-                rows.add(move(balance, new Posted(m.row(), m.item(), m.warehouse(), Kind.MOVEMENT, qty, rate, cost), purchase));
-                if (revaluation.signum() != 0) rows.add(move(balance, m, Kind.REVALUATION, zeroQty(), null, revaluation));
+            List<Row> rows;
+            try {
+                rows = valued(movements, balances);
+            } catch (DocValidationException refused) {
+                forgetUnmoved(conn, balances.keySet());   // the caller may go on without this voucher and commit
+                throw refused;
             }
             ensurePartition(conn, postingDate);
             claim(conn, voucherType, voucherNo, movements.stream().map(Movement::row).toList());
@@ -162,6 +134,46 @@ public class StockLedgerStore implements StockLedger {
             forgetUnmoved(conn, balances.keySet());
             return rows.stream().map(Row::posted).toList();
         });
+    }
+
+    /** What each movement costs, in order; {@code balances} are then what they leave. Refuses what the columns cannot hold. */
+    private static List<Row> valued(List<Movement> movements, Map<Place, StockValue> balances) {
+        List<Row> rows = new ArrayList<>();
+        Map<String, BigDecimal> costs = new HashMap<>();
+        for (Movement m : movements) {
+            StockValue balance = balances.get(new Place(m.item(), m.warehouse()));
+            BigDecimal qty = m.qty().setScale(StockValue.QTY_SCALE);
+            if (m.reason() == Reason.COUNT) {
+                BigDecimal counted = qty;
+                qty = counted.subtract(balance.qty());
+                if (qty.signum() == 0) continue;
+                if (qty.signum() > 0) {
+                    BigDecimal found = balance.worthOf(counted).subtract(balance.value());
+                    BigDecimal rate = StockValue.rateOf(found, qty);
+                    if (balance.lastRate() == null && rate.signum() > 0) balance.lastRate(rate);
+                    rows.add(move(balance, m, Kind.MOVEMENT, qty, rate, found));
+                    continue;
+                }
+            }
+            if (qty.signum() < 0) {
+                BigDecimal cost = balance.costOf(qty.negate());
+                costs.put(m.row(), cost);
+                rows.add(move(balance, m, Kind.MOVEMENT, qty, StockValue.rateOf(cost, qty.negate()), cost.negate()));
+                continue;
+            }
+            BigDecimal cost = m.rate() != null ? balance.valueOf(qty, m.rate())
+                    : m.value() != null ? balance.payable(m.value()) : costs.get(m.costOf());
+            BigDecimal rate = m.rate() != null ? m.rate().setScale(StockValue.RATE_SCALE) : StockValue.rateOf(cost, qty);
+            BigDecimal revaluation = balance.revaluationOnReceipt(qty, cost);
+            // Free goods say nothing about what the item costs: a rate of zero would make shortages free and switch the check
+            // of reversals off.
+            boolean purchase = m.reason() == Reason.PURCHASE && rate.signum() > 0;
+            // What comes back or from another warehouse has a price of its own past; it only helps when nothing else is known.
+            if (purchase || balance.lastRate() == null && rate.signum() > 0) balance.lastRate(rate);
+            rows.add(move(balance, new Posted(m.row(), m.item(), m.warehouse(), Kind.MOVEMENT, qty, rate, cost), purchase));
+            if (revaluation.signum() != 0) rows.add(move(balance, m, Kind.REVALUATION, zeroQty(), null, revaluation));
+        }
+        return rows;
     }
 
     @Override
@@ -609,7 +621,7 @@ public class StockLedgerStore implements StockLedger {
 
     /**
      * Removes the balance rows of places without a ledger row, which were only made to lock them for a count that then
-     * found nothing. Whoever waits to create the same row does so after this transaction.
+     * found nothing or a voucher that was refused. Whoever waits to create the same row does so after this transaction.
      */
     private static void forgetUnmoved(Connection conn, Collection<Place> places) throws SQLException {
         if (places.isEmpty()) return;

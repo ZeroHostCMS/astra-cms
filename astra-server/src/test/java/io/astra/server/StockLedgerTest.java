@@ -42,6 +42,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.contains;
@@ -921,6 +922,46 @@ class StockLedgerTest {
             assertEquals(List.of(), allBalances());
             assertEquals(1, post("X", in("1", "0")).size());   // the voucher is still free, and a gift costs nothing
         });
+    }
+
+    @Test
+    void aRefusalThatTheCallerLivesWithLeavesNoBalanceBehind() throws Exception {
+        cafe("stk-caught");
+        Movement beans = Movement.received("2", "BEANS", "W1", n("1"), "KG", n("5"));
+        TenantContext.run("stk-caught", () -> {
+            post("A", Movement.received("1", "MILK", "W2", n("2"), "L", n("30000")));
+            tx.inTenantTx(conn -> {
+                assertEquals("stock.balance.out-of-range", refusal(() -> post("B", beans,
+                        Movement.issued("3", "MILK", "W2", n("1"), "L"), in("999999999999", "999999999999"))));
+                return null;
+            });
+            assertEquals(List.of("MILK W2"), allBalances().stream().map(b -> b.get("item") + " " + b.get("warehouse")).toList());
+            assertBalance("MILK", "W2", "2.000000", "60000.0000", "30000.000000");
+            assertFalse(stock.hasMoved("BEANS"));
+        });
+        // Whoever makes the first movement of the same goods meanwhile waits, and then finds nothing in the way
+        CountDownLatch refused = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<?> caught = pool.submit(() -> TenantContext.run("stk-caught", () -> tx.inTenantTx(conn -> {
+                refusal(() -> post("C", beans, in("999999999999", "999999999999")));
+                refused.countDown();
+                assertTrue(commit.await(30, TimeUnit.SECONDS));
+                return null;
+            })));
+            try {
+                assertTrue(refused.await(30, TimeUnit.SECONDS));
+                Future<?> first = pool.submit(() -> TenantContext.run("stk-caught", () -> post("D", beans)));
+                assertThrows(TimeoutException.class, () -> first.get(500, TimeUnit.MILLISECONDS));
+                commit.countDown();
+                caught.get(30, TimeUnit.SECONDS);
+                first.get(30, TimeUnit.SECONDS);
+            } finally {
+                commit.countDown();
+            }
+        }
+        TenantContext.run("stk-caught", () -> assertBalance("BEANS", "W1", "1.000000", "5.0000", "5.000000"));
+        assertLedgerAddsUp("stk-caught");
     }
 
     @Test
