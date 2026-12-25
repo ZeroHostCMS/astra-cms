@@ -128,7 +128,7 @@ public class PriceBookContent {
         return out;
     }
 
-    private static Map<String, Object> promotion(Document p) {
+    static Map<String, Object> promotion(Document p) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("name", p.name());
         out.put("title", p.getString("title"));

@@ -21,6 +21,7 @@ permissions:
   - { role: admin,         read: true }
   - { role: store-manager, read: true }
   - { role: accountant,    read: true }
+  - { role: release-bot,   read: true }   # the AI's token: margins and what sales took from stock
 
 translations:
   vi:

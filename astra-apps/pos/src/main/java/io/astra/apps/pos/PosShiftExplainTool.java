@@ -1,0 +1,201 @@
+package io.astra.apps.pos;
+
+import io.astra.spi.ai.McpTool;
+import io.astra.spi.doc.Document;
+import io.astra.spi.doc.DocumentService;
+import io.astra.spi.doc.DocumentService.Selection;
+import io.astra.spi.i18n.InvalidArgumentException;
+import io.astra.spi.i18n.Message;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+/**
+ * MCP tool: the facts about one shift, each with the documents that show it. What they mean is for the model to say and
+ * for a person to decide.
+ *
+ * <p>A cashier counts the drawer without being told what should be in it. As long as nobody has counted, the answer
+ * therefore holds no amount from which that could be worked out, whoever asks: they may be standing beside the cashier.
+ */
+@ApplicationScoped
+public class PosShiftExplainTool implements McpTool {
+
+    private static final int MOST_LISTED = 20;
+    private static final int MOST_GAPS = 10;
+    private static final int MOST_REVIEWS = 10;
+
+    @Inject DocumentService docs;
+
+    @Override public String name() { return "pos_shift_explain"; }
+
+    @Override public String description() {
+        return "Facts about one point-of-sale shift for whoever looks into it: receipts and totals, expected and counted cash with the difference, how often it was counted, returns, "
+                + "sales whose price differs from the price book, late sales and sales made after closing, wrong device clocks, receipts never submitted, and stock that was not taken. "
+                + "Every figure names the documents behind it; name them when you report it. While the shift is open and not counted, amounts that would give away the expected cash "
+                + "are left out. The tool states facts and no causes: say what is a guess of yours, and do not accuse anybody.";
+    }
+
+    @Override public Map<String, Object> inputSchema() {
+        return Map.of("type", "object", "properties", Map.of("shift", Map.of("type", "string", "description", "name of the PosShift, e.g. SHF-2612-00001")), "required", List.of("shift"));
+    }
+
+    @Override public List<String> reads() { return List.of(Pos.SHIFT, Pos.SALE, Pos.COST, Pos.SHIFT_REVIEW); }
+
+    @Override public Object call(Map<String, Object> args) {
+        if (Pos.blank(args.get("shift"))) throw new InvalidArgumentException(Message.of("doctype.field.required", "field", "shift"));
+        String name = args.get("shift").toString();
+        Document shift = docs.get(Pos.SHIFT, name).orElseThrow(() -> new InvalidArgumentException(Message.of("doc.not-found", "doctype", Pos.SHIFT, "name", name)));
+        List<List<Document>> found = docs.findTogether(List.of(
+                new Selection(Pos.SALE, Map.of("shift", name, "docstatus", "1"), List.of("receipt_number", "printed_number", "kind", "original", "total", "tax", "payments", "device_time",
+                        "clock_offset", "received_at", "time_differs", "late", "after_closing", "price_check", "book_total", "price_book"), Pos.MOST_RECEIPTS + 1),
+                new Selection(Pos.SALE, Map.of("shift", name, "docstatus", "0"), List.of("receipt_number", "kind", "device_time", "total"), Pos.MOST_RECEIPTS),
+                new Selection(Pos.COST, Map.of("shift", name), List.of("sale", "stock_check", "refusal", "gaps"), Pos.MOST_RECEIPTS + 1),
+                new Selection(Pos.SHIFT_REVIEW, Map.of("shift", name, "docstatus", "1"), List.of("note", "reviewer", "reviewed_at"), MOST_REVIEWS)));
+        List<Document> receipts = found.get(0);
+        boolean cut = receipts.size() > Pos.MOST_RECEIPTS || found.get(2).size() > Pos.MOST_RECEIPTS;
+        boolean closed = shift.docstatus() == 1;
+        boolean counted = closed || !Pos.blank(shift.get("counted_cash")) && !Pos.blank(shift.get("counted_receipts"))
+                && Pos.number(shift.get("counted_receipts")).intValueExact() == receipts.size();
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("about_texts", Evidence.ABOUT_TEXTS);
+        out.put("shift", shift(shift, closed));
+        if (cut) out.put("cut_short", "The shift has more than " + Pos.MOST_RECEIPTS + " receipts; the figures cover the newest of them only.");
+        if (!counted) {
+            out.put("withheld", "The shift is open and its cash was not counted since the last receipt. Expected cash, the difference and every amount that would tell them are left out until it is.");
+        }
+        List<Document> inTime = receipts.stream().filter(r -> !Pos.yes(r.get("late"))).toList();
+        out.put("receipts", receipts(inTime, counted));
+        out.put("cash", cash(shift, inTime, closed, counted));
+        out.put("returns", listed(receipts, PosSaleHook::isReturn, r -> with(receipt(r, counted), "original", r.getString("original"), "made_by", r.owner())));
+        out.put("price_mismatches", listed(receipts, r -> !Pos.blank(r.get("price_check")) && !"OK".equals(r.getString("price_check")), r -> mismatch(r, counted)));
+        out.put("late_sales", listed(receipts, r -> Pos.yes(r.get("late")) && !Pos.yes(r.get("after_closing")), r -> receipt(r, counted)));
+        out.put("sales_made_after_closing", listed(receipts, r -> Pos.yes(r.get("after_closing")), r -> receipt(r, counted)));
+        out.put("wrong_device_clocks", listed(receipts, r -> Pos.yes(r.get("time_differs")),
+                r -> with(receipt(r, false), "received_at", r.getString("received_at"), "device_clock_ahead_seconds", r.get("clock_offset"))));
+        out.put("never_submitted", listed(found.get(1), r -> true, r -> receipt(r, counted)));
+        out.put("stock_not_taken", listed(found.get(2), c -> !"Complete".equals(c.getString("stock_check")), PosShiftExplainTool::gaps));
+        out.put("reviews", found.get(3).stream().map(r -> with(new LinkedHashMap<>(Map.of("review", r.name())), "reviewer", r.getString("reviewer"),
+                "reviewed_at", r.getString("reviewed_at"), "note", Evidence.quoted(r.get("note")))).toList());
+        return out;
+    }
+
+    private static Map<String, Object> shift(Document shift, boolean closed) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("name", shift.name());
+        out.put("state", closed ? "closed" : "open");
+        for (String field : List.of("register", "store", "business_date", "cashier", "opened_at", "closed_by", "closed_at")) with(out, field, shift.getString(field));
+        out.put("needs_review", Pos.yes(shift.get("needs_review")));
+        return out;
+    }
+
+    /** What the voucher of the shift is made of: all receipts but the late ones, which have vouchers of their own. */
+    private static Map<String, Object> receipts(List<Document> inTime, boolean amounts) {
+        Evidence sales = new Evidence();
+        Evidence returns = new Evidence();
+        Evidence bank = new Evidence();
+        for (Document r : inTime) {
+            (PosSaleHook.isReturn(r) ? returns : sales).add(r.name());
+            if (ShiftPosting.receipt(r).bank().signum() != 0) bank.add(r.name());
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sales", sales.counted());
+        out.put("returns", returns.counted());
+        if (!amounts) return out;
+        ShiftTotals totals = ShiftTotals.of(inTime.stream().map(ShiftPosting::receipt).toList(), List.of());
+        if (sales.count() > 0) out.put("sold_vat_included", sales.figure(totals.salesTotal()));
+        if (returns.count() > 0) out.put("given_back_vat_included", returns.figure(totals.returnsTotal()));
+        if (bank.count() > 0) out.put("vietqr_received_less_sent_back", bank.figure(totals.bank()));
+        return out;
+    }
+
+    private static Map<String, Object> cash(Document shift, List<Document> inTime, boolean closed, boolean counted) {
+        Evidence itself = Evidence.of(shift.name());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("opening_cash", itself.figure(Pos.number(shift.get("opening_cash"))));
+        out.put("times_counted", itself.figure(Pos.blank(shift.get("counts")) ? 0 : Pos.number(shift.get("counts")).intValueExact()));
+        if (!Pos.blank(shift.get("first_count"))) {
+            out.put("first_count", with(itself.figure(Pos.number(shift.get("first_count"))), "counted_by", by(shift, "first_counted_by")));
+        }
+        if (!Pos.blank(shift.get("counted_cash"))) {
+            Map<String, Object> last = with(itself.figure(Pos.number(shift.get("counted_cash"))), "counted_by", by(shift, "counted_by"));
+            if (!counted) last.put("void", "Receipts were added after this count.");
+            out.put("last_count", last);
+        }
+        if (!counted) return out;
+        BigDecimal expected;
+        BigDecimal difference;
+        if (closed) {   // as they were compared and posted; nothing changes them any more
+            expected = Pos.number(shift.get("expected_cash"));
+            difference = Pos.number(shift.get("cash_difference"));
+        } else {
+            expected = ShiftTotals.of(inTime.stream().map(ShiftPosting::receipt).toList(), List.of()).expectedCash(Pos.number(shift.get("opening_cash")));
+            difference = Pos.number(shift.get("counted_cash")).subtract(expected);
+        }
+        Evidence basis = Evidence.of(shift.name());
+        inTime.stream().filter(r -> ShiftPosting.receipt(r).cash().signum() != 0).forEach(r -> basis.add(r.name()));
+        out.put("expected_cash", basis.figure(expected));
+        out.put("counted_less_expected", itself.figure(difference));
+        for (String field : List.of("late_cash", "after_cash")) {   // not in what was expected, and perhaps what explains a surplus
+            if (!Pos.blank(shift.get(field))) out.put(field.equals("late_cash") ? "cash_of_late_sales" : "cash_of_sales_after_closing", itself.figure(Pos.number(shift.get(field))));
+        }
+        return out;
+    }
+
+    /** Shifts from before the shift kept it do not say. */
+    private static String by(Document shift, String field) { return Pos.blank(shift.get(field)) ? "not recorded" : shift.getString(field); }
+
+    private static Map<String, Object> receipt(Document r, boolean amount) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("receipt", r.name());
+        out.put("receipt_number", r.getString("receipt_number"));
+        with(out, "device_time", r.getString("device_time"));
+        if (amount && !Pos.blank(r.get("total"))) out.put("total", Evidence.number(Pos.number(r.get("total"))));
+        return out;
+    }
+
+    private static Map<String, Object> mismatch(Document r, boolean amount) {
+        Map<String, Object> out = with(receipt(r, amount), "price_check", r.getString("price_check"));
+        if (!Pos.blank(r.get("book_total"))) out.put("charged_less_book", Evidence.number(Pos.number(r.get("total")).subtract(Pos.number(r.get("book_total")))));
+        return with(out, "price_book", Evidence.quoted(r.get("price_book")));
+    }
+
+    private static Map<String, Object> gaps(Document cost) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("receipt", cost.getString("sale"));
+        out.put("cost", cost.name());
+        out.put("stock_check", cost.getString("stock_check"));
+        List<Document.Row> gaps = cost.rows("gaps");
+        out.put("gaps", gaps.stream().limit(MOST_GAPS).map(g -> with(new LinkedHashMap<>(), "item", g.getString("item"), "reason", g.getString("reason"),
+                "quantity", g.getString("quantity"), "unit", g.getString("unit"))).toList());
+        if (gaps.size() > MOST_GAPS) out.put("gaps_in_all", gaps.size());
+        return with(out, "refusal", Evidence.quoted(cost.get("refusal")));
+    }
+
+    /** All that fit, counted, and the first of them with their details. */
+    private static Map<String, Object> listed(List<Document> documents, Predicate<Document> which, Function<Document, Map<String, Object>> details) {
+        int count = 0;
+        List<Map<String, Object>> shown = new ArrayList<>();
+        for (Document d : documents) {
+            if (!which.test(d)) continue;
+            if (count++ < MOST_LISTED) shown.add(details.apply(d));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("count", count);
+        out.put("list", shown);
+        return out;
+    }
+
+    /** Adds the pairs that have a value. */
+    static Map<String, Object> with(Map<String, Object> out, Object... namesAndValues) {
+        for (int i = 0; i < namesAndValues.length; i += 2) if (namesAndValues[i + 1] != null) out.put(namesAndValues[i].toString(), namesAndValues[i + 1]);
+        return out;
+    }
+}

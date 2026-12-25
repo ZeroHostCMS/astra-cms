@@ -44,6 +44,7 @@ permissions:
   - { role: store-manager, read: true, create: true, write: true, if-owner: true, submit: true }
   - { role: accountant,    read: true }
   - { role: cashier,       read: own,  create: true, submit: true }
+  - { role: release-bot,   read: true }   # the AI's token: backtests and explains, never sells
 
 translations:
   vi:

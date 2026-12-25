@@ -938,7 +938,22 @@ class StockDocumentsTest {
 
     @Test
     @TestSecurity(user = "u-bot", roles = "/tenants/doc-bot/release-bot")
-    void theAgentsTokenSeesNoCosts() { assertSeesNothing("doc-bot"); }
+    void theAgentsTokenReadsStockDocumentsAndNothingElseOfStock() {   // to explain what a count found missing
+        cafe("doc-bot");
+        String entry = TenantContext.call("doc-bot", () -> enter(entry("Receipt", "W1", "MILK 1 L 98765")).name());
+        String count = TenantContext.call("doc-bot", () -> count(count("W1", "MILK 0 L")).name());
+        Map.of("StockEntry", entry, "StockCount", count).forEach((doctype, name) -> {
+            in("doc-bot").get("/api/doc/" + doctype + "/" + name).then().statusCode(200);
+            in("doc-bot").body(doctype.equals("StockCount") ? COUNT : RECEIPT).post("/api/doc/" + doctype).then().statusCode(403);
+            in("doc-bot").body("{}").put("/api/doc/" + doctype + "/" + name).then().statusCode(403);
+            for (String action : List.of("submit", "cancel", "amend")) in("doc-bot").post("/api/doc/" + doctype + "/" + name + "/" + action).then().statusCode(403);
+        });
+        for (String doctype : List.of("InventoryAccounts", "StockReason")) {
+            in("doc-bot").get("/api/doc/" + doctype).then().statusCode(403);
+            mcp("doc-bot", "search_documents", "{\"doctype\":\"" + doctype + "\"}").body("result.isError", equalTo(true));
+        }
+        in("doc-bot").get("/api/stock/balances").then().statusCode(403);
+    }
 
     @Test
     void twoTenantsKeepTheirOwnStockAndAccounts() {

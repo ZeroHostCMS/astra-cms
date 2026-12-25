@@ -503,9 +503,9 @@ class RecipeTest {
 
     @Test
     @TestSecurity(user = "u-bot", roles = "/tenants/rcp-bot/release-bot")
-    void anAgentDoesNotSeeRecipes() {
+    void anAgentReadsRecipesOnly() {   // to say which sales took an ingredient that is missing
         List<String> names = secret("rcp-bot");
-        seesNothing("rcp-bot", names);
+        in("rcp-bot").get("/api/doc/Recipe").then().statusCode(200).body("$", hasSize(2));
         changesNothing("rcp-bot", names);
     }
 

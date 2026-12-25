@@ -3,9 +3,13 @@ package io.astra.apps.pos;
 import io.astra.apps.pos.Promotion.Kind;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
+import io.astra.spi.doc.DocumentService;
 import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.security.Caller;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 
 import java.math.BigDecimal;
 import java.time.DateTimeException;
@@ -21,7 +25,11 @@ import java.util.regex.Pattern;
 
 /**
  * A promotion says everything that its kind needs and nothing that it ignores, so that whoever approves it does not read
- * a limit into it that a till would not apply. Who may submit is a matter of the DocType's permissions alone.
+ * a limit into it that a till would not apply. Who may submit is a matter of the DocType's permissions, except that an
+ * agent never may, even one whose token was given a manager's role as well.
+ *
+ * <p>Whether an agent drafted it is decided once, when it is created, by who is calling and never by what they send. The
+ * backtest beside it belongs to the offer as it was then: when somebody edits the offer, the draft says that it is outdated.
  */
 @ApplicationScoped
 public class PosPromotionHook implements DocLifecycleHook {
@@ -37,16 +45,42 @@ public class PosPromotionHook implements DocLifecycleHook {
     private static final int MAX_PIECES = 100;
     private static final int MAX_PRIORITY = 1000;
 
+    /** The backtest of the draft that an MCP tool is creating right now. No request can bind it, so nobody can make one up. */
+    static final ScopedValue<Map<String, Object>> PROPOSED_WITH = ScopedValue.newInstance();
+
+    private static final String BY_AGENT = "proposed_by_agent";
+    private static final String BACKTEST = "backtest";
+
+    @Inject DocumentService docs;
+    @Inject Caller caller;
+
     @Override
     public String doctype() { return DOCTYPE; }
 
     @Override
-    public void beforeSave(Document promotion) { check(promotion); }
+    public void beforeSave(Document promotion) {
+        check(promotion);
+        if (promotion.get(BY_AGENT) == null) {   // new: both fields are read-only, so no request can send or empty them
+            promotion.set(BY_AGENT, PROPOSED_WITH.isBound() || Pos.isAgent(caller) || revisesOneOfAnAgent(promotion));
+            if (PROPOSED_WITH.isBound()) promotion.set(BACKTEST, PROPOSED_WITH.get());
+        }
+        if (promotion.get(BACKTEST) instanceof Map<?, ?> backtest) {
+            promotion.set("backtest_outdated", !PromotionBacktest.digest(promotion).equals(backtest.get(PromotionBacktest.DIGEST)));
+        }
+    }
 
     @Override
-    public void onSubmit(Document promotion) { check(promotion); }   // a draft from before a rule was added
+    public void onSubmit(Document promotion) {
+        if (Pos.isAgent(caller)) throw new LocalizedException(403, Message.of("pos.promotion.agent-approves"));
+        check(promotion);   // a draft from before a rule was added
+    }
 
-    private static void check(Document p) {
+    /** A revision is a copy of the cancelled offer, so it still came from the agent. */
+    private boolean revisesOneOfAnAgent(Document promotion) {
+        return promotion.amendedFrom() != null && docs.get(DOCTYPE, promotion.amendedFrom()).filter(p -> Pos.yes(p.get(BY_AGENT))).isPresent();
+    }
+
+    static void check(Document p) {
         List<Message> errors = new ArrayList<>();
         Kind kind = kind(p.getString("kind"), errors);
         if (kind != null) checkFields(p, kind, errors);

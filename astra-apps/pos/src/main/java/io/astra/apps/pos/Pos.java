@@ -13,6 +13,7 @@ final class Pos {
     static final String SHIFT = "PosShift";
     static final String SALE = "PosSale";
     static final String COST = "PosSaleCost";
+    static final String SHIFT_REVIEW = "PosShiftReview";
 
     /** The tenant's only document of its kind; it says which account holds the value of a warehouse's stock. */
     static final String ACCOUNTS = "InventoryAccounts";
@@ -26,7 +27,12 @@ final class Pos {
 
     private static final List<String> MANAGERS = List.of("store-manager", "admin");
 
+    /** The role of an AI agent's token. What it drafts is marked, and it approves nothing, whatever other roles it was given. */
+    private static final String AGENT = "release-bot";
+
     private Pos() { }
+
+    static boolean isAgent(Caller caller) { return caller.roles().contains(AGENT); }
 
     /** Whether the caller runs a store. Outside a request the system itself is at work, which nobody restricts. */
     static boolean manages(Caller caller) { return caller.userId() == null || MANAGERS.stream().anyMatch(caller.roles()::contains); }

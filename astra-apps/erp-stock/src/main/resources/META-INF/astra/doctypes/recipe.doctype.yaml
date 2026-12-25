@@ -17,6 +17,7 @@ permissions:
   - { role: admin,         read: true, create: true, write: true, submit: true, cancel: true }
   - { role: store-manager, read: true, create: true, write: true, submit: true, cancel: true }
   - { role: accountant,    read: true }
+  - { role: release-bot,   read: true }   # the AI's token: sees which sales use an ingredient, never writes a recipe
 
 translations:
   vi:

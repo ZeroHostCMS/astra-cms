@@ -20,6 +20,7 @@ permissions:
   - { role: admin,         read: true, create: true, write: true, submit: true, cancel: true }
   - { role: store-manager, read: true, create: true, write: true, submit: true, cancel: true }
   - { role: accountant,    read: true }
+  - { role: release-bot,   read: true }   # the AI's token: explains what was missing, never counts
 
 translations:
   vi:
