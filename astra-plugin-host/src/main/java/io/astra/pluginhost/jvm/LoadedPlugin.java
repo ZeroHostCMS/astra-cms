@@ -8,6 +8,7 @@ import io.astra.spi.i18n.Localized;
 import io.astra.spi.i18n.Message;
 import io.astra.spi.i18n.Messages;
 import io.astra.spi.i18n.RequestLocale;
+import io.astra.spi.i18n.RetryLaterException;
 import io.astra.spi.integration.CapabilityDeniedException;
 import io.astra.spi.integration.PartnerHttp;
 
@@ -21,6 +22,7 @@ import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -44,7 +46,8 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class LoadedPlugin {
 
-    private static final String REFUSED = "refused";
+    /** Reasons that say something about the request or the moment, not about the plugin. */
+    private static final Set<String> NO_FAULT = Set.of("refused", "later");
 
     private final PluginManifest manifest;
     private final String sha256;
@@ -73,7 +76,7 @@ public final class LoadedPlugin {
             MethodHandles.Lookup lookup = MethodHandles.publicLookup();
             Map<Method, MethodHandle> bound = new HashMap<>();
             for (Method m : spi.getMethods()) {
-                if (m.isDefault() || java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
+                if (java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
                 bound.put(m, lookup.unreflect(m).bindTo(instance));
             }
             this.handles = Map.copyOf(bound);
@@ -128,8 +131,8 @@ public final class LoadedPlugin {
                 onOutcome.record(this, true, null, System.nanoTime() - started);
                 return result;
             } catch (PluginException e) {
-                // A refusal says something about the request, not about the plugin: it neither spoils nor earns a rollout.
-                if (!REFUSED.equals(e.reason())) onOutcome.record(this, false, e.reason(), System.nanoTime() - started);
+                // These neither spoil nor earn a rollout.
+                if (!NO_FAULT.contains(e.reason())) onOutcome.record(this, false, e.reason(), System.nanoTime() - started);
                 throw e;
             }
         };
@@ -190,7 +193,11 @@ public final class LoadedPlugin {
             }
             if (cause instanceof InvalidArgumentException) {
                 breaker.record(true);   // it answered
-                throw new PluginException(REFUSED, failure(cause), cause);
+                throw new PluginException("refused", failure(cause), cause);
+            }
+            if (cause instanceof RetryLaterException) {
+                breaker.record(true);
+                throw new PluginException("later", failure(cause), cause);
             }
             breaker.record(false);
             throw new PluginException("failed", failure(cause), cause);

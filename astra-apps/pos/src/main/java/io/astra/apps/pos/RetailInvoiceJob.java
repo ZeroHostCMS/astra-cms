@@ -9,6 +9,7 @@ import io.astra.spi.i18n.Message;
 import io.astra.spi.i18n.Messages;
 import io.astra.spi.i18n.RequestLocale;
 import io.astra.spi.integration.RetailInvoiceProvider;
+import io.astra.spi.integration.RetailInvoiceProvider.Earlier;
 import io.astra.spi.integration.RetailInvoiceProvider.Invoice;
 import io.astra.spi.integration.RetailInvoiceProvider.Original;
 import io.astra.spi.integration.RetailInvoiceProvider.Receipt;
@@ -43,7 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p><b>Never two invoices for one receipt.</b> A pod claims an invoice, which only one can, and commits that before it
  * calls. The claim runs out after {@link #CLAIM}, so the invoice of a pod that died is taken over; a pod that comes back
  * late finds that its claim is gone and writes nothing. Whoever asks again asks for the same receipt ID, which a provider
- * must answer with the invoice it already made. That holds for one service only: when an earlier call to another app may
+ * must answer with the invoice it already made, and says when a call before got no answer. That holds for one service only: when an earlier call to another app may
  * have made an invoice, a person has to look there first.
  */
 @ApplicationScoped
@@ -68,7 +69,7 @@ public class RetailInvoiceJob implements TenantJob {
     private static final int MOST_WAITING = 10_000;
     private static final int LONGEST_REASON = 2000;
 
-    private static final List<String> READ = List.of("status", "next_attempt", "provider", "attempts");
+    private static final List<String> READ = List.of("status", "next_attempt", "provider", "attempts", "tracking", "asked_at");
 
     @Inject DocumentService docs;
     @Inject Releases releases;
@@ -150,19 +151,18 @@ public class RetailInvoiceJob implements TenantJob {
             return;
         }
         Document claimed = docs.updateSystemFields(PosInvoiceHook.DOCTYPE, seen.name(), seen.version(), fields("status", PosInvoiceHook.ISSUING, "reason", null,
-                "provider", release(provider), "attempts", before + 1, "next_attempt", in(CLAIM))).orElse(null);
+                "provider", release(provider), "attempts", before + 1, "asked_at", in(Duration.ZERO), "next_attempt", in(CLAIM))).orElse(null);
         if (claimed == null) return;   // another pod or a person was faster
         Map<String, Object> result;
         boolean issued = false;
         try {
-            Invoice answer = ask(claimed, provider.target());
+            Invoice answer = ask(claimed, seen, provider.target());
             issued = answer.status() == Status.ISSUED;
-            result = issued ? issued(answer) : later(pause(before), Message.of("pos.invoice.processing", "provider", release(provider)));
+            result = issued ? issued(answer) : processing(answer, before, provider);
         } catch (NotYet e) {
-            result = later(WAIT, e.localized());
-            result.put("attempts", before);
+            result = notAsked(seen, e.localized());
         } catch (PluginException e) {
-            result = failed(e, before);
+            result = failed(e, seen);
             if ("open".equals(e.reason())) unreachable.set(true);
         } catch (RuntimeException e) {
             LOG.warnf(e, "invoice of receipt %s", claimed.name());
@@ -175,34 +175,53 @@ public class RetailInvoiceJob implements TenantJob {
         if (issued) wakeNext(claimed);
     }
 
-    private Map<String, Object> failed(PluginException e, int before) {
+    private Map<String, Object> processing(Invoice answer, int before, Releases.Bound<?> provider) {
+        Map<String, Object> waits = later(pause(before), Message.of("pos.invoice.processing", "provider", release(provider)));
+        if (!Pos.blank(answer.note())) waits.put("reason", kept(answer.note()));
+        waits.put("tracking", answer.tracking());
+        waits.put("asked_at", null);
+        return waits;
+    }
+
+    /** Nothing was sent, so what is known of the calls before stays as it was. */
+    private Map<String, Object> notAsked(Document seen, Message why) {
+        Map<String, Object> waits = later(WAIT, why);
+        waits.put("attempts", PosInvoiceHook.attempts(seen));
+        waits.put("asked_at", seen.get("asked_at"));
+        return waits;
+    }
+
+    private Map<String, Object> failed(PluginException e, Document seen) {
         return switch (e.reason()) {
             // The provider says that there is no invoice.
-            case "refused" -> fields("status", PosInvoiceHook.REFUSED, "reason", said(e.localized()), "attempts", 0);
-            // The plugin was not called.
-            case "open", "rejected" -> {
-                Map<String, Object> waits = later(WAIT, e.localized());
-                waits.put("attempts", before);
-                yield waits;
-            }
-            default -> later(pause(before), e.localized());
+            case "refused" -> fields("status", PosInvoiceHook.REFUSED, "reason", said(e.localized()), "attempts", 0, "tracking", null, "asked_at", null);
+            // The plugin was not called, or says that it sent nothing.
+            case "open", "rejected", "later" -> notAsked(seen, e.localized());
+            default -> later(pause(PosInvoiceHook.attempts(seen)), e.localized());
         };
     }
 
-    private Invoice ask(Document invoice, RetailInvoiceProvider provider) {
+    /** @param seen the invoice before it was claimed for this call, with what is known of the calls before */
+    private Invoice ask(Document invoice, Document seen, RetailInvoiceProvider provider) {
         Seller seller = receipts.seller().orElseThrow(() -> new NotYet(Message.of("pos.invoice.no-company")));
         Document sale = docs.get(Pos.SALE, invoice.getString("receipt")).orElseThrow();
-        Invoice answer;
+        Original original = null;
+        Document buyer = invoice;
         if (PosSaleHook.isReturn(sale)) {
-            Document first = issuedBefore(invoice);
-            int correction = Pos.number(invoice.get("correction")).intValueExact();
-            Original original = new Original(first.name(), first.getString("receipt_number"), invoice(first), correction);
-            answer = provider.correct(receipts.of(sale, invoice, first, seller), original);
-        } else {
-            answer = provider.issue(receipts.of(sale, invoice, invoice, seller));
+            buyer = issuedBefore(invoice);
+            original = new Original(buyer.name(), buyer.getString("receipt_number"), invoice(buyer), Pos.number(invoice.get("correction")).intValueExact());
         }
+        Receipt receipt = receipts.of(sale, invoice, buyer, seller);
+        Invoice answer;
+        if (PosInvoiceHook.attempts(seen) > 0) answer = provider.resume(receipt, original, earlier(seen));
+        else answer = original == null ? provider.issue(receipt) : provider.correct(receipt, original);
         requireComplete(answer);
         return answer;
+    }
+
+    private static Earlier earlier(Document seen) {
+        String unanswered = seen.getString("asked_at");
+        return new Earlier(Pos.blank(seen.get("tracking")) ? null : seen.getString("tracking"), Pos.blank(unanswered) ? null : OffsetDateTime.parse(unanswered));
     }
 
     /** The invoice of the sale that a return belongs to, once it and all corrections before this one are issued. */
@@ -240,7 +259,7 @@ public class RetailInvoiceJob implements TenantJob {
     }
 
     private static Map<String, Object> issued(Invoice answer) {
-        return fields("status", PosInvoiceHook.ISSUED, "reason", null, "next_attempt", null, "series", answer.series(), "number", answer.number(),
+        return fields("status", PosInvoiceHook.ISSUED, "reason", kept(answer.note()), "next_attempt", null, "tracking", null, "asked_at", null, "series", answer.series(), "number", answer.number(),
                 "authority_code", answer.authorityCode(), "lookup_code", answer.lookupCode(), "issued_at", Pos.text(answer.issuedAt().toZonedDateTime()));
     }
 
@@ -262,8 +281,11 @@ public class RetailInvoiceJob implements TenantJob {
     private String in(Duration pause) { return Pos.text(clock.now().plus(pause)); }
 
     /** In the tenant's language, as something that can be kept whatever a plugin put into it. */
-    private String said(Message why) {
-        String text = messages.text(why, tenant.defaultLocale()).replace("\0", "");
+    private String said(Message why) { return kept(messages.text(why, tenant.defaultLocale())); }
+
+    private static String kept(String said) {
+        if (Pos.blank(said)) return null;
+        String text = said.replace("\0", "");
         return text.length() <= LONGEST_REASON ? text : text.substring(0, LONGEST_REASON);
     }
 

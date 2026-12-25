@@ -79,7 +79,7 @@ public class PosInvoiceHook implements DocLifecycleHook {
             // Refused means that there is none. Otherwise a call may have made one that nobody told us of, with the old buyer.
             if (!REFUSED.equals(status) && attempts(stored) > 0) throw DocValidationException.of("pos.invoice.may-exist", "field", field);
         }
-        if (REFUSED.equals(status)) invoice.set("status", PENDING).set("attempts", 0);
+        if (REFUSED.equals(status)) invoice.set("status", PENDING).set("attempts", 0).set("tracking", null).set("asked_at", null);
         invoice.set("reason", null).set("next_attempt", Pos.text(clock.now()));
     }
 

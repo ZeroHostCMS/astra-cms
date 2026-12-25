@@ -11,6 +11,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -35,15 +36,33 @@ final class GrantedPartnerHttp implements PartnerHttp {
     }
 
     @Override
-    public Response get(String url) {
-        return send(url, HttpRequest.newBuilder(check(url)).GET());
+    public Response get(String url) { return get(url, Map.of()); }
+
+    @Override
+    public Response get(String url, Map<String, String> headers) {
+        return send(url, with(headers, HttpRequest.newBuilder(check(url))).GET());
     }
 
     @Override
-    public Response postJson(String url, String json) {
-        return send(url, HttpRequest.newBuilder(check(url))
-                .header("Content-Type", "application/json")
+    public Response postJson(String url, String json) { return postJson(url, json, Map.of()); }
+
+    @Override
+    public Response postJson(String url, String json, Map<String, String> headers) {
+        return send(url, with(headers, HttpRequest.newBuilder(check(url)))
+                .setHeader("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json)));
+    }
+
+    private HttpRequest.Builder with(Map<String, String> headers, HttpRequest.Builder request) {
+        headers.forEach((name, value) -> {
+            try {
+                request.setHeader(name, value);
+            } catch (IllegalArgumentException e) {
+                // The JDK's sentence repeats the value, which may be a credential.
+                throw new UncheckedPartnerException(identity + ": the request header " + name + " cannot be sent", null);
+            }
+        });
+        return request;
     }
 
     private URI check(String url) {
@@ -66,7 +85,7 @@ final class GrantedPartnerHttp implements PartnerHttp {
 
     private Response send(String url, HttpRequest.Builder request) {
         try {
-            HttpResponse<java.io.InputStream> response = CLIENT.send(request.timeout(timeout).header("X-Astra-Plugin", identity).build(),
+            HttpResponse<java.io.InputStream> response = CLIENT.send(request.timeout(timeout).setHeader("X-Astra-Plugin", identity).build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             byte[] body;
             try (java.io.InputStream in = response.body()) {

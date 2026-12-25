@@ -32,6 +32,11 @@ final class FakeInvoiceService implements AutoCloseable {
     final Map<String, Integer> slow = new ConcurrentHashMap<>();
     /** Receipts it fails on without issuing anything. */
     final Set<String> broken = ConcurrentHashMap.newKeySet();
+    /** Only accepts receipts at first; it issues one when it is asked again after it was finished, and trials when asked again. */
+    volatile boolean background;
+    final Set<String> finished = ConcurrentHashMap.newKeySet();
+    /** What it was told about earlier calls, for each call but trials. */
+    final List<String> earlier = new CopyOnWriteArrayList<>();
     /** Issues anew whenever it is asked. */
     volatile boolean forgetful;
     volatile boolean down;
@@ -74,6 +79,14 @@ final class FakeInvoiceService implements AutoCloseable {
         if (request.path("buyer").path("tax_code").asText("").equals("123")) {
             reply(http, 422, "{\"error\":\"tax code of the buyer\"}");
             return;
+        }
+        if (background) {
+            boolean trial = request.path("trial").asBoolean();
+            if (!trial) earlier.add(request.path("call").asText() + " " + request.path("tracking").asText() + " " + http.getRequestHeaders().getFirst("Authorization"));
+            if (!(trial ? request.path("call").asText().equals("resume") : finished.contains(receipt))) {
+                reply(http, 202, "{\"tracking\":\"T-" + receipt.substring(0, 4) + "\"}");
+                return;
+            }
         }
         Issued i = issue(receipt, request);
         Integer wait = slow.remove(receipt);

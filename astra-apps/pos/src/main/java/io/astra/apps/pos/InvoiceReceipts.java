@@ -35,6 +35,11 @@ class InvoiceReceipts {
         return docs.get("Company", "company").map(c -> new Seller(c.getString("legal_name"), c.getString("tax_code"), c.getString("address")));
     }
 
+    /** How the company pays VAT today. */
+    TaxMethod taxMethod() { return docs.get("Company", "company").map(c -> method(c.getString("tax_method"))).orElse(TaxMethod.DEDUCTION); }
+
+    private static TaxMethod method(String said) { return "Direct".equals(said) ? TaxMethod.DIRECT : TaxMethod.DEDUCTION; }
+
     /**
      * @param invoice of this receipt
      * @param buyer   the invoice that names the buyer: the same one, or for a return that of the original
@@ -55,7 +60,7 @@ class InvoiceReceipts {
         Document store = docs.get("Store", sale.getString("store")).orElseThrow();
         return new Receipt(sale.name(), sale.getString("printed_number"), time(sale), seller,
                 new Store(store.name(), store.getString("title"), store.getString("address")), sale.getString("register"), buyer(buyer),
-                sale.currencyOf("total").getCurrencyCode(), "Direct".equals(invoice.getString("tax_method")) ? TaxMethod.DIRECT : TaxMethod.DEDUCTION,
+                sale.currencyOf("total").getCurrencyCode(), method(invoice.getString("tax_method")),
                 lines, amount(sale.money("discount")), amount(sale.money("total")), amount(sale.money("tax")),
                 sale.rows("payments").stream().map(p -> new Payment(p.getString("method"), amount(p.money("amount")))).toList(), false);
     }

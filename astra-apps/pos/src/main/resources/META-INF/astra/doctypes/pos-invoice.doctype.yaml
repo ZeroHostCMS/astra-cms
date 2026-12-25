@@ -36,6 +36,10 @@ fields:
   # Calls whose end is not known to have made no invoice. Above zero, one may exist although none is written here.
   - { name: attempts,       type: Int,      read-only: true, label: Attempts }
   - { name: next_attempt,   type: Datetime, read-only: true, label: Next attempt }    # while Issuing: when another pod may take over
+  # What the provider's plugin needs to follow up an invoice that its service is still working on.
+  - { name: tracking,       type: Data,     read-only: true, label: Tracking }
+  # The last call whose answer nobody got: it may have reached the provider. Empty when the last call was answered.
+  - { name: asked_at,       type: Datetime, read-only: true, label: Asked without an answer }
 
 permissions:
   - { role: admin,         read: true, write: true }
@@ -70,3 +74,5 @@ translations:
       provider: Nhà cung cấp
       attempts: Số lần gọi
       next_attempt: Lần gọi tiếp theo
+      tracking: Mã theo dõi
+      asked_at: Lần gọi chưa có trả lời

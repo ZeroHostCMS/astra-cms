@@ -190,13 +190,13 @@ class RetailInvoiceTest {
 
     private static RequestSpecification in(String tenant) { return given().header("X-Astra-Tenant", tenant).contentType("application/json"); }
 
-    /** The plugin of this repository, pointed at the service of this test. */
+    /** A provider that answers at once. */
     private byte[] vietnam(String id) {
         try {
-            Path dir = PLUGINS.resolve("retail-einvoice-vn/src/main");
-            String manifest = Files.readString(dir.resolve("resources/META-INF/astra-app.yaml")).replace("http://partner-sandbox:8090", service.url())
-                    .replace("id: retail-einvoice-vn", "id: " + id).replace("timeout: 3s", "timeout: 1500ms");
-            return TestPlugins.jar(manifest, Map.of("vn.einvoice.retail.RetailEInvoiceVn", Files.readString(dir.resolve("java/vn/einvoice/retail/RetailEInvoiceVn.java"))));
+            Path dir = Path.of("src/test/resources/retail-invoice-plugin");
+            String manifest = Files.readString(dir.resolve("astra-app.yaml")).replace("http://partner-sandbox:8090", service.url())
+                    .replace("id: test.retail-vn", "id: " + id).replace("timeout: 3s", "timeout: 1500ms");
+            return TestPlugins.jar(manifest, Map.of("vn.einvoice.retail.RetailEInvoiceVn", Files.readString(dir.resolve("RetailEInvoiceVn.java.txt"))));
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
@@ -240,6 +240,43 @@ class RetailInvoiceTest {
                 """.formatted(remembers, service.url())));
     }
 
+    /** A provider whose service issues in the background. It passes on what the platform tells it about earlier calls. */
+    private byte[] background() {
+        String manifest = """
+                id: test.retail-later
+                version: 1.0.0
+                tier: isolated-jvm
+                entrypoint: test.later.Provider
+                spi: io.astra.spi.integration.RetailInvoiceProvider
+                capabilities: { network: [ "%s" ] }
+                runtime: { timeout: 1500ms, max-concurrency: 16 }
+                """.formatted(service.url());
+        return TestPlugins.jar(manifest, Map.of("test.later.Provider", """
+                package test.later;
+                import io.astra.spi.app.*;
+                import io.astra.spi.i18n.*;
+                import io.astra.spi.integration.*;
+                import java.time.OffsetDateTime;
+                import java.util.Map;
+                public class Provider implements RetailInvoiceProvider, AstraPlugin {
+                    private PartnerHttp http;
+                    public void start(PluginContext ctx) { http = ctx.http(); }
+                    public String country() { return "VN"; }
+                    public Invoice issue(Receipt r) { return ask(r, "issue", "-"); }
+                    public Invoice correct(Receipt r, Original o) { return ask(r, "correct", "-"); }
+                    public Invoice resume(Receipt r, Original o, Earlier e) { return ask(r, "resume", e.tracking() + (e.unanswered() == null ? "" : " lost")); }
+                    private Invoice ask(Receipt r, String call, String earlier) {
+                        PartnerHttp.Response a = http.postJson("%s/later", "{\\"receipt\\":\\"" + r.id() + "\\",\\"trial\\":" + r.trial() + ",\\"call\\":\\"" + call
+                            + "\\",\\"tracking\\":\\"" + earlier + "\\"}", Map.of("Authorization", "Bearer x"));
+                        if (a.status() == 503) throw new RetryLaterException(Message.text("closed for a moment"), 1);
+                        if (a.status() == 202) return Invoice.processing(a.body().replaceAll(".*\\"tracking\\":\\"([^\\"]*).*", "$1"), "it is in the queue");
+                        String number = a.body().replaceAll(".*\\"number\\":\\"([^\\"]*).*", "$1");
+                        return new Invoice(Status.ISSUED, null, number, null, null, OffsetDateTime.parse("2026-12-25T10:00:00+07:00"), null, "look at line 1");
+                    }
+                }
+                """.formatted(service.url())));
+    }
+
     private static ValidatableResponse approve(String tenant, byte[] jar) {
         String name = in(tenant).body("{\"slot\":\"einvoice.retail\",\"tier\":\"isolated-jvm\",\"artifact\":\"" + Base64.getEncoder().encodeToString(jar) + "\"}")
                 .post("/api/doc/AppRelease").then().statusCode(201).extract().path("name");
@@ -247,7 +284,7 @@ class RetailInvoiceTest {
     }
 
     private void vietnamIsLive(String tenant) {
-        approve(tenant, vietnam("retail-einvoice-vn")).statusCode(200).body("data.stage", equalTo("Live")).body("data.self_test", containsString("each gave one invoice (VN)"));
+        approve(tenant, vietnam("test.retail-vn")).statusCode(200).body("data.stage", equalTo("Live")).body("data.self_test", containsString("each gave one invoice (VN)"));
     }
 
     // --- Exactly one ---
@@ -272,7 +309,7 @@ class RetailInvoiceTest {
         assertEquals("Issued", invoice.getString("status"));
         assertEquals("S1 " + service.issued.getFirst().number(), invoice.getString("series") + " " + invoice.getString("number"));
         assertEquals("L-" + invoice.getString("number"), invoice.getString("lookup_code"));
-        assertEquals("retail-einvoice-vn@1.0.0", invoice.getString("provider"));
+        assertEquals("test.retail-vn@1.0.0", invoice.getString("provider"));
         jobs.runFor(t);
         assertEquals(1, service.asked.size());
     }
@@ -289,7 +326,7 @@ class RetailInvoiceTest {
         Document waiting = invoice(t, sale);
         assertEquals("Pending", waiting.getString("status"));
         assertNull(waiting.getString("number"));
-        assertTrue(waiting.getString("reason").contains("retail-einvoice-vn@1.0.0"), waiting.getString("reason"));   // the call or its request ran out of time
+        assertTrue(waiting.getString("reason").contains("test.retail-vn@1.0.0"), waiting.getString("reason"));   // the call or its request ran out of time
         assertEquals(1, service.issued.size());
         // An invoice for the buyer of that moment may exist, so the buyer stays.
         assertEquals("pos.invoice.may-exist", assertThrows(DocValidationException.class,
@@ -306,6 +343,46 @@ class RetailInvoiceTest {
     }
 
     @Test
+    @TestSecurity(user = BOSS, roles = "/tenants/inv-background/admin")
+    void aServiceThatIssuesInTheBackgroundIsAskedHowFarItIs() {
+        String t = "inv-background";
+        shop(t, "VND", "Direct");
+        service.background = true;
+        approve(t, background()).statusCode(200).body("data.stage", equalTo("Live"));
+        Document sale = latte(t, shift(t, "K1", AN));
+        String tracking = "T-" + sale.name().substring(0, 4);
+        jobs.runFor(t);
+        Document waiting = invoice(t, sale);
+        assertEquals("Pending it is in the queue " + tracking + " null", waiting.getString("status") + " " + waiting.getString("reason") + " " + waiting.getString("tracking") + " "
+                + waiting.getString("asked_at"));
+
+        // This time the answer is lost, which the next call is told together with the tracking that is still known.
+        due(t, sale);
+        service.slow.put(sale.name(), 2500);
+        service.finished.add(sale.name());
+        jobs.runFor(t);
+        Document lost = invoice(t, sale);
+        assertEquals("Pending " + tracking, lost.getString("status") + " " + lost.getString("tracking"));
+        assertTrue(lost.getString("asked_at") != null);
+
+        // One that sent nothing changes nothing of what is known, and is no mistake of the plugin.
+        due(t, sale);
+        service.down = true;
+        jobs.runFor(t);
+        Document same = invoice(t, sale);
+        assertTrue(same.getString("reason").contains("closed for a moment"), same.getString("reason"));
+        assertEquals(List.of(lost.getString("attempts"), tracking, lost.getString("asked_at")), List.of(same.getString("attempts"), same.getString("tracking"), same.getString("asked_at")));
+
+        service.down = false;
+        due(t, sale);
+        jobs.runFor(t);
+        Document issued = invoice(t, sale);
+        assertEquals("Issued look at line 1 null null", issued.getString("status") + " " + issued.getString("reason") + " " + issued.getString("tracking") + " " + issued.getString("asked_at"));
+        assertEquals(List.of("issue - Bearer x", "resume " + tracking + " Bearer x", "resume " + tracking + " lost Bearer x"), service.earlier);
+        assertEquals(1, service.issued.size());
+    }
+
+    @Test
     @TestSecurity(user = BOSS, roles = "/tenants/inv-crash/admin")
     void theInvoiceOfAPodThatDiedIsTakenOverWhenItsClaimRunsOut() {
         String t = "inv-crash";
@@ -315,7 +392,7 @@ class RetailInvoiceTest {
         // What a pod leaves behind that died after the service had answered.
         String number = service.issue(sale.name(), json.createObjectNode()).number();
         String soon = TenantContext.call(t, () -> clock.now().plusMinutes(1)).toOffsetDateTime().toString();
-        set(t, sale, Map.of("status", "Issuing", "attempts", 1, "provider", "retail-einvoice-vn@1.0.0", "next_attempt", soon));
+        set(t, sale, Map.of("status", "Issuing", "attempts", 1, "provider", "test.retail-vn@1.0.0", "next_attempt", soon));
         jobs.runFor(t);
         assertEquals("Issuing", status(t, sale));
         assertEquals(List.of(), service.asked);
@@ -382,7 +459,7 @@ class RetailInvoiceTest {
         // Remembering in memory does not help: another pod remembers nothing.
         approve(t, singapore(true)).statusCode(422).body("details.code", contains("pos.invoice.trial-second-invoice"));
         service.down = true;
-        approve(t, vietnam("retail-einvoice-vn")).statusCode(422).body("details.code", contains("release.plugin.trial-failed"));   // VND only
+        approve(t, vietnam("test.retail-vn")).statusCode(422).body("details.code", contains("release.plugin.trial-failed"));   // VND only
         assertEquals(List.of(), service.issued);
         Document sale = sell(t, shift(t, "K1", AN), Map.of(), "LATTE 1 4.50 9 0.37");
         jobs.runFor(t);
@@ -402,7 +479,7 @@ class RetailInvoiceTest {
         due(t, sale);
         jobs.runFor(t);
         assertEquals("Refused", status(t, sale));
-        assertTrue(invoice(t, sale).getString("reason").contains("retail-einvoice-vn@1.0.0"), invoice(t, sale).getString("reason"));
+        assertTrue(invoice(t, sale).getString("reason").contains("test.retail-vn@1.0.0"), invoice(t, sale).getString("reason"));
         jobs.runFor(t);
         assertEquals(1, service.asked.size());
         in(t).body("{}").put("/api/doc/PosInvoice/" + sale.name()).then().statusCode(200).body("data.status", equalTo("Pending"));   // a person has looked
@@ -457,7 +534,7 @@ class RetailInvoiceTest {
         Document good = latte(t, shift);
         service.broken.add(broken.name());
         TenantContext.run(t, () -> {   // approved by somebody else
-            String jar = Base64.getEncoder().encodeToString(vietnam("retail-einvoice-vn"));
+            String jar = Base64.getEncoder().encodeToString(vietnam("test.retail-vn"));
             store.submit("AppRelease", store.insert("AppRelease", Map.of("slot", "einvoice.retail", "tier", "isolated-jvm", "artifact", jar), "u-admin").name()).orElseThrow();
         });
         jobs.runFor(t);

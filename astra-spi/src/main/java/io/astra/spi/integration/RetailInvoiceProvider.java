@@ -15,10 +15,16 @@ import java.util.List;
  * enough. Before a release may serve, the slot tries this with {@link Receipt#trial} receipts and refuses a plugin that
  * answers a repeat with another invoice.
  *
+ * <p><b>Answering later.</b> A service that only accepts a receipt and issues in the background is answered for with
+ * {@link Invoice#processing}, never by waiting for it. The platform keeps {@link Invoice#tracking} and calls
+ * {@link #resume} with it after a pause, as often as needed. A plugin whose service answers at once ignores all this.
+ *
  * <p><b>Refusing.</b> An {@link io.astra.spi.i18n.InvalidArgumentException} says that no invoice exists for the receipt
  * and that asking again is useless until something is corrected; its message is shown to the store manager, so it should
- * not repeat personal data of the buyer. The corrected receipt comes with the same id. Every other exception means that
- * nobody knows, and the platform asks again later.
+ * not repeat personal data of the buyer. The corrected receipt comes with the same id. A
+ * {@link io.astra.spi.i18n.RetryLaterException} says that this call sent nothing that could make an invoice, and that
+ * asking again soon may succeed. Every other exception, and a call that ran out of time, means that nobody knows, and the
+ * platform asks again later.
  *
  * <p>All amounts are whole numbers in the currency's smallest unit (a dong, a cent), above zero for sales and returns
  * alike, include VAT, and are those of the receipt. They are to be passed on and not calculated again.
@@ -41,6 +47,25 @@ public interface RetailInvoiceProvider {
      */
     Invoice correct(Receipt givenBack, Original original);
 
+    /**
+     * Asks again for a receipt after an earlier call that did not end with an invoice or a refusal. Does the same as the
+     * first call unless the plugin knows better, for example because its service has to be asked how far it is.
+     *
+     * @param original null for a sale
+     */
+    default Invoice resume(Receipt receipt, Original original, Earlier earlier) {
+        return original == null ? issue(receipt) : correct(receipt, original);
+    }
+
+    /**
+     * What is known of the earlier calls for a receipt.
+     *
+     * @param tracking   as the plugin gave it with its last {@link Status#PROCESSING}; null when it gave none
+     * @param unanswered when the last call was made that nobody got the answer of: it may have reached the service, and the
+     *                   service may still be working on it. Null when the last call was answered
+     */
+    record Earlier(String tracking, OffsetDateTime unanswered) { }
+
     /** How the seller pays VAT. With {@code DIRECT} it is a tax on revenue, and no line has a rate or an amount of it. */
     enum TaxMethod { DEDUCTION, DIRECT }
 
@@ -55,7 +80,7 @@ public interface RetailInvoiceProvider {
      * @param discount already taken off the lines
      * @param tax      VAT contained in {@code total}
      * @param trial    whether this only tries the plugin out: nothing that counts as an invoice may come of it, for example
-     *                 because it goes to the service's test environment. It is answered at once, with {@link Status#ISSUED}
+     *                 because it goes to the service's test environment. It has to be issued there within half a minute
      */
     record Receipt(String id, String number, OffsetDateTime time, Seller seller, Store store, String register, Buyer buyer, String currency,
                    TaxMethod taxMethod, List<Line> lines, long discount, long total, long tax, List<Payment> payments, boolean trial) {
@@ -97,7 +122,7 @@ public interface RetailInvoiceProvider {
 
     enum Status {
         ISSUED,
-        /** The service has the receipt and is not done with it. The platform asks again later, with the same call. */
+        /** The service has the receipt and is not done with it. The platform asks again later. */
         PROCESSING
     }
 
@@ -108,6 +133,18 @@ public interface RetailInvoiceProvider {
      * @param authorityCode given by the tax authority; null where there is none
      * @param lookupCode    code or link with which the customer finds the invoice; may be null
      * @param issuedAt      required once it is issued
+     * @param tracking      while it is processed: whatever the plugin needs to follow it up, kept by the platform and handed
+     *                      to {@link #resume}. No secret: people who manage the shop can read it
+     * @param note          for the store manager, in the language of the call: what is waited for, or what to look at in an
+     *                      invoice that was issued. May be null
      */
-    record Invoice(Status status, String series, String number, String authorityCode, String lookupCode, OffsetDateTime issuedAt) { }
+    record Invoice(Status status, String series, String number, String authorityCode, String lookupCode, OffsetDateTime issuedAt, String tracking, String note) {
+
+        /** One that needs no follow-up. */
+        public Invoice(Status status, String series, String number, String authorityCode, String lookupCode, OffsetDateTime issuedAt) {
+            this(status, series, number, authorityCode, lookupCode, issuedAt, null, null);
+        }
+
+        public static Invoice processing(String tracking, String note) { return new Invoice(Status.PROCESSING, null, null, null, null, null, tracking, note); }
+    }
 }
