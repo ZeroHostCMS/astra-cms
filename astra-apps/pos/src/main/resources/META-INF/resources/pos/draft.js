@@ -1,10 +1,10 @@
 // The unfinished cart, kept on the device so that a reload, a new sign-in or a closed browser does not lose it. It holds
-// item codes, quantities and what was already paid, and nothing about the buyer. Each window has a cart of its own: a lock
+// item codes, quantities, what was already paid and which amounts were shown in a payment code, and nothing about the buyer. Each window has a cart of its own: a lock
 // that the browser drops when the window dies tells which carts belong to nobody any more.
 
 const PREFIX = 'astra-pos.cart.';
 
-export const newDraft = (tenant = null) => ({ key: uuid(), tenant, savedAt: null, lines: [], paid: [] });
+export const newDraft = (tenant = null) => ({ key: uuid(), tenant, savedAt: null, lines: [], paid: [], coded: [] });
 
 export function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();

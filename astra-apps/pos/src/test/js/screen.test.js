@@ -46,3 +46,11 @@ test('texts and signs stand out enough in both colour schemes', () => {
     for (const ground of ['panel', 'bg']) assert.ok(contrast(colours.edge, colours[ground]) >= 3, `${['light', 'dark'][i]}: edge on ${ground} has ${contrast(colours.edge, colours[ground]).toFixed(2)}`);
   }
 });
+
+test('the watch over the start needs no other file and stands before the first one that the page waits for', () => {
+  const page = read('index.html');
+  const watch = page.indexOf('<script>');
+  assert.ok(watch > 0 && watch < page.indexOf('rel="stylesheet"'), 'a script behind a style sheet does not run until that has arrived');
+  assert.ok(watch < page.indexOf('type="module"'));
+  assert.match(read('app.js'), /dataset\.loaded/, 'the page tells the watch that it has started');
+});

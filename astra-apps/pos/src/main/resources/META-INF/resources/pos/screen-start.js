@@ -21,7 +21,19 @@ export function signInScreen(app) {
     title: t.signIn,
     focus: signIn,
     element: h('div', { class: 'center' }, h('img', { src: 'icon.svg', alt: '', width: 72, height: 72 }), h('h1', null, t.signInTitle), h('p', { class: 'muted' }, t.signInText),
-      signIn, unsent ? note('info', t.unsentKept(unsent)) : null),
+      signIn, h('p', { class: 'hint' }, t.signInOther), unsent ? note('info', t.unsentKept(unsent)) : null),
+  };
+}
+
+/** Right after signing in: on a shared device the sign-in page may still have named the last person. */
+export function whoScreen(app) {
+  const { t, state } = app;
+  const yes = button(t.whoYes, { kind: 'primary big', iconName: 'check', 'data-focus': 'me-yes', onclick: () => app.itIsMe() });
+  return {
+    title: t.whoTitle,
+    focus: yes,
+    element: h('div', { class: 'center who' }, icon('user'), h('p', null, t.whoTitle), h('h1', null, state.user.name), h('p', { class: 'muted' }, t.whoText), yes,
+      button(t.whoNo, { kind: 'big', 'data-focus': 'me-no', onclick: () => app.run('sign-out', () => app.till.signOut()) })),
   };
 }
 
