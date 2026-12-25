@@ -508,6 +508,7 @@ class PosSaleTest {
         cases.put(s -> s.put("total", 90_000), "pos.sale.total-differs total");
         cases.put(s -> s.put("lines", List.of(new HashMap<>(Map.of("item", "LATTE", "quantity", 2, "unit_price", 45_000, "net", 100_000)))), "pos.sale.line-differs lines[0].net");
         cases.put(s -> s.put("lines", List.of(new HashMap<>(Map.of("item", "LATTE", "quantity", 0, "unit_price", 45_000, "net", 0)))), "pos.sale.quantity-invalid lines[0].quantity");
+        cases.put(s -> s.put("lines", List.of(new HashMap<>(Map.of("item", "LATTE", "quantity", 10_001, "unit_price", 10, "net", 100_010)))), "pos.sale.quantity-invalid lines[0].quantity");
         cases.put(s -> s.put("receipt_id", UUID.randomUUID().toString()), "pos.sale.receipt-id-invalid receipt_id");
         cases.put(s -> s.put("receipt_id", uuidV7().toUpperCase()), "pos.sale.receipt-id-invalid receipt_id");
         cases.put(s -> s.put("receipt_number", ((String) s.get("receipt_number")).replace("K1", "K2")), "pos.sale.receipt-number-invalid receipt_number");
@@ -653,6 +654,24 @@ class PosSaleTest {
         Map<String, Object> noSize = sale("sale-book", shift, "LATTE 1 45000");
         noSize.put("price_book", version);
         send("sale-book", noSize).then().statusCode(201).body("data.price_check", equalTo("NotPriceable"));
+
+        // The server went back to a release that does not have the rules of this book
+        TenantContext.run("sale-book", () -> {
+            Document book = store.get("PosPriceBook", version).orElseThrow();
+            Map<String, Object> content = new HashMap<>();
+            ((Map<?, ?>) book.get("content")).forEach((k, v) -> content.put(k.toString(), v));
+            content.put("rules", 2);
+            store.updateSystemFields("PosPriceBook", version, book.version(), Map.of("content", content)).orElseThrow();
+        });
+        Map<String, Object> otherRules = sale("sale-book", shift, "LATTE 1 55000 SIZE:L", "WATER 1 10000");
+        otherRules.put("price_book", version);
+        send("sale-book", otherRules).then().statusCode(201).body("docstatus", equalTo(1)).body("data.price_check", equalTo("UnknownRules")).body("data.book_total", nullValue());
+        Document cost = cost("sale-book", otherRules);
+        assertEquals(List.of("COFFEE -0.018", "MILK -0.2", "WATER -1"), cost.rows("rows").stream().filter(r -> !r.getString("item").equals("SUGAR"))
+                .map(r -> r.getString("item") + " " + r.getString("quantity")).toList());
+        assertEquals(List.of("LATTE OptionsUnknown"), gaps(cost));
+        TenantContext.run("sale-book", () -> assertEquals(List.of(otherRules.get("receipt_id")),
+                store.find("PosSale", Map.of("price_check", "UnknownRules"), 10).stream().map(Document::name).toList()));
     }
 
     @Test
@@ -986,6 +1005,30 @@ class PosSaleTest {
         for (String url : List.of("/cancel", "/amend")) in("sale-return").post("/api/doc/PosSale/" + original.name() + url).then().statusCode(not(equalTo(200)));
         TenantContext.run("sale-return", () -> assertEquals("pos.sale.no-cancel",
                 assertThrows(DocValidationException.class, () -> store.cancel("PosSale", original.name())).messages().getFirst().code()));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-large/store-manager")
+    void whatWasSoldCanGoBackHoweverManyRowsItTakes() {
+        cafe("sale-large");
+        String shift = shift("sale-large", "K1", AN);
+        String[] lines = IntStream.range(0, 200).mapToObj(i -> i == 0 ? "WATER 10000 10" : "WATER 2 10000").toArray(String[]::new);
+        Document original = sold("sale-large", sale("sale-large", shift, lines));
+        String before = inStock("sale-large", "WATER", "W1");
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Document.Row line : original.rows("lines").subList(1, 200)) {   // of every two bottles one is whole and one is broken
+            for (boolean restock : new boolean[] {true, false}) rows.add(Map.of("item", "WATER", "original_line", line.id(), "quantity", 1, "restock", restock));
+        }
+        rows.add(Map.of("item", "WATER", "original_line", original.rows("lines").getFirst().id(), "quantity", 10_000, "restock", false));
+        Map<String, Object> r = giveBack("sale-large", shift, original, 0, 1, 199 * 20_000 + 100_000, null);
+        r.put("lines", rows);
+        assertEquals(399, sold("sale-large", r).rows("lines").size());
+        assertEquals(199, cost("sale-large", r).rows("rows").stream().filter(x -> x.getString("kind").equals("Movement")).count());
+        assertEquals(199, new BigDecimal(inStock("sale-large", "WATER", "W1").split(" ")[0]).subtract(new BigDecimal(before.split(" ")[0])).intValueExact());
+
+        Document small = sold("sale-large", sale("sale-large", shift, "WATER 2 10000"));
+        sold("sale-large", giveBack("sale-large", shift, small, 0, 1, 10_000, null));
+        refused("sale-large", giveBack("sale-large", shift, small, 0, Integer.MAX_VALUE, 10_000, null), "pos.return.too-many-pieces lines[0].quantity");
     }
 
     @Test

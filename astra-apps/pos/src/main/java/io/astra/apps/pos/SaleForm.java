@@ -19,12 +19,6 @@ import java.util.regex.Pattern;
  */
 final class SaleForm {
 
-    /** The most lines that a price book prices in one cart, and so the most that a till sells at once. */
-    static final int MAX_LINES = 200;
-
-    /** More pieces than anybody rings up in one line. */
-    static final int MAX_QUANTITY = 10_000;
-
     /** Lower case only: the same identifier in capitals would be another document. */
     private static final Pattern UUID_V7 = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     /** A device that lost its clock may say 1970, but no year that times cannot be calculated with. */
@@ -40,11 +34,14 @@ final class SaleForm {
         if (sale.rows("lines").isEmpty()) errors.add(Message.of("doctype.field.required", "field", "lines"));
         if (PosSaleHook.isReturn(sale)) {
             if (Pos.blank(sale.get("original"))) errors.add(Message.of("doctype.field.required", "field", "original"));
-            checkQuantities(sale, errors);
+            checkQuantities(sale, Integer.MAX_VALUE, errors);   // what was sold is the limit; it was accepted, so it can go back
         } else {
             if (!Pos.blank(sale.get("original"))) errors.add(Message.of("pos.sale.only-for-returns", "field", "original"));
-            if (sale.rows("lines").size() > MAX_LINES) errors.add(Message.of("pos.sale.lines-too-many", "field", "lines", "max", MAX_LINES));
-            checkQuantities(sale, errors);
+            // A till cannot price more than the calculator takes, so it never sells more either.
+            if (sale.rows("lines").size() > MenuPriceBook.MAX_LINES) {
+                errors.add(Message.of("pos.sale.lines-too-many", "field", "lines", "max", MenuPriceBook.MAX_LINES));
+            }
+            checkQuantities(sale, MenuPriceBook.MAX_QUANTITY, errors);
             checkAmounts(sale, errors);
         }
         checkPayments(sale, shift, user, errors);
@@ -70,13 +67,13 @@ final class SaleForm {
         }
     }
 
-    private static void checkQuantities(Document sale, List<Message> errors) {
+    private static void checkQuantities(Document sale, int max, List<Message> errors) {
         int i = 0;
         for (Document.Row line : sale.rows("lines")) {
             String field = "lines[" + i++ + "].quantity";
             BigDecimal quantity = Pos.number(line.get("quantity"));
-            if (quantity == null || quantity.signum() <= 0 || quantity.compareTo(BigDecimal.valueOf(MAX_QUANTITY)) > 0) {
-                errors.add(Message.of("pos.sale.quantity-invalid", "field", field, "max", MAX_QUANTITY));
+            if (quantity == null || quantity.signum() <= 0 || quantity.compareTo(BigDecimal.valueOf(max)) > 0) {
+                errors.add(Message.of("pos.sale.quantity-invalid", "field", field, "max", max));
             }
         }
     }
