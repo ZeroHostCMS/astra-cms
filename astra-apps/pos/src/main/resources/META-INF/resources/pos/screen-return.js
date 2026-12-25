@@ -23,6 +23,8 @@ export function returnScreen(app, { param: id }) {
   async function load() {
     try {
       receipt = await till.receipt(id);
+      // Only what the server has can be given back.
+      receipt = receipt.onServer ?? receipt;
     } catch (error) {
       fill(root, h('h1', { tabindex: '-1' }, t.receiptMissing), note('bad', app.message(error)), button(t.tryAgain, { onclick: load }));
       return;

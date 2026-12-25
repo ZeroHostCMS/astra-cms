@@ -4,9 +4,21 @@ import { announce, button, fill, h, icon, money, note, spinner } from './ui.js';
 import { printPaper, receiptPaper, ticketPaper } from './print.js';
 
 /** Where a receipt is on its way to the server, with a picture and a word. */
-export function syncTag({ t }, r) {
-  const [picture, text, kind] = { waiting: ['clock', t.syncWaiting, 'warn'], sent: ['check', t.syncSent, 'ok'], attention: ['alert', t.syncAttention, 'bad'], blocked: ['lock', t.syncBlocked, 'warn'] }[r.sync];
+export function syncTag({ t, state }, r) {
+  const { unconfirmed, denied } = state.outbox;
+  const unsigned = [...(unconfirmed?.ids ?? []), ...(denied?.ids ?? [])].includes(r.id);
+  const [picture, text, kind] = { waiting: ['clock', t.syncWaiting, 'warn'], sent: ['check', t.syncSent, 'ok'], attention: ['alert', t.syncAttention, 'bad'], blocked: ['lock', unsigned ? t.syncUnsigned : t.syncBlocked, 'warn'] }[r.sync];
   return h('span', { class: 'tag ' + kind }, icon(picture), text);
+}
+
+const paidBy = (t, r) => r.payments.map((p) => `${p.method === 'Cash' ? t.cash : t.vietqr} ${money(p.amount)}`).join(' + ');
+
+/** The server has something else under the name of this receipt: both, side by side, and what to do about it. */
+export function differsBlock({ t }, r) {
+  const side = (title, one) => h('div', null, h('dt', null, title), h('dd', null, h('strong', null, money(one.total)), h('span', { class: 'muted' }, paidBy(t, one))));
+  return h('div', { class: 'differs' }, h('p', null, h('strong', null, t.differsTitle)),
+    h('dl', null, side(t.differsHere, r), side(t.differsServer, r.onServer)),
+    h('ol', null, h('li', null, t.differsCall), h('li', null, t.differsPaper), h('li', null, t.differsCorrect)));
 }
 
 export function receiptScreen(app, { param: id }) {
@@ -78,7 +90,7 @@ export function receiptScreen(app, { param: id }) {
               : h('div', { class: 'big-sum' }, h('span', null, t.total), h('strong', null, money(r.total)), h('small', null, t.noChange)),
         ] : h('h1', { tabindex: '-1' }, t.receiptTitle(r.printedNumber)),
         h('div', { class: 'tags' }, fresh ? h('span', { class: 'tag' }, r.printedNumber) : null, isReturn && !fresh ? h('span', { class: 'tag' }, icon('returned'), t.kindReturn) : null, syncTag(app, r), r.late ? h('span', { class: 'tag warn' }, icon('clock'), t.syncLate) : null),
-        r.sync === 'attention' && r.error ? note('bad', app.message(r.error), ' ', button(t.goStatus, { kind: 'quiet', onclick: () => app.go('status') })) : null,
+        r.onServer ? note('bad', differsBlock(app, r)) : r.sync === 'attention' && r.error ? note('bad', app.message(r.error), ' ', button(t.goStatus, { kind: 'quiet', onclick: () => app.go('status') })) : null,
         r.invoice?.number ? note('ok', `${t.invoice}: ${r.invoice.number}`, r.invoice.lookup ? h('div', null, `${t.invoiceLookup}: ${r.invoice.lookup}`) : null) : null,
         h('div', { class: 'receipt-actions' },
           button(t.printReceipt, { kind: 'big', iconName: 'print', 'data-focus': 'print', onclick: () => printPaper(receiptPaper(app, receipt)) }),
@@ -91,7 +103,7 @@ export function receiptScreen(app, { param: id }) {
   /** The button when it can be used, and otherwise the reason why not. */
   function takeBack(r) {
     const { user, online, phase } = app.state;
-    const why = !user?.manager ? t.takeBackManager : r.sync !== 'sent' ? t.takeBackUnsent : phase !== 'selling' ? t.takeBackNoShift : !online ? t.takeBackOffline : null;
+    const why = !user?.manager ? t.takeBackManager : r.sync !== 'sent' && !r.onServer ? t.takeBackUnsent : phase !== 'selling' ? t.takeBackNoShift : !online ? t.takeBackOffline : null;
     return h('div', { class: 'stack' }, button(t.takeBack, { kind: 'big', iconName: 'returned', disabled: Boolean(why), 'data-focus': 'take-back', 'aria-describedby': why ? 'why-not' : null, onclick: () => app.go('return/' + encodeURIComponent(id)) }),
       why ? h('p', { class: 'hint', id: 'why-not' }, why) : null);
   }

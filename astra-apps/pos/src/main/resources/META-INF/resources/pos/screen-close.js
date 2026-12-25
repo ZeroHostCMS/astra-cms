@@ -25,13 +25,17 @@ export function closeScreen(app) {
   function before() {
     const { online, outbox, user } = app.state;
     const cart = pieces(app.draft.lines);
-    const unsent = outbox.waiting + outbox.attention;
+    const others = outbox.others.reduce((sum, o) => sum + o.count, 0);
+    const goStatus = () => button(t.closeGoStatus, { 'data-focus': 'unsent', onclick: () => app.go('status') });
+    // What the server refused is no reason to keep a shift open for ever: a manager may close with it.
+    const kept = outbox.attention + (user?.manager ? others : 0);
     fill(root, head(),
       h('ul', { class: 'facts' }, h('li', null, icon('lock'), t.closeStops), h('li', null, icon('cash'), t.countText), h('li', { class: 'strong' }, icon('alert'), user?.manager ? t.closeManager : t.closeOnce)),
       message ? note('bad', message) : null,
       cart ? note('warn', t.closeCartOpen(cart)) : null,
       !online ? note('warn', t.closeOffline) : null,
-      unsent ? note('warn', t.closeUnsent(unsent), ' ', button(t.closeGoStatus, { 'data-focus': 'unsent', onclick: () => app.go('status') })) : null,
+      outbox.waiting ? note('warn', t.closeUnsent(outbox.waiting), ' ', kept ? null : goStatus()) : null,
+      kept ? note('warn', user?.manager ? t.closeManagerMay(kept) : t.closeCallManager(kept), ' ', goStatus()) : null,
       button(t.closeStart, { kind: 'primary big', 'data-focus': 'start', disabled: !online, onclick: () => app.run('start-count', async () => { message = null; await till.startCounting(); }, (text) => { message = text; show(); }) }));
   }
 
@@ -120,7 +124,7 @@ export function closedScreen(app) {
       c.shift ? h('p', { class: 'muted' }, t.closeShiftOf(c.shift.cashier, dateTime(c.shift.openedAt))) : null,
       verdict,
       h('div', { class: 'card' }, row(t.closedExpected, money(c.expected)), row(t.closedCounted, money(c.counted))),
-      h('div', { class: 'card' }, row(t.closedSales, c.sales), row(t.closedReturns, c.returns), row(t.closedCash, money(c.cash)), row(t.closedVietqr, money(c.vietqr))),
+      h('div', { class: 'card' }, row(t.closedSales, `${c.sales} · ${money(c.salesTotal)}`), row(t.closedReturns, `${c.returns} · ${money(c.returnsTotal)}`), row(t.closedCash, money(c.cash)), row(t.closedVietqr, money(c.vietqr))),
       c.late ? note('warn', t.closedLate(c.late)) : null,
       c.drafts ? note('warn', t.closedDrafts(c.drafts)) : null,
       button(t.closedDone, { kind: 'primary big', onclick: () => { app.closed = null; app.go(''); } })),

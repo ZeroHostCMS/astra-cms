@@ -4,7 +4,7 @@
 import { bare, emailLooksRight, paidSoFar, pieces, quickAmounts, taxCodeLooksRight } from './cart.js';
 import { qrMatrix, qrPath } from './qr.js';
 import { vietQr } from './vietqr.js';
-import { amount, announce, button, confirm, currencyDigits, dialog, fill, h, icon, iconButton, money, moneyField, note } from './ui.js';
+import { amount, announce, button, confirm, currencyDigits, dialog, fill, h, icon, iconButton, money, moneyField, note, spinner } from './ui.js';
 
 export function payScreen(app) {
   const { t, till } = app;
@@ -20,7 +20,9 @@ export function payScreen(app) {
   let split = false;
   let part = null;
   let selling = false;
-  let transferNote = '';
+  let transferNote = '';     // the number that the receipt of this cart will have
+  let numberFailed = null;
+  let asking = false;
 
   const alerts = h('div');
   const head = h('div', { class: 'due' });
@@ -125,9 +127,10 @@ export function payScreen(app) {
   function qrContent() {
     const sum = due();
     if (!sum) return null;
-    // Kept while this part is open: the customer may have scanned it already.
-    // The printed number is what a cashier can compare with the bank's message; without it, a reference of this cart.
-    transferNote ||= till.nextNumber?.() || app.draft.key.replaceAll('-', '').slice(0, 12).toUpperCase();
+    if (!transferNote) {
+      if (!numberFailed) { reserve(); return spinner(t.numberWaiting); }
+      return h('div', { class: 'stack' }, note('bad', h('strong', null, t.numberMissing), ' ', numberFailed), button(t.tryAgain, { 'data-focus': 'number-again', onclick: () => { numberFailed = null; showRest(); } }));
+    }
     let picture;
     try {
       picture = qrPath(qrMatrix(vietQr({ bin: bank.bin, account: bank.account, amount: sum, note: transferNote })));
@@ -140,6 +143,19 @@ export function payScreen(app) {
       h('div', { class: 'transfer-text' }, h('dl', null, row(t.total, money(sum)), row(t.holder, bank.holder), row(t.account, bank.account), row(t.transferText, transferNote))));
   }
 
+  /** The text of a transfer is a promise: the receipt gets this number, whatever happens in between. */
+  async function reserve() {
+    if (asking) return;
+    asking = true;
+    try {
+      transferNote = await till.reserveNumber(app.draft.key);
+    } catch (error) {
+      numberFailed = app.message(error);
+    }
+    asking = false;
+    if (method === 'VietQR' && !selling && root.isConnected && left() > 0) showRest();
+  }
+
   function showFoot() {
     const last = due() === left();
     const sum = due();
@@ -147,12 +163,12 @@ export function payScreen(app) {
     finishLabel.textContent = selling ? t.selling
       : method === 'VietQR' ? (last ? t.seenTransfer : t.seenTransferPart(money(sum)))
         : last ? t.finish : t.finishPart(money(sum));
-    finish.disabled = selling || total === null || left() < 0 || (left() > 0 && (!sum || short || (method === 'VietQR' && !canQr) || !method));
+    finish.disabled = selling || total === null || left() < 0 || (left() > 0 && (!sum || short || (method === 'VietQR' && !(canQr && transferNote)) || !method));
     fill(foot,
       left() > 1 && method ? button(split ? t.splitStop : t.split, { kind: 'quiet', 'data-focus': 'split', onclick: () => { split = !split; part = null; tendered = null; show(); if (split) panel.querySelector('input')?.focus(); } }) : null,
       app.state.book ? button(app.buyer ? t.buyerSet(app.buyer.name || app.buyer.taxCode || app.buyer.email || app.buyer.address) : t.buyer, { kind: 'quiet', iconName: app.buyer ? 'check' : 'receipt', 'data-focus': 'buyer', onclick: () => editBuyer(app, showFoot) }) : null,
       // Next to the button that it is about, where no small screen can scroll it away.
-      method === 'VietQR' && canQr && sum ? note('warn', t.qrWarning) : null,
+      method === 'VietQR' && canQr && transferNote && sum ? note('warn', t.qrWarning) : null,
       finish);
   }
 
@@ -186,7 +202,6 @@ export function payScreen(app) {
     if (priced && priced.total === total) return true;
     total = priced?.total ?? null;
     tendered = null;
-    transferNote = '';
     fill(alerts, note('bad', priced ? t.priceChanged(money(total)) : app.message(error)));
     showSummary();
     show();
@@ -208,7 +223,6 @@ export function payScreen(app) {
     split = false;
     part = null;
     tendered = null;
-    transferNote = '';
     fill(alerts);
     show();
     announce(`${t.stillToPay} ${money(left())}`);
@@ -245,11 +259,12 @@ export function payScreen(app) {
     app.go('');
   }
 
+  const root = h('div', { class: 'pay' }, summary, h('section', { class: 'pay-main' }, h('div', { class: 'pay-scroll' }, h('h1', { class: 'sr-only' }, t.payTitle), alerts, head, parts, chooser, panel), foot));
   showSummary();
   show();
   return {
     title: t.payTitle,
-    element: h('div', { class: 'pay' }, summary, h('section', { class: 'pay-main' }, h('div', { class: 'pay-scroll' }, h('h1', { class: 'sr-only' }, t.payTitle), alerts, head, parts, chooser, panel), foot)),
+    element: root,
     focus: finish,
     update: () => { if (!selling) stillTheSame(); },
     back,
