@@ -24,6 +24,7 @@ export class FakeServer {
   fault = () => null;
   docs = new Map();
   keys = new Map();
+  managers = {};
   requests = [];
   accepted = new Map();       // access token -> user
   refreshable = new Map();
@@ -43,6 +44,9 @@ export class FakeServer {
       for (const name of ['K1', 'K2']) this.put(tenant, 'PosRegister', name, { title: `Quầy ${name}`, store: 'S1', takes_cash: true, takes_vietqr: true, active: true, device: null });
     }
   }
+
+  user(who) { return USERS[who] ?? this.managers[who]; }
+  addManager(who, id, name) { this.managers[who] = { id, name, tenants: { shop: ['store-manager'] } }; }
 
   put(tenant, doctype, name, data, owner = 'fixture', docstatus = 0) {
     const doc = { doctype, name, docstatus, owner, version: 1, tenant, order: ++this.sequence, data };
@@ -67,7 +71,7 @@ export class FakeServer {
     this.accepted.set(`access-${n}`, { who, until: this.clock() + 300_000 });
     this.refreshable.set(`refresh-${n}`, who);
     const iat = Math.floor(this.clock() / 1000);
-    const claims = Buffer.from(JSON.stringify({ sub: who, iat, auth_time: iat - this.typedAgo })).toString('base64url');
+    const claims = Buffer.from(JSON.stringify({ sub: this.user(who).id, iat, auth_time: iat - this.typedAgo })).toString('base64url');
     return { status: 200, body: { access_token: `access-${n}`, refresh_token: `refresh-${n}`, id_token: `id.${claims}.${n}`, expires_in: 300 } };
   }
 
@@ -98,7 +102,7 @@ export class FakeServer {
     if (r.path === '/api/iam/config') return { status: 200, body: { issuer: 'https://id.test/realms/astra', posClientId: 'astra-pos' } };
     const session = this.accepted.get(r.headers.Authorization?.slice(7));
     if (!session || session.until < this.clock()) return { status: 401 };
-    const user = USERS[session.who];
+    const user = this.user(session.who);
     if (r.path === '/api/iam/me') {
       return { status: 200, body: { id: user.id, name: user.name, tenants: Object.entries(user.tenants).map(([tenant, roles]) => ({ tenant, roles, timeZone: 'Asia/Ho_Chi_Minh' })) } };
     }

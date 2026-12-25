@@ -127,6 +127,8 @@ async function day(browser) {
   context.setDefaultTimeout(20_000);
   const errors = [];
   context.on('weberror', (e) => errors.push(e.error().message));
+  // What the policy of the page keeps from loading is told on the console only.
+  context.on('console', (m) => { if (m.type() === 'error' && m.text().includes('Content Security Policy')) errors.push(m.text()); });
   let page = await context.newPage();
   const sales = [];
 

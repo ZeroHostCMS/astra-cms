@@ -70,6 +70,7 @@ export class Device {
 export class Tab {
   dead = false;
   assigned = null;
+  looked = 0;           // how often it asked for newer files of the till
   work = [];
   listeners = [];
 
@@ -171,6 +172,8 @@ export class Tab {
       after: () => () => { },
       every: (_, run) => { this.work.push(run); },
       onWake: () => { },
+      lookForFiles: () => { this.looked++; },
+      onNewFiles: (run) => { this.newFiles = run; },
     };
   }
 

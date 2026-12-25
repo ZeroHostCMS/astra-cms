@@ -5,6 +5,13 @@ quarkus:
     port: 8080
     static-resources:
       caching-enabled: false            # the Desk is a few small files; always serve the deployed version
+    filter:
+      # The till keeps tokens in the tab, so its page runs no code but its own and talks to nobody but this server and Keycloak.
+      # Inline styles only: the paper size of the printer is one.
+      pos:
+        matches: /pos/.*
+        header:
+          Content-Security-Policy: "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' ${astra.iam.issuer}/; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     auth:
       permission:
         public:

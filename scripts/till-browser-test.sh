@@ -31,8 +31,9 @@ cleanup() {
   local status=$?
   if (( status )) && [[ -s $WORK/server.log ]]; then grep -E ' (WARN|ERROR) |Exception|^Caused' "$WORK/server.log" | tail -20 >&2 || true; fi
   [[ -z $SERVER_PID ]] || { kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; } || true
-  docker rm -f "$RUN-db" "$RUN-redis" "$RUN-keycloak" >/dev/null 2>&1 || true
-  docker rmi "$RUN" >/dev/null 2>&1 || true
+  # Limited as well, or a Docker that hangs keeps the script from ending.
+  in_time 60 docker rm -f "$RUN-db" "$RUN-redis" "$RUN-keycloak" >/dev/null 2>&1 || true
+  in_time 60 docker rmi "$RUN" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -44,16 +45,30 @@ read -r HTTP_PORT KEYCLOAK_PORT < <(node -e '
   setTimeout(() => { console.log(servers.map((s) => s.address().port).join(" ")); servers.forEach((s) => s.close()); }, 100);')
 port_of() { docker port "$1" "$2" | head -1 | sed 's/.*://'; }
 
+# Docker can stop answering without an error, and would then be waited for without end.
+in_time() { # in_time SECONDS COMMAND...
+  local limit=$1 pid; shift
+  "$@" & pid=$!
+  for (( waited = 0; waited < limit * 2; waited++ )); do
+    kill -0 "$pid" 2>/dev/null || { wait "$pid"; return; }
+    sleep 0.5
+  done
+  kill "$pid" 2>/dev/null || true
+  echo "Docker did not finish within ${limit} s: ${*:1:3}. Is it overloaded? 'docker ps' tells whether it answers." >&2
+  return 1
+}
+
+in_time 20 docker info >/dev/null || { echo "Docker does not run" >&2; exit 1; }
 echo "PostgreSQL, Redis and Keycloak"
-docker run -d --name "$RUN-db" -e POSTGRES_DB=astra -e POSTGRES_USER=astra -e POSTGRES_PASSWORD=astra -p 127.0.0.1::5432 \
+in_time 300 docker run -d --name "$RUN-db" -e POSTGRES_DB=astra -e POSTGRES_USER=astra -e POSTGRES_PASSWORD=astra -p 127.0.0.1::5432 \
   -v "$PWD/deploy/docker/init:/docker-entrypoint-initdb.d:ro" pgvector/pgvector:pg16 postgres -c wal_level=logical >/dev/null
-docker run -d --name "$RUN-redis" -p 127.0.0.1::6379 redis:7-alpine >/dev/null
-docker build -q -t "$RUN" deploy/keycloak >/dev/null
+in_time 300 docker run -d --name "$RUN-redis" -p 127.0.0.1::6379 redis:7-alpine >/dev/null
+in_time 900 docker build -q -t "$RUN" deploy/keycloak >/dev/null
 # The realm of the repository with two changes: the addresses of the browser clients get the free port, and plain HTTP is
 # accepted, because Docker Desktop forwards requests of this machine from an address that Keycloak takes for a foreign one.
 sed "s#http://localhost:8080/#http://localhost:${HTTP_PORT}/#g" deploy/keycloak/realm/astra-realm.json | jq '.sslRequired = "none"' > "$WORK/astra-realm.json"
 chmod -R a+rX "$WORK"
-docker run -d --name "$RUN-keycloak" -e KC_DB=dev-file -e KC_HTTP_RELATIVE_PATH=/auth -p "127.0.0.1:${KEYCLOAK_PORT}:8080" \
+in_time 300 docker run -d --name "$RUN-keycloak" -e KC_DB=dev-file -e KC_HTTP_RELATIVE_PATH=/auth -p "127.0.0.1:${KEYCLOAK_PORT}:8080" \
   -v "$WORK/astra-realm.json:/opt/keycloak/data/import/astra-realm.json:ro" "$RUN" start-dev --import-realm >/dev/null
 
 KEYCLOAK="http://localhost:${KEYCLOAK_PORT}/auth"

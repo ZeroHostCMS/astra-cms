@@ -34,6 +34,9 @@ function noted(change) {
   return result;
 }
 
+/** What the page may load, as the server says it: a page from the cache must be as well protected as one from the server. */
+const POLICY = 'Content-Security-Policy';
+
 const KIND = { js: 'javascript', css: 'css' };
 
 /** All files as the server has them now, with a digest of their content; an error when one is not what it should be. */
@@ -43,10 +46,10 @@ async function download() {
     const type = res.headers.get('Content-Type') ?? '';
     const wanted = file === './' ? 'html' : KIND[file.split('.').pop()];
     if (!res.ok || (wanted && !type.includes(wanted))) throw new Error(`no such file: ${file}`);
-    return { file, type, body: await res.arrayBuffer() };
+    return { file, type, policy: res.headers.get(POLICY), body: await res.arrayBuffer() };
   }));
   const digests = await Promise.all(files.map(async (f) => hex(await crypto.subtle.digest('SHA-256', f.body))));
-  const digest = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(files.map((f, i) => `${f.file} ${digests[i]}`).join('\n'))));
+  const digest = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(files.map((f, i) => `${f.file} ${digests[i]} ${f.policy ?? ''}`).join('\n'))));
   return { files, digest };
 }
 
@@ -63,12 +66,22 @@ function update() {
       // well enough; otherwise the next update tries again.
       if ((await download()).digest !== digest) throw new Error('the files are being changed');
       const cache = await caches.open(SET + digest);
-      await Promise.all(files.map((f) => cache.put(here(f.file), new Response(f.body, { headers: { 'Content-Type': f.type } }))));
+      await Promise.all(files.map((f) => cache.put(here(f.file), new Response(f.body, { headers: { 'Content-Type': f.type, ...(f.policy ? { [POLICY]: f.policy } : {}) } }))));
       await noted((notes) => { notes.newest = SET + digest; });   // only a set that is complete becomes the newest
     }
     await tidy();
   })().finally(() => { updating = null; });
   return updating;
+}
+
+/** Tells a page when it was opened with older files than the newest. One that has no set yet was opened before there was any. */
+async function compare(page) {
+  if (!page) return;   // it has gone meanwhile
+  const { newest, pages } = await noted((notes) => {
+    if (notes.newest) notes.pages[page.id] ??= { set: notes.newest, at: Date.now() };
+    return notes;
+  });
+  if (newest && pages[page.id].set !== newest) page.postMessage('new-files');
 }
 
 /** Deletes the sets that no open page has. */
@@ -88,7 +101,8 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => { event.waitUntil(self.clients.claim()); });
 
 self.addEventListener('message', (event) => {
-  if (event.data === 'update') event.waitUntil(update().catch(() => { }));   // without a connection there is nothing to update
+  // Without a connection there is nothing to update, but newer files may be here already.
+  if (event.data === 'update') event.waitUntil(update().catch(() => { }).then(() => compare(event.source)));
 });
 
 self.addEventListener('fetch', (event) => {
