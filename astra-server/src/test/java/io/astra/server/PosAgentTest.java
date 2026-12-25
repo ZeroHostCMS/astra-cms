@@ -551,6 +551,54 @@ class PosAgentTest {
         TenantContext.run("agent-routes", () -> assertEquals(0, store.find("PosPromotion", Map.of("docstatus", "1"), 10).size()));
     }
 
+    /** Writes fields into a stored document whether or not its DocType has them yet. */
+    private void stored(String doctype, String name, String fields) {
+        tx.inTenantTx(conn -> {
+            try (var ps = conn.prepareStatement("UPDATE astra_doc SET data = data || ?::jsonb WHERE doctype = ? AND name = ?")) {
+                ps.setString(1, fields);
+                ps.setString(2, doctype);
+                ps.setString(3, name);
+                assertEquals(1, ps.executeUpdate());
+            }
+            return null;
+        });
+    }
+
+    @Test
+    @TestSecurity(user = "u-manager", roles = "/tenants/agent-buyer/store-manager")
+    void noToolTellsWhoBoughtAndTheShiftTellsWhoCounted() {
+        shop("agent-buyer");
+        Map<String, String> made = new HashMap<>();
+        TenantContext.run("agent-buyer", () -> {
+            String shift = shift("K1");
+            made.put("shift", shift);
+            Map<String, Object> sale = rungUp(shift, 1, book(), at("15:00"), "MILKTEA 3", "SODA 1");
+            sale.put("clock_offset", 7_200);
+            String sold = sell(sale).name();
+            String draft = store.insert("PosSale", rungUp(shift, 2, book(), at("15:00"), "CAKE 1"), AN).name();
+            for (String name : List.of(sold, draft)) {
+                stored("PosSale", name, "{\"buyer_name\":\"SECRET-1\",\"buyer_tax_code\":\"SECRET-2\",\"buyer_address\":\"SECRET-3\",\"buyer_email\":\"SECRET-4\"}");
+                assertEquals("SECRET-1", store.get("PosSale", name).orElseThrow().getString("buyer_name"));
+            }
+            store.update("PosShift", shift, Map.of("counted_cash", 600_000)).orElseThrow();
+            stored("PosShift", shift, "{\"first_counted_by\":null,\"counted_by\":null}");   // as in a shift counted before these fields existed
+            made.put("count", count("MILK 90 L"));
+        });
+        String explain = "{\"shift\":\"" + made.get("shift") + "\"}";
+        JsonPath before = answer("agent-buyer", "pos_shift_explain", explain);
+        assertEquals("not recorded", before.getString("cash.last_count.counted_by"));
+        TenantContext.run("agent-buyer", () -> stored("PosShift", made.get("shift"), "{\"first_counted_by\":\"u-an\",\"counted_by\":\"u-manager\"}"));
+        JsonPath after = answer("agent-buyer", "pos_shift_explain", explain);
+        assertEquals("u-an u-manager", after.getString("cash.first_count.counted_by") + " " + after.getString("cash.last_count.counted_by"));
+        Map.of("pos_shift_explain", explain, "pos_promotion_backtest", offer(HAPPY_HOUR), "pos_promotion_propose", offer(startingToday("agent-buyer")),
+                "pos_stock_variance", "{\"count\":\"" + made.get("count") + "\"}").forEach((tool, arguments) -> {
+            JsonPath all = tool("agent-buyer", tool, arguments);
+            assertFalse(all.getBoolean("result.isError"), tool);
+            String text = all.getString("result.content[0].text");
+            assertFalse(text.contains("SECRET") || text.contains("buyer"), tool + ": " + text);
+        });
+    }
+
     /** What a drink is made of and what its ingredients cost stays with people: an agent learns the sum in a margin and no more. */
     @Test
     @TestSecurity(user = "u-bot", roles = "/tenants/agent-secret/release-bot")
@@ -681,6 +729,9 @@ class PosAgentTest {
                     "payments", List.of(Map.of("method", "Cash", "amount", 25_000))));
             made.put("return", store.submit("PosSale", store.insert("PosSale", back, "u-manager").name()).orElseThrow().name());
             made.put("draft", store.insert("PosSale", rungUp(shift, 5, book, clock.now().toOffsetDateTime(), "CAKE 1"), AN).name());
+            Map<String, Object> preview = receipt(shift, 8, clock.now().toOffsetDateTime());
+            preview.putAll(Map.of("kind", "Return", "original", cakes.name(), "lines", List.of(Map.of("item", "CAKE", "original_line", cakes.rows("lines").getFirst().id(), "quantity", 1))));
+            store.insert("PosSale", preview, "u-manager");   // a return that somebody only looked at is no unsent sale
             store.update("PosShift", shift, Map.of("counted_cash", 530_000)).orElseThrow();
             close(shift, 537_000);   // expected: 500,000 + 50,000 + 15,000 - 25,000 = 540,000
             made.put("late", sell(late(rungUp(shift, 6, book, clock.now().toOffsetDateTime(), "CAKE 1"))).name());
@@ -693,7 +744,7 @@ class PosAgentTest {
                 e.getInt("cash.counted_less_expected.value"), e.getInt("cash.times_counted.value")));
         assertEquals(List.of(3, 85_000, 1, 25_000, 20_000), List.of(e.getInt("receipts.sales.count"), e.getInt("receipts.sold_vat_included.value"), e.getInt("receipts.returns.count"),
                 e.getInt("receipts.given_back_vat_included.value"), e.getInt("receipts.vietqr_received_less_sent_back.value")));
-        Map<String, String> lists = Map.of("returns", "return", "price_mismatches", "mismatch", "never_submitted", "draft", "late_sales", "late");
+        Map<String, String> lists = Map.of("returns", "return", "price_mismatches", "mismatch", "unsent_sales", "draft", "late_sales", "late");
         lists.forEach((list, name) -> assertEquals(List.of(made.get(name)), e.getList(list + ".list.receipt"), list));
         assertTrue(e.getList("wrong_device_clocks.list.receipt").contains(made.get("clock")));
         assertEquals(List.of(made.get("after")), e.getList("sales_made_after_closing.list.receipt"));
