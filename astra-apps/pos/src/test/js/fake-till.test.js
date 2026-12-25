@@ -76,3 +76,10 @@ test('after signing in the till waits until the user has said that the name is t
   await till.confirmUser();
   assert.equal(till.state.phase, 'selling');
 });
+
+test('every receipt says whether it was refused for good, and what the server has instead', async () => {
+  const till = new FakeTill({ manager: true, attention: 1, waiting: 1, differs: 1 });
+  const receipts = await till.receipts({ limit: 200 });
+  assert.ok(receipts.length >= 3);
+  for (const r of receipts) assert.deepEqual([r.refused, r.onServer === null || typeof r.onServer === 'object'], [false, true]);
+});

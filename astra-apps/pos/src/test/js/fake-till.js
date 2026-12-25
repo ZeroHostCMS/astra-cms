@@ -193,7 +193,7 @@ export class FakeTill extends EventTarget {
       return { ...line, qty, net: share(line.net), discount: share(line.discount), tax: share(line.tax) };
     });
     const sum = (field) => back.reduce((all, l) => all + l[field], 0);
-    return { id: crypto.randomUUID(), printedNumber: '', kind: 'Return', original: { id: sale.id, printedNumber: sale.printedNumber }, time: new Date().toISOString(), cashier: this.state.user.name, sync: 'waiting', error: null, late: false, lines: back, total: sum('net'), discount: sum('discount'), tax: sum('tax'), payments: [], invoice: null };
+    return { id: crypto.randomUUID(), printedNumber: '', kind: 'Return', original: { id: sale.id, printedNumber: sale.printedNumber }, time: new Date().toISOString(), cashier: this.state.user.name, sync: 'waiting', error: null, refused: false, onServer: null, late: false, lines: back, total: sum('net'), discount: sum('discount'), tax: sum('tax'), payments: [], invoice: null };
   }
 
   async giveBack({ key, original, lines, payments }) {
@@ -304,7 +304,7 @@ export class FakeTill extends EventTarget {
     const { items, modifiers, promotions } = this.state.book;
     const titleOf = new Map(modifiers.flatMap((m) => m.options).map((o) => [o.code, o.title]));
     return {
-      id: crypto.randomUUID(), printedNumber, kind: 'Sale', original: null, time, cashier: 'Nguyễn Thị Lan', sync, error: null, late: false, invoice: null,
+      id: crypto.randomUUID(), printedNumber, kind: 'Sale', original: null, time, cashier: 'Nguyễn Thị Lan', sync, error: null, refused: false, onServer: null, late: false, invoice: null,
       lines: lines.map((l, i) => {
         const { unitPrice, discount, net, promotion, taxRate, tax } = priced.lines[i];
         return { ...l, title: items.find((x) => x.code === l.item).title, optionTitles: l.options.map((o) => titleOf.get(o)), unitPrice, discount, net, promotionTitle: promotions.find((p) => p.name === promotion)?.title ?? null, taxRate, tax };
