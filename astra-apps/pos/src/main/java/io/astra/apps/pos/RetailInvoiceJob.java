@@ -13,6 +13,7 @@ import io.astra.spi.integration.RetailInvoiceProvider.Earlier;
 import io.astra.spi.integration.RetailInvoiceProvider.Invoice;
 import io.astra.spi.integration.RetailInvoiceProvider.Original;
 import io.astra.spi.integration.RetailInvoiceProvider.Receipt;
+import io.astra.spi.integration.RetailInvoiceProvider.Remark;
 import io.astra.spi.integration.RetailInvoiceProvider.Seller;
 import io.astra.spi.integration.RetailInvoiceProvider.Status;
 import io.astra.spi.job.TenantJob;
@@ -91,7 +92,7 @@ public class RetailInvoiceJob implements TenantJob {
         Optional<Releases.Bound<RetailInvoiceProvider>> provider = releases.plugin(RetailInvoiceSlot.SLOT, null, RetailInvoiceProvider.class);
         if (provider.isEmpty()) {
             for (Document waiting : waiting(List.of(PosInvoiceHook.PENDING))) {
-                docs.updateSystemFields(PosInvoiceHook.DOCTYPE, waiting.name(), waiting.version(), fields("status", PosInvoiceHook.NO_PROVIDER, "reason", null));
+                docs.updateSystemFields(PosInvoiceHook.DOCTYPE, waiting.name(), waiting.version(), fields("status", PosInvoiceHook.NO_PROVIDER, "reason", null, "reason_code", null));
             }
             return;
         }
@@ -146,11 +147,11 @@ public class RetailInvoiceJob implements TenantJob {
         int before = PosInvoiceHook.attempts(seen);
         String former = Pos.blank(seen.get("provider")) ? "" : seen.getString("provider");
         if (before > 0 && !former.startsWith(provider.app() + "@")) {
-            docs.updateSystemFields(PosInvoiceHook.DOCTYPE, seen.name(), seen.version(), fields("status", PosInvoiceHook.REFUSED,
-                    "reason", said(Message.of("pos.invoice.other-provider", "former", former, "current", release(provider)))));
+            docs.updateSystemFields(PosInvoiceHook.DOCTYPE, seen.name(), seen.version(), because(Message.of("pos.invoice.other-provider", "former", former,
+                    "current", release(provider)), "status", PosInvoiceHook.REFUSED));
             return;
         }
-        Document claimed = docs.updateSystemFields(PosInvoiceHook.DOCTYPE, seen.name(), seen.version(), fields("status", PosInvoiceHook.ISSUING, "reason", null,
+        Document claimed = docs.updateSystemFields(PosInvoiceHook.DOCTYPE, seen.name(), seen.version(), fields("status", PosInvoiceHook.ISSUING, "reason", null, "reason_code", null,
                 "provider", release(provider), "attempts", before + 1, "asked_at", in(Duration.ZERO), "next_attempt", in(CLAIM))).orElse(null);
         if (claimed == null) return;   // another pod or a person was faster
         Map<String, Object> result;
@@ -177,7 +178,7 @@ public class RetailInvoiceJob implements TenantJob {
 
     private Map<String, Object> processing(Invoice answer, int before, Releases.Bound<?> provider) {
         Map<String, Object> waits = later(pause(before), Message.of("pos.invoice.processing", "provider", release(provider)));
-        if (!Pos.blank(answer.note())) waits.put("reason", kept(answer.note()));
+        if (answer.remark() != null) waits.putAll(remark(answer.remark()));
         waits.put("tracking", answer.tracking());
         waits.put("asked_at", null);
         return waits;
@@ -194,7 +195,7 @@ public class RetailInvoiceJob implements TenantJob {
     private Map<String, Object> failed(PluginException e, Document seen) {
         return switch (e.reason()) {
             // The provider says that there is no invoice.
-            case "refused" -> fields("status", PosInvoiceHook.REFUSED, "reason", said(e.localized()), "attempts", 0, "tracking", null, "asked_at", null);
+            case "refused" -> because(e.localized(), "status", PosInvoiceHook.REFUSED, "attempts", 0, "tracking", null, "asked_at", null);
             // The plugin was not called, or says that it sent nothing.
             case "open", "rejected", "later" -> notAsked(seen, e.localized());
             default -> later(pause(PosInvoiceHook.attempts(seen)), e.localized());
@@ -259,8 +260,10 @@ public class RetailInvoiceJob implements TenantJob {
     }
 
     private static Map<String, Object> issued(Invoice answer) {
-        return fields("status", PosInvoiceHook.ISSUED, "reason", kept(answer.note()), "next_attempt", null, "tracking", null, "asked_at", null, "series", answer.series(), "number", answer.number(),
+        Map<String, Object> done = fields("status", PosInvoiceHook.ISSUED, "open", false, "to_check", answer.remark() != null, "next_attempt", null, "tracking", null, "asked_at", null, "series", answer.series(), "number", answer.number(),
                 "authority_code", answer.authorityCode(), "lookup_code", answer.lookupCode(), "issued_at", Pos.text(answer.issuedAt().toZonedDateTime()));
+        done.putAll(remark(answer.remark()));
+        return done;
     }
 
     private static Invoice invoice(Document d) {
@@ -269,7 +272,7 @@ public class RetailInvoiceJob implements TenantJob {
     }
 
     private Map<String, Object> later(Duration pause, Message why) {
-        return fields("status", PosInvoiceHook.PENDING, "reason", said(why), "next_attempt", in(pause));
+        return because(why, "status", PosInvoiceHook.PENDING, "next_attempt", in(pause));
     }
 
     /** Twice as long after every call that led to nothing. */
@@ -282,6 +285,20 @@ public class RetailInvoiceJob implements TenantJob {
 
     /** In the tenant's language, as something that can be kept whatever a plugin put into it. */
     private String said(Message why) { return kept(messages.text(why, tenant.defaultLocale())); }
+
+    /** The reason as a sentence, and its code, by which people list the invoices with the same one. */
+    private Map<String, Object> because(Message why, Object... namesAndValues) {
+        Map<String, Object> out = fields(namesAndValues);
+        // What a plugin says is wrapped by its host, which passes the plugin's own code on.
+        String code = "plugin.refused".equals(why.code()) && why.params().get("code") instanceof String own ? own : why.code();
+        out.put("reason", said(why));
+        out.put("reason_code", kept(code));
+        return out;
+    }
+
+    private static Map<String, Object> remark(Remark remark) {
+        return remark == null ? fields("reason", null, "reason_code", null) : fields("reason", kept(remark.text()), "reason_code", kept(remark.code()));
+    }
 
     private static String kept(String said) {
         if (Pos.blank(said)) return null;

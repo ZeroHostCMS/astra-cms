@@ -75,7 +75,7 @@ public class RetailEInvoiceVn implements RetailInvoiceProvider, AstraPlugin {
             lines.add(object("item", l.item(), "description", l.description(), "quantity", l.quantity().multiply(BigDecimal.valueOf(sign)), "unit", l.unit(), "unit_price", l.unitPrice(),
                     "discount", sign * l.discount(), "amount", sign * l.net(), "vat_rate", l.taxRate(), "vat", sign * l.tax()));
         }
-        return object("receipt", r.id(), "trial", r.trial(), "receipt_number", r.number(), "time", r.time(), "series", series(r.taxMethod()),
+        return object("receipt", r.id(), "trial", r.trial(), "receipt_number", r.number(), "time", r.time(), "invoice_date", r.invoiceDate(), "series", series(r.taxMethod()),
                 "tax_method", r.taxMethod().name().toLowerCase(Locale.ROOT),
                 "seller", object("name", r.seller().name(), "tax_code", r.seller().taxCode(), "address", r.seller().address()),
                 "store", object("code", r.store().code(), "name", r.store().name(), "address", r.store().address()), "register", r.register(),

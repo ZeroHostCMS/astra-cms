@@ -19,6 +19,11 @@ fields:
   # Pending: waits for its turn, reason says for what. Issuing: a pod is asking the provider. Refused: the provider needs
   # something corrected first; saving the document asks again.
   - { name: status,         type: Select,   options: [Pending, Pending (no provider), Issuing, Issued, Refused], read-only: true, in-list: true, projected: true, label: Status }
+  - { name: open,           type: Check,    read-only: true, in-list: true, projected: true, label: No invoice yet }
+  # The code of the reason, to list all invoices that wait for or were refused because of the same thing.
+  - { name: reason_code,    type: Data,     read-only: true, in-list: true, projected: true, label: Kind of reason }
+  # An invoice was issued and something about it is not as it should be; reason says what.
+  - { name: to_check,       type: Check,    read-only: true, in-list: true, projected: true, label: For the accountant to check }
   # What the provider says may repeat what the customer said, so it is as personal as that.
   - { name: reason,         type: Text,     read-only: true, pii: true, label: Reason }
   # As the customer gave them. They can be corrected as long as no invoice can exist. The invoice of a return has the
@@ -27,6 +32,8 @@ fields:
   - { name: buyer_tax_code, type: Data,     pii: true, label: Tax code of the buyer }
   - { name: buyer_address,  type: Text,     pii: true, label: Address of the buyer }
   - { name: buyer_email,    type: Data,     pii: true, label: Email of the buyer }
+  # Only when the accountant has decided that the invoice carries another date than the sale.
+  - { name: invoice_date,   type: Date,     label: Date of the invoice }
   - { name: series,         type: Data,     read-only: true, label: Invoice series }
   - { name: number,         type: Data,     read-only: true, in-list: true, projected: true, label: Invoice number }
   - { name: authority_code, type: Data,     read-only: true, label: Code of the tax authority }
@@ -40,11 +47,15 @@ fields:
   - { name: tracking,       type: Data,     read-only: true, label: Tracking }
   # The last call whose answer nobody got: it may have reached the provider. Empty when the last call was answered.
   - { name: asked_at,       type: Datetime, read-only: true, label: Asked without an answer }
+  # For an invoice that may exist: an accountant or an admin has made sure at the provider that it does not, and says how.
+  # Saving moves the sentence into a row of releases and has the invoice sent again.
+  - { name: resend_reason,  type: Text,     pii: true, label: Send again because }
+  - { name: releases,       type: Table,    options: PosInvoiceRelease, read-only: true, label: Sent again }
 
 permissions:
   - { role: admin,         read: true, write: true }
   - { role: store-manager, read: true, write: true }
-  - { role: accountant,    read: true }
+  - { role: accountant,    read: true, write: true }
   - { role: cashier,       read: own }
 
 translations:
@@ -61,11 +72,15 @@ translations:
       business_date: Ngày kinh doanh
       tax_method: { label: Phương pháp tính thuế của phiếu, options: { Deduction: Khấu trừ, Direct: Trực tiếp } }
       status: { label: Trạng thái, options: { Pending: Đang chờ, Pending (no provider): Đang chờ (chưa có nhà cung cấp), Issuing: Đang phát hành, Issued: Đã phát hành, Refused: Bị từ chối } }
+      open: Chưa có hóa đơn
+      reason_code: Loại lý do
+      to_check: Kế toán cần kiểm tra
       reason: Lý do
       buyer_name: Người mua
       buyer_tax_code: Mã số thuế người mua
       buyer_address: Địa chỉ người mua
       buyer_email: Email người mua
+      invoice_date: Ngày ghi trên hóa đơn
       series: Ký hiệu hóa đơn
       number: Số hóa đơn
       authority_code: Mã của cơ quan thuế
@@ -76,3 +91,5 @@ translations:
       next_attempt: Lần gọi tiếp theo
       tracking: Mã theo dõi
       asked_at: Lần gọi chưa có trả lời
+      resend_reason: Gửi lại vì
+      releases: Các lần gửi lại

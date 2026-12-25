@@ -1,0 +1,17 @@
+name: PosInvoiceRelease
+module: pos
+kind: child
+
+# Somebody has made sure that the provider has no invoice, although a call may have made one, and had it sent again.
+fields:
+  - { name: released_at, type: Datetime, required: true, label: At }
+  - { name: released_by, type: Data,     required: true, label: By }
+  - { name: reason,      type: Text,     required: true, pii: true, label: Reason }
+
+translations:
+  vi:
+    label: Lần gửi lại hóa đơn
+    fields:
+      released_at: Lúc
+      released_by: Người cho gửi lại
+      reason: Lý do

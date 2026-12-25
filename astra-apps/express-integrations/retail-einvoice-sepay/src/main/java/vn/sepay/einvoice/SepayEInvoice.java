@@ -57,7 +57,8 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
     private static final int NOT_TAXABLE = -2;
 
     /** Errors that come with a 500 and stay until somebody has settled them with SePay. */
-    private static final Set<String> ACCOUNT_ERRORS = Set.of("QUOTA_HAS_BEEN_USERD_UP", "REGISTRATION_NOT_COMPLETE", "BILLING_IS_UNPAID", "EINVOICE_ACCOUNT_NOT_FOUND");
+    private static final String QUOTA = "QUOTA_HAS_BEEN_USERD_UP";
+    private static final Set<String> ACCOUNT_ERRORS = Set.of("REGISTRATION_NOT_COMPLETE", "BILLING_IS_UNPAID", "EINVOICE_ACCOUNT_NOT_FOUND");
     private static final String EXISTS = "EINVOICE_DOCUMENT_EXISTED";
     private static final String BAD_ORIGINAL = "INVALID_ORIGIN_INVOICE";
 
@@ -67,21 +68,18 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
 
     private final Map<SepayAccess.Login, SepayAccess> accesses = new ConcurrentHashMap<>();
     private final Clock clock;
-    private final Supplier<Map<String, String>> settings;
+    private Supplier<Map<String, String>> settings;
     private PartnerHttp http;
     private Map<String, String> config;
     private Messages messages;
 
-    /** The server has no way yet to hand a plugin the credentials of a shop, so every call says which setting is missing. */
-    public SepayEInvoice() { this(Clock.systemUTC(), Map::of); }
+    public SepayEInvoice() { this(Clock.systemUTC()); }
 
-    SepayEInvoice(Clock clock, Supplier<Map<String, String>> settings) {
-        this.clock = clock;
-        this.settings = settings;
-    }
+    SepayEInvoice(Clock clock) { this.clock = clock; }
 
     @Override
     public void start(PluginContext context) {
+        this.settings = context::settings;   // those of the tenant of each call
         this.http = context.http();
         this.config = context.config();
         this.messages = context.messages();
@@ -117,6 +115,7 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
     /** Nothing is known to have been sent. Looking first costs little and finds what somebody else has made. */
     private Invoice first(Receipt receipt, Original original) {
         SepayAccess sepay = access(receipt);
+        sepay.requireUnblocked();
         Object found = sepay.invoice(receipt.id());
         return found != null ? found(found, receipt) : send(sepay, receipt, original);
     }
@@ -128,6 +127,7 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
     // --- Sending ---
 
     private Invoice send(SepayAccess sepay, Receipt receipt, Original original) {
+        sepay.requireUnblocked();
         Map<String, Object> body = original == null ? invoice(sepay, receipt) : adjustment(sepay, receipt, original);
         // From here on a failure without an answer leaves open whether SePay has the request.
         SepayAccess.Answer answer = sepay.send(original == null ? "/v1/invoices/create" : "/v1/invoices/adjust", Json.write(body));
@@ -140,7 +140,10 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
         }
         if (BAD_ORIGINAL.equals(code) && original != null) requireAccepted(sepay, original);
         if (answer.status() == 429) throw later("busy");
-        if (answer.status() >= 400 && answer.status() < 500 && answer.status() != 408 || ACCOUNT_ERRORS.contains(code)) {
+        // Not a matter of this receipt, and an error in the answer itself says that no invoice was made.
+        if (QUOTA.equals(code)) throw sepay.block(later("quota"));
+        if (ACCOUNT_ERRORS.contains(code)) throw sepay.block(later("account-blocked", "code", code, "cause", answer.message()));
+        if (answer.status() >= 400 && answer.status() < 500 && answer.status() != 408) {
             sepay.forget();   // the symbol or the store may have changed since they were read
             throw new InvalidArgumentException(Message.of("retail-einvoice-sepay.refused", "code", code == null ? "HTTP " + answer.status() : code, "cause", answer.message()));
         }
@@ -154,9 +157,10 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
     }
 
     private Map<String, Object> invoice(SepayAccess sepay, Receipt r) {
+        String date = date(r);   // before the symbol: a year that is over has none any more
         SepayAccess.Account account = sepay.account();
         String form = r.taxMethod() == TaxMethod.DIRECT ? "2" : "1";
-        return Json.object("template_code", form, "invoice_series", account.series(form, issueDay(r).format(YEAR)), "issued_date", date(r), "currency", "VND",
+        return Json.object("template_code", form, "invoice_series", account.series(form, issueDay(r).format(YEAR)), "issued_date", date, "currency", "VND",
                 "provider_account_id", account.id(), "seller_store_xid", r.trial() ? null : account.store(r.store().code()), "reference_code", r.id(), "payment_method", paidBy(r),
                 "is_draft", false, "buyer", buyer(r.buyer()), "items", items(r, 1), "total_amount", r.total());
     }
@@ -172,15 +176,17 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
 
     private String date(Receipt r) {
         if (!"VND".equals(r.currency())) throw refused("currency-not-vnd", "currency", r.currency());
-        LocalDate sold = issueDay(r);
+        LocalDate day = issueDay(r);
         LocalDate today = LocalDate.ofInstant(clock.instant(), VIETNAM);
-        if (sold.isAfter(today)) throw later("not-yet-that-day", "date", sold.format(DAY));
+        if (day.isAfter(today)) throw later("not-yet-that-day", "date", day.format(DAY));
         // SePay takes today's date only. Another date than that of the sale is not for a program to decide.
-        if (sold.isBefore(today)) throw refused("another-day", "date", sold.format(DAY));
-        return r.time().atZoneSameInstant(VIETNAM).format(TIME);
+        if (day.isBefore(today)) throw refused("another-day", "date", day.format(DAY));
+        return (day.equals(soldOn(r)) ? r.time().atZoneSameInstant(VIETNAM) : now().toZonedDateTime()).format(TIME);
     }
 
-    private static LocalDate issueDay(Receipt r) { return r.time().atZoneSameInstant(VIETNAM).toLocalDate(); }
+    private static LocalDate soldOn(Receipt r) { return r.time().atZoneSameInstant(VIETNAM).toLocalDate(); }
+
+    private static LocalDate issueDay(Receipt r) { return r.invoiceDate() != null ? r.invoiceDate() : soldOn(r); }
 
     private static String paidBy(Receipt r) {
         List<String> methods = r.payments().stream().map(Payment::method).distinct().sorted().toList();
@@ -204,6 +210,8 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
      */
     private static List<Object> items(Receipt r, int sign) {
         List<Object> items = new ArrayList<>();
+        long total = 0;
+        long tax = 0;
         for (Line l : r.lines()) {
             BigDecimal quantity = l.quantity().stripTrailingZeros();
             if (quantity.scale() > MOST_DECIMALS) throw refused("quantity-too-fine", "item", l.item(), "quantity", quantity.toPlainString(), "max", MOST_DECIMALS);
@@ -220,6 +228,10 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
             }
             long net = l.net() - l.tax();
             BigDecimal price = BigDecimal.valueOf(net).add(discount).divide(quantity, 8, RoundingMode.HALF_UP).stripTrailingZeros();
+            // As SePay works it out. An invoice that differs cannot be taken back, so it is not asked for.
+            if (price.multiply(quantity).subtract(discount).setScale(0, RoundingMode.HALF_UP).longValue() != net) throw refused("not-exact", "receipt", r.number());
+            total += l.net();
+            tax += l.tax();
             boolean taxed = r.taxMethod() == TaxMethod.DEDUCTION;
             boolean back = sign < 0;
             items.add(Json.object("line_number", items.size() + 1, "line_type", 1, "item_code", l.item(), "item_name", l.description(), "unit", l.unit(),
@@ -227,6 +239,7 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
                     "discount_amount", discount.signum() == 0 ? null : back ? discount.negate() : discount,
                     "sub_amount", back ? (Object) (-net) : null, "tax_amount", taxed ? (Object) (sign * l.tax()) : null, "amount", back ? (Object) (-l.net()) : null));
         }
+        if (total != r.total() || tax != r.tax()) throw refused("not-exact", "receipt", r.number());
         return items;
     }
 
@@ -273,14 +286,14 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
         String day = Json.text(invoice, "issued_date");
         try {
             LocalDate date = LocalDate.parse(day == null ? "" : day.substring(0, Math.min(10, day.length())));
-            return date.equals(issueDay(receipt)) ? receipt.time() : date.atStartOfDay(VIETNAM).toOffsetDateTime();
+            return date.equals(soldOn(receipt)) ? receipt.time() : date.atStartOfDay(VIETNAM).toOffsetDateTime();
         } catch (DateTimeException e) {
             return receipt.time();
         }
     }
 
     /** SePay adds up what it can and checks little. An invoice that differs from its receipt cannot be taken back, only reported. */
-    private String difference(Object invoice, Receipt r) {
+    private Remark difference(Object invoice, Receipt r) {
         boolean same = same(invoice, "total_amount", r.total()) && same(invoice, "tax_amount", r.tax()) && same(invoice, "total_before_tax", r.total() - r.tax());
         return same ? null : say("differs", "invoiced", String.valueOf(Json.text(invoice, "total_amount")), "tax", String.valueOf(Json.text(invoice, "tax_amount")), "total", r.total(), "receipt_tax", r.tax());
     }
@@ -312,7 +325,10 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
 
     private OffsetDateTime now() { return OffsetDateTime.ofInstant(clock.instant(), VIETNAM); }
 
-    private String say(String code, Object... parameters) { return messages.text(Message.of("retail-einvoice-sepay." + code, parameters)); }
+    private Remark say(String code, Object... parameters) {
+        String own = "retail-einvoice-sepay." + code;
+        return new Remark(own, messages.text(Message.of(own, parameters)));
+    }
 
     static InvalidArgumentException refused(String code, Object... parameters) { return new InvalidArgumentException(Message.of("retail-einvoice-sepay." + code, parameters)); }
 

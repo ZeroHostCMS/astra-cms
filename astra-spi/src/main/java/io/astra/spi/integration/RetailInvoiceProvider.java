@@ -1,6 +1,7 @@
 package io.astra.spi.integration;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -74,6 +75,8 @@ public interface RetailInvoiceProvider {
      *
      * @param id       UUID that names the receipt for good; the key that makes a repeat recognisable
      * @param number   as printed for the customer; two receipts may have the same one when one of them arrived late
+     * @param time     of the sale or return
+     * @param invoiceDate that the invoice is to carry because the accountant has decided so; null for the day of {@code time}
      * @param register the till
      * @param buyer    null when the customer did not ask for an invoice in their name
      * @param currency ISO 4217 code of all amounts
@@ -82,7 +85,7 @@ public interface RetailInvoiceProvider {
      * @param trial    whether this only tries the plugin out: nothing that counts as an invoice may come of it, for example
      *                 because it goes to the service's test environment. It has to be issued there within half a minute
      */
-    record Receipt(String id, String number, OffsetDateTime time, Seller seller, Store store, String register, Buyer buyer, String currency,
+    record Receipt(String id, String number, OffsetDateTime time, LocalDate invoiceDate, Seller seller, Store store, String register, Buyer buyer, String currency,
                    TaxMethod taxMethod, List<Line> lines, long discount, long total, long tax, List<Payment> payments, boolean trial) {
         public Receipt {
             lines = List.copyOf(lines);
@@ -135,16 +138,23 @@ public interface RetailInvoiceProvider {
      * @param issuedAt      required once it is issued
      * @param tracking      while it is processed: whatever the plugin needs to follow it up, kept by the platform and handed
      *                      to {@link #resume}. No secret: people who manage the shop can read it
-     * @param note          for the store manager, in the language of the call: what is waited for, or what to look at in an
-     *                      invoice that was issued. May be null
+     * @param remark        while it is processed: what is waited for, if there is something to say. Once it is issued:
+     *                      what the accountant has to look at, for example that it differs from the receipt, and null when
+     *                      there is nothing; the platform marks an invoice that was issued with a remark
      */
-    record Invoice(Status status, String series, String number, String authorityCode, String lookupCode, OffsetDateTime issuedAt, String tracking, String note) {
+    record Invoice(Status status, String series, String number, String authorityCode, String lookupCode, OffsetDateTime issuedAt, String tracking, Remark remark) {
 
         /** One that needs no follow-up. */
         public Invoice(Status status, String series, String number, String authorityCode, String lookupCode, OffsetDateTime issuedAt) {
             this(status, series, number, authorityCode, lookupCode, issuedAt, null, null);
         }
 
-        public static Invoice processing(String tracking, String note) { return new Invoice(Status.PROCESSING, null, null, null, null, null, tracking, note); }
+        public static Invoice processing(String tracking, Remark remark) { return new Invoice(Status.PROCESSING, null, null, null, null, null, tracking, remark); }
     }
+
+    /**
+     * @param code of the plugin's message, by which people list the invoices that have the same thing to them
+     * @param text in the language of the call; it should not repeat personal data of the buyer
+     */
+    record Remark(String code, String text) { }
 }

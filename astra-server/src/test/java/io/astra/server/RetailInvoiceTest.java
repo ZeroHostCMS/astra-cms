@@ -21,6 +21,8 @@ import io.quarkus.test.security.TestSecurity;
 import io.restassured.response.ValidatableResponse;
 import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
+import org.jboss.logmanager.ExtHandler;
+import org.jboss.logmanager.ExtLogRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -51,7 +54,11 @@ import java.util.stream.IntStream;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -67,6 +74,7 @@ class RetailInvoiceTest {
     private static final String BINH = "u-binh";
     private static final String BOSS = "u-boss";
     private static final AtomicInteger COUNTER = new AtomicInteger();
+    private static final Path SETTINGS = Path.of("target/partner-settings");
     private static final Path PLUGINS = Path.of("../astra-apps/express-integrations");
 
     @Inject DocumentStore store;
@@ -269,9 +277,9 @@ class RetailInvoiceTest {
                         PartnerHttp.Response a = http.postJson("%s/later", "{\\"receipt\\":\\"" + r.id() + "\\",\\"trial\\":" + r.trial() + ",\\"call\\":\\"" + call
                             + "\\",\\"tracking\\":\\"" + earlier + "\\"}", Map.of("Authorization", "Bearer x"));
                         if (a.status() == 503) throw new RetryLaterException(Message.text("closed for a moment"), 1);
-                        if (a.status() == 202) return Invoice.processing(a.body().replaceAll(".*\\"tracking\\":\\"([^\\"]*).*", "$1"), "it is in the queue");
+                        if (a.status() == 202) return Invoice.processing(a.body().replaceAll(".*\\"tracking\\":\\"([^\\"]*).*", "$1"), new Remark("test.retail-later.queue", "it is in the queue"));
                         String number = a.body().replaceAll(".*\\"number\\":\\"([^\\"]*).*", "$1");
-                        return new Invoice(Status.ISSUED, null, number, null, null, OffsetDateTime.parse("2026-12-25T10:00:00+07:00"), null, "look at line 1");
+                        return new Invoice(Status.ISSUED, null, number, null, null, OffsetDateTime.parse("2026-12-25T10:00:00+07:00"), null, new Remark("test.retail-later.look", "look at line 1"));
                     }
                 }
                 """.formatted(service.url())));
@@ -353,6 +361,7 @@ class RetailInvoiceTest {
         String tracking = "T-" + sale.name().substring(0, 4);
         jobs.runFor(t);
         Document waiting = invoice(t, sale);
+        assertEquals("test.retail-later.queue true false", waiting.getString("reason_code") + " " + waiting.getString("open") + " " + waiting.getString("to_check"));
         assertEquals("Pending it is in the queue " + tracking + " null", waiting.getString("status") + " " + waiting.getString("reason") + " " + waiting.getString("tracking") + " "
                 + waiting.getString("asked_at"));
 
@@ -379,6 +388,8 @@ class RetailInvoiceTest {
         Document issued = invoice(t, sale);
         assertEquals("Issued look at line 1 null null", issued.getString("status") + " " + issued.getString("reason") + " " + issued.getString("tracking") + " " + issued.getString("asked_at"));
         assertEquals(List.of("issue - Bearer x", "resume " + tracking + " Bearer x", "resume " + tracking + " lost Bearer x"), service.earlier);
+        // It was issued with something to look at, which the accountant finds.
+        in(t).get("/api/doc/PosInvoice?to_check=true").then().body("name", contains(sale.name())).body("data.reason_code", contains("test.retail-later.look")).body("data.open", contains(false));
         assertEquals(1, service.issued.size());
     }
 
@@ -482,7 +493,9 @@ class RetailInvoiceTest {
         assertTrue(invoice(t, sale).getString("reason").contains("test.retail-vn@1.0.0"), invoice(t, sale).getString("reason"));
         jobs.runFor(t);
         assertEquals(1, service.asked.size());
-        in(t).body("{}").put("/api/doc/PosInvoice/" + sale.name()).then().statusCode(200).body("data.status", equalTo("Pending"));   // a person has looked
+        String url = "/api/doc/PosInvoice/" + sale.name();
+        in(t).body("{}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.release-needed"));
+        in(t).body("{\"resend_reason\":\"not in their portal\"}").put(url).then().statusCode(200).body("data.status", equalTo("Pending"));   // a person has looked
         jobs.runFor(t);
         assertEquals("other-einvoice-vn@1.0.0 Issued", invoice(t, sale).getString("provider") + " " + status(t, sale));
     }
@@ -578,6 +591,192 @@ class RetailInvoiceTest {
         for (int i = 0; i < 3; i++) assertTrue(Math.abs(pauses.get(i) - (10L << i)) <= 2, pauses.toString());
     }
 
+    private void approvedBySomebodyElse(String tenant, byte[] jar) {
+        TenantContext.run(tenant, () -> store.submit("AppRelease", store.insert("AppRelease", Map.of("slot", "einvoice.retail", "tier", "isolated-jvm",
+                "artifact", Base64.getEncoder().encodeToString(jar)), "u-admin").name()).orElseThrow());
+    }
+
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-books/accountant")
+    void anAccountantFindsWhatHasNoInvoiceByReasonAndDecidesOnTheDate() {
+        String t = "inv-books";
+        shop(t, "VND", "Deduction");
+        String shift = shift(t, "K1", AN);
+        approvedBySomebodyElse(t, vietnam("test.retail-vn"));
+        Document refused = sell(t, shift, Map.of("buyer_tax_code", "123"), "LATTE 1 54000 8 4000");
+        Document waiting = latte(t, shift);
+        service.broken.add(waiting.name());
+        Document fine = latte(t, shift);
+        jobs.runFor(t);
+        String url = "/api/doc/PosInvoice";
+        in(t).get(url + "?open=true").then().statusCode(200).body("name", containsInAnyOrder(refused.name(), waiting.name()));
+        in(t).get(url + "?open=true&reason_code=test.retail-vn.refused").then().body("name", contains(refused.name()));
+        in(t).get(url + "?open=true&reason_code=test.retail-vn.sandbox-failed").then().body("name", contains(waiting.name()));
+        in(t).get(url + "?open=false").then().body("name", contains(fine.name()));
+
+        LocalDate today = TenantContext.call(t, () -> clock.today());
+        String its = url + "/" + refused.name();
+        for (LocalDate wrong : List.of(today.minusDays(1), today.plusDays(1))) {   // before the sale, and not yet
+            in(t).body("{\"invoice_date\":\"" + wrong + "\"}").put(its).then().statusCode(422).body("details.code", contains("pos.invoice.date-out-of-range"));
+        }
+        in(t).body("{\"invoice_date\":\"" + today + "\"}").put(url + "/" + waiting.name()).then().statusCode(422).body("details.code", contains("pos.invoice.may-exist"));
+        in(t).body("{\"invoice_date\":\"" + today + "\",\"buyer_tax_code\":\"\"}").put(its).then().statusCode(200);
+        jobs.runFor(t);
+        assertEquals("Issued", status(t, refused));
+        assertEquals(today.toString(), told(refused).path("invoice_date").asText());
+        assertTrue(told(fine).path("invoice_date").isNull());
+    }
+
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-release/accountant")
+    void anInvoiceThatMayExistIsSentAgainOnceAnAccountantSaysWhy() {
+        String t = "inv-release";
+        shop(t, "VND", "Deduction");
+        service.background = true;
+        approvedBySomebodyElse(t, background());
+        Document sale = latte(t, shift(t, "K1", AN));
+        String url = "/api/doc/PosInvoice/" + sale.name();
+        in(t).body("{\"resend_reason\":\"no need\"}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.nothing-to-release"));
+        for (String why : List.of("SePay ticket 1", "SePay ticket 2")) {
+            jobs.runFor(t);
+            assertEquals("1", invoice(t, sale).getString("attempts"));
+            in(t).body("{\"resend_reason\":\"" + why + "\"}").put(url).then().statusCode(200).body("data.status", equalTo("Pending")).body("data.attempts", equalTo(0))
+                    .body("data.tracking", nullValue()).body("data.resend_reason", nullValue());
+        }
+        assertEquals(List.of("issue - Bearer x", "issue - Bearer x"), service.earlier);   // as if for the first time
+        in(t).get(url).then().body("data.releases.reason", contains("SePay ticket 1", "SePay ticket 2")).body("data.releases.released_by", contains(BINH, BINH))
+                .body("data.releases.released_at", everyItem(notNullValue()));
+        in(t).body("{\"releases\":[]}").put(url).then().statusCode(422);
+        service.finished.add(sale.name());
+        jobs.runFor(t);
+        assertEquals("Issued", status(t, sale));
+        in(t).body("{\"resend_reason\":\"again\"}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.not-now"));
+    }
+
+    @Test
+    @TestSecurity(user = "u-both", roles = {"/tenants/inv-keeper/store-manager", "/tenants/inv-both/accountant", "/tenants/inv-both/release-bot"})
+    void neitherAStoreManagerNorAnAiMayReleaseAnInvoiceOrDecideOnItsDate() {
+        for (String t : List.of("inv-keeper", "inv-both")) {   // an AI token is refused whatever other role it has
+            shop(t, "VND", "Deduction");
+            service.background = true;
+            approvedBySomebodyElse(t, background());
+            String shift = shift(t, "K1", AN);
+            Document sale = latte(t, shift);
+            jobs.runFor(t);
+            Document untouched = latte(t, shift);
+            in(t).body("{\"resend_reason\":\"please\"}").put("/api/doc/PosInvoice/" + sale.name()).then().statusCode(403);
+            in(t).body("{\"invoice_date\":\"" + TenantContext.call(t, () -> clock.today()) + "\"}").put("/api/doc/PosInvoice/" + untouched.name()).then().statusCode(403);
+            assertEquals("1", invoice(t, sale).getString("attempts"));
+        }
+    }
+
+    // --- An account of its own at the partner ---
+
+    private static void enter(String tenant, String name, String value) {
+        try {
+            Files.createDirectories(SETTINGS);
+            Path file = SETTINGS.resolve(tenant + ".retail-einvoice-sepay." + name);
+            if (value == null) Files.deleteIfExists(file);
+            else Files.writeString(file, value);
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /** The plugin as it is delivered, pointed at another address. */
+    private static byte[] sepay(FakeSepay at) {
+        Path dir = PLUGINS.resolve("retail-einvoice-sepay/src/main");
+        try {
+            Map<String, String> sources = new HashMap<>();
+            for (String c : List.of("SepayEInvoice", "SepayAccess", "Json")) sources.put("vn.sepay.einvoice." + c, Files.readString(dir.resolve("java/vn/sepay/einvoice/" + c + ".java")));
+            Map<String, String> files = new HashMap<>();
+            for (String f : List.of("messages.properties", "messages_vi.properties")) files.put("META-INF/astra/i18n/" + f, Files.readString(dir.resolve("resources/META-INF/astra/i18n/" + f)));
+            return TestPlugins.jar(Files.readString(dir.resolve("resources/META-INF/astra-app.yaml")).replaceAll("https://einvoice-api[a-z-]*\\.sepay\\.vn", at.url()), sources, files);
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    @Test
+    @TestSecurity(user = BOSS, roles = {"/tenants/inv-own-a/admin", "/tenants/inv-own-b/admin", "/tenants/inv-own-c/admin"})
+    void everyShopInvoicesWithItsOwnAccountWhichNobodyGetsToSee() {
+        String secret = "canary-secret-5d1f";
+        List<String> logged = new CopyOnWriteArrayList<>();
+        ExtHandler handler = new ExtHandler() {
+            @Override protected void doPublish(ExtLogRecord record) {
+                java.io.StringWriter all = new java.io.StringWriter();
+                if (record.getThrown() != null) record.getThrown().printStackTrace(new java.io.PrintWriter(all));
+                logged.add(record.getFormattedMessage() + all);
+            }
+        };
+        org.jboss.logmanager.Logger root = org.jboss.logmanager.LogContext.getLogContext().getLogger("");
+        root.addHandler(handler);
+        List<String> answers = new ArrayList<>();
+        try (FakeSepay sepay = new FakeSepay()) {
+            sepay.shops.putAll(Map.of("canary-client-a", secret + "-a", "canary-client-b", secret + "-b"));
+            for (String t : List.of("inv-own-a", "inv-own-b", "inv-own-c")) shop(t, "VND", "Deduction");
+            for (String shop : List.of("a", "b")) {
+                enter("inv-own-" + shop, "sandbox-client-id", "canary-client-" + shop + "\n");
+                enter("inv-own-" + shop, "sandbox-client-secret", secret + "-" + shop + "\n");
+            }
+            // Without an account it cannot even be tried out, and the shop sells as before.
+            answers.add(approve("inv-own-c", sepay(sepay)).statusCode(422).body("details.code", contains("release.plugin.trial-failed"))
+                    .body("details.message", contains(containsString("sandbox-client-id"))).extract().asString());
+            Document unserved = latte("inv-own-c", shift("inv-own-c", "K1", AN));
+            jobs.runFor("inv-own-c");
+            assertEquals("Pending (no provider)", status("inv-own-c", unserved));
+
+            Map<String, Document> sales = new LinkedHashMap<>();
+            for (String shop : List.of("a", "b")) {
+                String t = "inv-own-" + shop;
+                approve(t, sepay(sepay)).statusCode(200).body("data.stage", equalTo("Live"));
+                sepay.sent.clear();
+                Document sale = latte(t, shift(t, "K1", AN));
+                sales.put(shop, sale);
+                jobs.runFor(t);
+                due(t, sale);
+                jobs.runFor(t);
+                assertEquals("Issued", status(t, sale), () -> invoice(t, sale).getString("reason"));
+                assertEquals(List.of("canary-client-" + shop + " " + sale.name()), sepay.sent);
+            }
+
+            // What the shop lacks later on stops the invoices only, and they go on once it is there.
+            String t = "inv-own-a";
+            String shift = sales.get("a").getString("shift");
+            enter(t, "sandbox-client-secret", null);
+            Document next = latte(t, shift);
+            jobs.runFor(t);
+            Document waits = invoice(t, next);
+            assertEquals("Pending 0 retail-einvoice-sepay.setting-missing", waits.getString("status") + " " + waits.getString("attempts") + " " + waits.getString("reason_code"));
+            enter(t, "sandbox-client-secret", secret + "-wrong");
+            due(t, next);
+            jobs.runFor(t);
+            assertEquals("retail-einvoice-sepay.login-refused", invoice(t, next).getString("reason_code"));
+            answers.add(in(t).get("/api/doc/PosInvoice/" + next.name()).then().extract().asString());
+
+            // The quota is a matter of all of them. Nobody has to save each one again.
+            enter(t, "sandbox-client-secret", secret + "-a");
+            sepay.quotaUsedUp = true;
+            due(t, next);
+            jobs.runFor(t);
+            in(t).get("/api/doc/PosInvoice?open=true&reason_code=retail-einvoice-sepay.quota").then().body("name", contains(next.name())).body("data.status", contains("Pending"));
+
+            answers.add(in(t).get("/api/doc/AppRelease").then().statusCode(200).extract().asString());
+            answers.add(in(t).get("/api/doc/PosInvoice").then().statusCode(200).extract().asString());
+            for (String call : List.of("{\"name\":\"release_status\",\"arguments\":{}}", "{\"name\":\"search_documents\",\"arguments\":{\"doctype\":\"PosInvoice\"}}",
+                    "{\"name\":\"search_documents\",\"arguments\":{\"doctype\":\"AppRelease\"}}")) {
+                answers.add(in(t).header("Accept", "application/json, text/event-stream").body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":" + call + "}")
+                        .post("/mcp").then().statusCode(200).body("result.isError", not(equalTo(true))).extract().asString());
+            }
+        } finally {
+            root.removeHandler(handler);
+            for (String shop : List.of("a", "b")) for (String name : List.of("sandbox-client-id", "sandbox-client-secret")) enter("inv-own-" + shop, name, null);
+        }
+        assertTrue(!logged.isEmpty());
+        for (String text : logged) assertTrue(!text.contains("canary-"), text);
+        for (String text : answers) assertTrue(!text.contains("canary-"), text);
+    }
+
     // --- What the provider is told ---
 
     @Test
@@ -668,6 +867,25 @@ class RetailInvoiceTest {
                     .post("/mcp").then().statusCode(200).body("result.isError", not(equalTo(true))).extract().asString();
             assertTrue(answer.contains(sale.getString("printed_number")), answer);
             for (String personal : List.of("Nguyễn", "0312345678", "Lê Lợi", "example.com")) assertTrue(!answer.contains(personal), answer);
+        }
+    }
+
+    @Test
+    @TestSecurity(user = "u-bot", roles = "/tenants/inv-bot/release-bot")
+    void theReleaseBotSeesNoInvoice() {
+        String t = "inv-bot";
+        shop(t, "VND", "Deduction");
+        Document sale = latte(t, shift(t, "K1", AN));
+        String url = "/api/doc/PosInvoice";
+        in(t).get(url).then().statusCode(403);
+        in(t).get(url + "/" + sale.name()).then().statusCode(403);
+        in(t).body("{\"resend_reason\":\"x\"}").put(url + "/" + sale.name()).then().statusCode(403);
+        in(t).body("{\"receipt\":\"" + sale.name() + "\"}").post(url).then().statusCode(403);
+        for (String[] call : new String[][] {{"search_documents", "", "permission.read"}, {"get_document", ",\"name\":\"" + sale.name() + "\"", "permission.read"},
+                {"create_document", ",\"data\":{\"receipt\":\"" + sale.name() + "\"}", "permission.create"}}) {
+            in(t).header("Accept", "application/json, text/event-stream").body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"" + call[0]
+                            + "\",\"arguments\":{\"doctype\":\"PosInvoice\"" + call[1] + "}}}")
+                    .post("/mcp").then().statusCode(200).body("result.isError", equalTo(true)).body("result.structuredContent.code", equalTo(call[2]));
         }
     }
 

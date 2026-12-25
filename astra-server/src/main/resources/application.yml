@@ -68,6 +68,8 @@ quarkus:
         level: INFO
 
 astra:
+  partners:                               # one file <tenant>.<plugin ID>.<name> for each value that a plugin is given for a tenant
+    directory: ${ASTRA_PARTNERS_DIRECTORY:/etc/astra/partners}
   pod-name: ${POD_NAME:}                  # set by the Kubernetes downward API; the host name when empty
   seata:
     enabled: ${ASTRA_SEATA_ENABLED:false}
@@ -141,6 +143,7 @@ astra:
         - META-INF/astra/doctypes/pos-promotion.doctype.yaml
         - META-INF/astra/doctypes/pos-promotion-store.doctype.yaml
         - META-INF/astra/doctypes/pos-invoice.doctype.yaml
+        - META-INF/astra/doctypes/pos-invoice-release.doctype.yaml
         - META-INF/astra/doctypes/pricing-rule.doctype.yaml
         - META-INF/astra/doctypes/recipe-ingredient.doctype.yaml
         - META-INF/astra/doctypes/recipe.doctype.yaml
@@ -167,6 +170,8 @@ astra:
 
 "%test":
   astra:
+    partners:
+      directory: target/partner-settings   # written by the tests
     pod-name: pod-a                        # rollout tests add a second pod by heartbeat
     rollout:
       every: "off"                         # tests run the rollout job by hand

@@ -13,6 +13,7 @@ import io.astra.spi.money.Money;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -58,7 +59,7 @@ class InvoiceReceipts {
                     Pos.number(row.get("tax_rate")), amount(row.money("tax"))));
         }
         Document store = docs.get("Store", sale.getString("store")).orElseThrow();
-        return new Receipt(sale.name(), sale.getString("printed_number"), time(sale), seller,
+        return new Receipt(sale.name(), sale.getString("printed_number"), time(sale), Pos.blank(invoice.get("invoice_date")) ? null : LocalDate.parse(invoice.getString("invoice_date")), seller,
                 new Store(store.name(), store.getString("title"), store.getString("address")), sale.getString("register"), buyer(buyer),
                 sale.currencyOf("total").getCurrencyCode(), method(invoice.getString("tax_method")),
                 lines, amount(sale.money("discount")), amount(sale.money("total")), amount(sale.money("tax")),

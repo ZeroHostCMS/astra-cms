@@ -1,6 +1,7 @@
 package vn.sepay.einvoice;
 
 import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.RetryLaterException;
 import io.astra.spi.integration.CapabilityDeniedException;
 import io.astra.spi.integration.PartnerHttp;
 
@@ -25,8 +26,8 @@ final class SepayAccess {
 
     /** @param account and {@code series} are blank unless the shop has several and chose one */
     record Login(String url, String id, String secret, String account, String series) {
-        /** Never the secret, wherever this is printed. */
-        @Override public String toString() { return url + " " + id; }
+        /** Neither the ID nor the secret, wherever this is printed. */
+        @Override public String toString() { return url; }
     }
 
     record Answer(int status, Object body) {
@@ -60,7 +61,7 @@ final class SepayAccess {
         }
     }
 
-    /** How long a symbol or a store that changed at SePay may go unnoticed. */
+    /** How long it may go unnoticed that a symbol, a store or the state of the account has changed at SePay. */
     private static final Duration KEEP = Duration.ofMinutes(10);
     private static final Duration EARLY = Duration.ofMinutes(5);
 
@@ -70,6 +71,9 @@ final class SepayAccess {
     private String token;
     private Instant tokenUntil = Instant.MIN;
     private volatile Account account;
+    private volatile Block block;
+
+    private record Block(RetryLaterException why, Instant until) { }
 
     SepayAccess(Login login, PartnerHttp http, Clock clock) {
         this.login = login;
@@ -121,6 +125,17 @@ final class SepayAccess {
 
     /** What was read about the account may be out of date. */
     void forget() { account = null; }
+
+    /** SePay issues nothing for this account for now. One invoice after the other would only be told the same. */
+    RetryLaterException block(RetryLaterException why) {
+        block = new Block(why, clock.instant().plus(KEEP));
+        return why;
+    }
+
+    void requireUnblocked() {
+        Block b = block;
+        if (b != null && clock.instant().isBefore(b.until())) throw new RetryLaterException(b.why().localized(), 30);
+    }
 
     private Answer ask(String path) {
         try {

@@ -22,6 +22,7 @@ import org.junit.jupiter.api.function.Executable;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -42,13 +43,14 @@ class SepayEInvoiceTest {
     private SepayEInvoice plugin = plugin();
 
     private SepayEInvoice plugin() {
-        SepayEInvoice p = new SepayEInvoice(sepay, () -> settings);
+        SepayEInvoice p = new SepayEInvoice(sepay);
         p.start(new PluginContext() {
             @Override public String identity() { return "test@0"; }
             @Override public Map<String, String> config() {
                 return Map.of("sandbox-url", "https://sandbox", "production-url", "https://production", "consumer", "Bán cho người tiêu dùng", "unconfirmed", "chưa xác nhận",
                         "returned", "phiếu {receipt}: {series} {number} {date}");
             }
+            @Override public Map<String, String> settings() { return settings; }
             @Override public Messages messages() { return (message, locale) -> message.code() + " " + message.params(); }
             @Override public System.Logger log() { return System.getLogger("test"); }
             @Override public PartnerHttp http() { return sepay; }
@@ -60,7 +62,7 @@ class SepayEInvoiceTest {
         long total = 0;
         long tax = 0;
         for (Line l : lines) { total += l.net(); tax += l.tax(); }
-        return new Receipt(id, "K1-" + id, OffsetDateTime.ofInstant(sepay.now, SepayEInvoice.VIETNAM), new Seller("Quán", "0101234567", "Hà Nội"), new Store("S1", "Quán", "Hà Nội"), "K1",
+        return new Receipt(id, "K1-" + id, OffsetDateTime.ofInstant(sepay.now, SepayEInvoice.VIETNAM), null, new Seller("Quán", "0101234567", "Hà Nội"), new Store("S1", "Quán", "Hà Nội"), "K1",
                 buyer, "VND", method, List.of(lines), 0, total, tax, List.of(new Payment("Cash", total)), false);
     }
 
@@ -101,12 +103,12 @@ class SepayEInvoiceTest {
         Line weighed = new Line("CHERRY", "Cherry", new BigDecimal("0.35"), "kg", 120_000, 0, 42_000, new BigDecimal("8"), 3_111);
         Line exempt = new Line("BOOK", "Sách", BigDecimal.ONE, null, 50_000, 0, 50_000, null, 0);
         Line free = new Line("CAKE", "Bánh", new BigDecimal("3"), null, 20_000, 60_000, 0, new BigDecimal("8"), 0);
-        assertNull(issued(receipt("r1", TaxMethod.DEDUCTION, null, discounted, weighed, exempt, free)).note());   // the stand-in adds up like SePay
+        assertNull(issued(receipt("r1", TaxMethod.DEDUCTION, null, discounted, weighed, exempt, free)).remark());   // the stand-in adds up like SePay
         assertEquals("-2 0", Json.text(Json.list(sepay.sent.getFirst(), "items").get(2), "tax_rate") + " " + Json.text(Json.list(sepay.sent.getFirst(), "items").get(2), "tax_amount"));
 
         Invoice direct = issued(receipt("r2", TaxMethod.DIRECT, null, new Line("TEA", "Trà", new BigDecimal("2"), "ly", 33_000, 6_000, 60_000, null, 0)));
         assertEquals("2C26TSE", direct.series());
-        assertNull(direct.note());
+        assertNull(direct.remark());
         assertEquals("{\"line_number\":1,\"line_type\":1,\"item_code\":\"TEA\",\"item_name\":\"Trà\",\"unit\":\"ly\",\"quantity\":2,\"unit_price\":33000,\"discount_amount\":6000}",
                 Json.write(Json.list(sepay.sent.get(1), "items").getFirst()));
     }
@@ -145,7 +147,7 @@ class SepayEInvoiceTest {
         plugin = plugin();   // on another pod
         Invoice waits = plugin.resume(r, null, new Earlier(null, sent));
         assertEquals("lost:" + sent, waits.tracking());
-        assertNotNull(waits.note());
+        assertNotNull(waits.remark());
         sepay.now = sepay.now.plus(Duration.ofMinutes(119));
         assertEquals(waits.tracking(), plugin.resume(r, null, after(waits)).tracking());
         sepay.work();
@@ -207,12 +209,7 @@ class SepayEInvoiceTest {
     }
 
     @Test
-    void anAccountThatCannotIssueStopsAndAFailedServerLeavesItOpen() {
-        for (String code : List.of("QUOTA_HAS_BEEN_USERD_UP", "REGISTRATION_NOT_COMPLETE", "BILLING_IS_UNPAID")) {
-            sepay.refuse = new Object[] {500, code};
-            InvalidArgumentException e = assertThrows(InvalidArgumentException.class, () -> plugin.issue(latte("r1")));
-            assertEquals(code, e.localized().params().get("code"));
-        }
+    void aRefusalIsFinalAndAFailedServerLeavesItOpen() {
         sepay.refuse = new Object[] {422, "REGISTRATION_NOT_TAX_APPROVED"};
         assertEquals("refused", code(InvalidArgumentException.class, () -> plugin.issue(latte("r1"))));
         sepay.refuse = new Object[] {500, "INTERNAL"};
@@ -225,13 +222,64 @@ class SepayEInvoiceTest {
     }
 
     @Test
+    void invoicesWaitForAnAccountThatCannotIssueAndGoOutByThemselvesAfterwards() {
+        for (String[] error : new String[][] {{"QUOTA_HAS_BEEN_USERD_UP", "quota"}, {"REGISTRATION_NOT_COMPLETE", "account-blocked"}, {"BILLING_IS_UNPAID", "account-blocked"}}) {
+            sepay.refuse = new Object[] {500, error[0]};
+            assertEquals(error[1], code(RetryLaterException.class, () -> plugin.issue(latte("r1"))));
+            sepay.calls.clear();
+            for (String other : List.of("r1", "r2")) assertEquals(error[1], code(RetryLaterException.class, () -> plugin.issue(latte(other))));
+            assertEquals(List.of(), sepay.calls);   // told once is enough
+            sepay.now = sepay.now.plus(Duration.ofMinutes(11));
+        }
+        assertEquals(Status.PROCESSING, plugin.issue(latte("r1")).status());
+        assertEquals(1, sepay.sends());
+    }
+
+    @Test
+    void anInvoiceCarriesAnotherDateOnlyWhenSomebodyHasDecidedSo() {
+        Receipt r = latte("r1");
+        sepay.now = sepay.now.plus(Duration.ofDays(7));   // in the next year, which has its own symbol
+        sepay.templates = List.of(SepayStandIn.template("1", "C27TSE"));
+        assertEquals("another-day", code(InvalidArgumentException.class, () -> plugin.issue(on(r, LocalDate.of(2026, 12, 31)))));
+        assertEquals("another-day", code(InvalidArgumentException.class, () -> plugin.issue(r)));
+        Receipt decided = on(r, LocalDate.of(2027, 1, 1));
+        Invoice accepted = plugin.issue(decided);
+        assertEquals("2027-01-01 10:00:00 C27TSE", Json.text(sepay.sent.getFirst(), "issued_date") + " " + Json.text(sepay.sent.getFirst(), "invoice_series"));
+        sepay.work();
+        assertEquals("2027-01-01T00:00+07:00", plugin.resume(decided, null, after(accepted)).issuedAt().toString());
+    }
+
+    private static Receipt on(Receipt r, LocalDate date) {
+        return new Receipt(r.id(), r.number(), r.time(), date, r.seller(), r.store(), r.register(), r.buyer(), r.currency(), r.taxMethod(), r.lines(), r.discount(), r.total(), r.tax(), r.payments(), r.trial());
+    }
+
+    @Test
+    void anInvoiceThatWouldDifferFromItsReceiptIsNotAskedFor() {
+        Receipt r = latte("r1");
+        for (long[] wrong : new long[][] {{165_001, 12_222}, {165_000, 12_221}}) {
+            Receipt differs = new Receipt(r.id(), r.number(), r.time(), null, r.seller(), r.store(), r.register(), null, "VND", r.taxMethod(), r.lines(), 0, wrong[0], wrong[1], r.payments(), false);
+            assertEquals("not-exact", code(InvalidArgumentException.class, () -> plugin.issue(differs)));
+        }
+        assertEquals(0, sepay.sends());
+        // Prices, quantities and discounts that do not come out even agree nevertheless.
+        java.util.Random random = new java.util.Random(7);
+        for (int i = 0; i < 300; i++) {
+            BigDecimal quantity = BigDecimal.valueOf(1 + random.nextInt(50_000), 2);
+            long net = 1 + random.nextInt(9_999_999);
+            Line line = new Line("X", "X", quantity, "kg", 1, random.nextInt(100_000), net, new BigDecimal("8"), net * 8 / 108);
+            Receipt odd = receipt("odd-" + i, TaxMethod.DEDUCTION, null, line);
+            assertNull(issued(odd).remark());
+        }
+    }
+
+    @Test
     void anInvoiceIsIssuedOnceTheTaxAuthorityHasAcceptedIt() {
         sepay.providerStatus = "3";
         sepay.taxCode = null;
         Receipt r = latte("r1");
         Invoice open = issued(r);
         assertEquals("PROCESSING look-up", open.status() + " " + open.tracking());
-        assertTrue(open.note().contains("not-accepted"), open.note());
+        assertTrue(open.remark().code().endsWith(".not-accepted"), open.toString());
 
         // A return has to wait for it as well.
         sepay.refuse = new Object[] {422, "INVALID_ORIGIN_INVOICE"};
@@ -258,7 +306,7 @@ class SepayEInvoiceTest {
                 + "\"notes\":\"phiếu K1-r2: 1C26TSE 1 25/12/2026\",\"total_amount\":-50000}", Json.write(sepay.sent.get(1)));
         sepay.work();
         Invoice adjustment = plugin.resume(back, original, after(accepted));
-        assertEquals("2 null", adjustment.number() + " " + adjustment.note());
+        assertEquals("2 null", adjustment.number() + " " + adjustment.remark());
     }
 
     @Test
@@ -269,7 +317,7 @@ class SepayEInvoiceTest {
         sepay.invoices.get("r1").put("total_amount", "165001.00");
         Invoice issued = plugin.resume(r, null, after(accepted));
         assertEquals(Status.ISSUED, issued.status());
-        assertTrue(issued.note().contains("differs") && issued.note().contains("165001"), issued.note());
+        assertTrue(issued.remark().code().endsWith(".differs") && issued.remark().text().contains("165001"), issued.toString());
     }
 
     @Test
@@ -291,7 +339,7 @@ class SepayEInvoiceTest {
         settings.put("sandbox-client-secret", "wrong-" + SepayStandIn.SECRET);
         RetryLaterException e = assertThrows(RetryLaterException.class, () -> plugin.issue(latte("r1")));
         assertTrue(!(e + " " + e.localized()).contains(SepayStandIn.SECRET), e.toString());
-        assertTrue(!new SepayAccess.Login("u", "id", SepayStandIn.SECRET, "", "").toString().contains(SepayStandIn.SECRET));
+        assertEquals("u", new SepayAccess.Login("u", "id", SepayStandIn.SECRET, "", "").toString());
 
         settings.put("environment", "production");
         assertEquals("setting-missing", code(RetryLaterException.class, () -> plugin.issue(latte("r1"))));
@@ -300,7 +348,7 @@ class SepayEInvoiceTest {
         assertTrue(sepay.calls.stream().allMatch(c -> c.startsWith("https://production/")), sepay.calls.toString());
         sepay.calls.clear();
         Receipt r = latte("r2");
-        plugin.issue(new Receipt(r.id(), r.number(), r.time(), r.seller(), r.store(), r.register(), null, "VND", r.taxMethod(), r.lines(), 0, r.total(), r.tax(), r.payments(), true));
+        plugin.issue(new Receipt(r.id(), r.number(), r.time(), null, r.seller(), r.store(), r.register(), null, "VND", r.taxMethod(), r.lines(), 0, r.total(), r.tax(), r.payments(), true));
         assertTrue(sepay.calls.stream().allMatch(c -> c.startsWith("https://sandbox/")), sepay.calls.toString());   // a trial never makes an invoice that counts
         settings.put("environment", "live");
         assertEquals("setting-wrong", code(RetryLaterException.class, () -> plugin.issue(latte("r3"))));

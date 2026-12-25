@@ -6,7 +6,15 @@ spi: io.astra.spi.integration.RetailInvoiceProvider
 provenance: { author: astra-localisation-vn, generator: human }
 capabilities:
   network: [ "https://einvoice-api-sandbox.sepay.vn", "https://einvoice-api.sepay.vn" ]
+# The operator of the server enters these for each shop: sandbox-client-id, sandbox-client-secret, production-client-id
+# and production-client-secret, and where they are needed also those below that end in account or series. What has a
+# default here is not treated as a secret.
 config:
+  environment: sandbox
+  sandbox-account: ""
+  sandbox-series: ""
+  production-account: ""
+  production-series: ""
   sandbox-url: https://einvoice-api-sandbox.sepay.vn
   production-url: https://einvoice-api.sepay.vn
   # Words that the invoice itself carries, so they are not translated.
