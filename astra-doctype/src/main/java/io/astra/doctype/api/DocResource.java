@@ -25,9 +25,9 @@ import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.UriBuilder;
 import jakarta.ws.rs.core.UriInfo;
 
-import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -215,7 +215,7 @@ public class DocResource {
     }
 
     private Response created(Document d) {
-        return Response.created(URI.create("/api/doc/" + d.doctype() + "/" + d.name())).entity(toJson(d)).build();
+        return Response.created(UriBuilder.fromPath("/api/doc/{doctype}/{name}").build(d.doctype(), d.name())).entity(toJson(d)).build();
     }
 
     private static LocalizedException notFound(String doctype, String name) {
