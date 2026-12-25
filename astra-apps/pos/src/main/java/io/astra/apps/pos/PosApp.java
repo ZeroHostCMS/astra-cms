@@ -25,6 +25,14 @@ public class PosApp implements AstraApp {
                 "META-INF/astra/doctypes/pos-sale-payment.doctype.yaml",
                 "META-INF/astra/doctypes/pos-sale-cost.doctype.yaml",
                 "META-INF/astra/doctypes/pos-sale-cost-row.doctype.yaml",
-                "META-INF/astra/doctypes/pos-sale-gap.doctype.yaml");
+                "META-INF/astra/doctypes/pos-sale-gap.doctype.yaml",
+                "META-INF/astra/doctypes/menu-target.doctype.yaml",
+                "META-INF/astra/doctypes/modifier-effect.doctype.yaml",
+                "META-INF/astra/doctypes/modifier-group.doctype.yaml",
+                "META-INF/astra/doctypes/modifier-option.doctype.yaml",
+                "META-INF/astra/doctypes/pos-combo-part.doctype.yaml",
+                "META-INF/astra/doctypes/pos-price-book.doctype.yaml",
+                "META-INF/astra/doctypes/pos-promotion.doctype.yaml",
+                "META-INF/astra/doctypes/pos-promotion-store.doctype.yaml");
     }
 }

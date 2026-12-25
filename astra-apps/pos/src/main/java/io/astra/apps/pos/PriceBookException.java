@@ -3,7 +3,7 @@ package io.astra.apps.pos;
 import io.astra.spi.i18n.Message;
 
 /** A cart that a price book cannot price. A sale that already happened is kept all the same, and flagged. */
-class PriceBookException extends RuntimeException {
+public class PriceBookException extends RuntimeException {
 
     private final transient Message reason;
 
@@ -12,5 +12,5 @@ class PriceBookException extends RuntimeException {
         this.reason = reason;
     }
 
-    Message reason() { return reason; }
+    public Message reason() { return reason; }
 }
