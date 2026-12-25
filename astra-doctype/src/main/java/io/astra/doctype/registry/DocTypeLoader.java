@@ -151,7 +151,8 @@ final class DocTypeLoader {
         for (JsonNode p : root.path("permissions")) {
             JsonNode read = p.path("read");
             boolean readOwn = read.isTextual() && "own".equals(read.asText());
-            if (!read.isMissingNode() && !read.isBoolean() && !readOwn) {
+            boolean readByTools = read.isTextual() && "tools".equals(read.asText());
+            if (!read.isMissingNode() && !read.isBoolean() && !readOwn && !readByTools) {
                 throw new InvalidArgumentException(Message.of("doctype.permission.read-invalid",
                         "where", "DocType " + resource, "role", p.path("role").asText(""), "value", read.toString()));
             }
@@ -163,7 +164,8 @@ final class DocTypeLoader {
                     p.path("if-owner").asBoolean(false),
                     p.path("submit").asBoolean(false),
                     p.path("cancel").asBoolean(false),
-                    readOwn));
+                    readOwn,
+                    readByTools));
         }
         JsonNode naming = root.path("naming");
         String partition = root.path("partition").asText("none");

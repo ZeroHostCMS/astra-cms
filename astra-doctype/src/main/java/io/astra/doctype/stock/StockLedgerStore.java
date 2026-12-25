@@ -21,7 +21,9 @@ import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -284,6 +286,23 @@ public class StockLedgerStore implements StockLedger {
                         + "WHERE (?::text IS NULL OR voucher_no = ?) AND (?::text IS NULL OR item = ?) AND (?::text IS NULL OR warehouse = ?) "
                         + "ORDER BY id DESC LIMIT ?",
                 Arrays.asList(nullable(voucherNo), nullable(voucherNo), nullable(item), nullable(item), nullable(warehouse), nullable(warehouse), limit)));
+    }
+
+    @Override
+    public Map<String, Instant> postedAt(String voucherType, Collection<String> voucherNos) {
+        if (voucherNos.isEmpty()) return Map.of();
+        return tx.inTenantTx(conn -> {
+            Map<String, Instant> out = new HashMap<>();
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT voucher_no, min(posted_at) FROM astra_stock_ledger WHERE voucher_type = ? AND voucher_no = ANY (?) AND kind <> 'Reversal' GROUP BY voucher_no")) {
+                ps.setString(1, voucherType);
+                ps.setArray(2, conn.createArrayOf("text", voucherNos.toArray()));
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) out.put(rs.getString(1), rs.getObject(2, OffsetDateTime.class).toInstant());
+                }
+            }
+            return out;
+        });
     }
 
     @Override

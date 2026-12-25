@@ -45,6 +45,15 @@ public class DocPermissions {
     }
 
     /**
+     * Requires that an app's tool may read every document for the user: they may themselves, or a rule says {@code read: tools}.
+     * Only for tools, which answer with what they calculated; whoever hands out documents must ask {@link #require}.
+     */
+    public void requireReadByTool(String doctype, Set<String> roles) {
+        if (registry.require(doctype).permissions().stream().anyMatch(rule -> rule.readByTools() && roles.contains(rule.role()))) return;
+        require(doctype, roles, Action.READ);
+    }
+
+    /**
      * Read check for callers that filter by owner: empty when the user may read every document, otherwise the only
      * owner whose documents they may read. Everything else must ask {@link #require} for full read permission.
      */

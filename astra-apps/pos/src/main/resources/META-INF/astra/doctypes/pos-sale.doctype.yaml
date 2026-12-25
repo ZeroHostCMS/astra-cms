@@ -49,6 +49,7 @@ permissions:
   - { role: store-manager, read: true, create: true, write: true, if-owner: true, submit: true }
   - { role: accountant,    read: true }
   - { role: cashier,       read: own,  create: true, submit: true }
+  - { role: release-bot,   read: tools }  # the AI's token: tools calculate with sales and name them; it opens none, because they tell who bought
 
 translations:
   vi:

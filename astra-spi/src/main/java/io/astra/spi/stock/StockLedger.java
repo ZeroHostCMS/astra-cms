@@ -1,8 +1,11 @@
 package io.astra.spi.stock;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -199,6 +202,12 @@ public interface StockLedger {
 
     /** The warehouses where some item has a balance, above or below zero. It waits for no open posting and sees none. */
     List<String> warehousesInStock();
+
+    /**
+     * When each of these vouchers was posted, by its number; one that posted nothing is left out. A reversal does not count: a
+     * cancelled document says when it was cancelled, and only the ledger still knows when its goods had moved.
+     */
+    Map<String, Instant> postedAt(String voucherType, Collection<String> voucherNos);
 
     /**
      * Whether the item has ever moved, reversed movements included. Until this transaction ends no other one can post the

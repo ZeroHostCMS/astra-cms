@@ -114,7 +114,7 @@ class ShiftPosting {
                 .orElseGet(() -> amount(accounts.get("difference_limit")));
     }
 
-    private static ShiftTotals.Receipt receipt(Document sale) {
+    static ShiftTotals.Receipt receipt(Document sale) {
         BigDecimal cash = BigDecimal.ZERO;
         BigDecimal bank = BigDecimal.ZERO;
         for (Document.Row p : sale.rows("payments")) {
