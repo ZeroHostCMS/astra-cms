@@ -127,7 +127,8 @@
  *   `till.return-pending` nobody knows yet whether the server has it: hand out no money until its receipt is `sent`. Calling again
  *   with the same key, or without one with the same lines, goes on with that return and makes no second one. While a return of a
  *   receipt is undecided, also one of another manager on this device, no other return of that receipt can be made
- * @property {() => Promise<void>} startCounting                  stops selling; needs a connection and no unsent receipt of this shift;
+ * @property {() => Promise<void>} startCounting                  stops selling; needs a connection and no unsent receipt of this shift but
+ *   returns that were refused, which changed nothing;
  *   a manager may go on when all that is left needs attention
  * @property {() => Promise<void>} stopCounting                            selling goes on; a count that was saved becomes void with the next receipt
  * @property {(cash: number) => Promise<{countsLeft: ?number}>} count   null: a manager, who has no limit
@@ -238,6 +239,17 @@ export async function createTill(env = browser()) {
     }
     if (before !== online) show();
   });
+
+  /** The clock was set back: what is known of it is stored at once, or a reload without a connection would not know it. */
+  function noteClock() {
+    const ahead = aheadNow();
+    if (ahead === offset) return;
+    offset = ahead;
+    measuredAt = now() - elapsed();
+    heardAt = -Infinity;   // measured again as soon as the server answers
+    store.write((tx) => tx.put('meta', 'offset', ahead)).catch(() => { });
+    show();
+  }
 
   const clockJumped = () => measuredAt !== undefined && Math.abs(now() - elapsed() - measuredAt) > CLOCK_SET;
 
@@ -688,6 +700,7 @@ export async function createTill(env = browser()) {
           cleanedAt = elapsed();
           await outbox.clean();
         }
+        noteClock();
         if (gone) await store.write((tx) => tx.remove('meta', 'last-user')).then(() => { gone = false; }, () => { });
         if (elapsed() < quietUntil) break;
         if (!online || elapsed() - heardAt > QUIET || clockJumped()) await contact();
@@ -1031,7 +1044,7 @@ export async function createTill(env = browser()) {
       const open = await tx.get('meta', shiftKey(at));
       if (open?.name !== name) throw fail('till.wrong-phase');
       // Looked at in the transaction that stops the selling: no sale can come in between.
-      const inTheWay = (await tx.all('outbox')).filter((r) => r.tenant === at && r.shift === name && !(user.manager && r.state === 'attention'));
+      const inTheWay = (await tx.all('outbox')).filter((r) => r.tenant === at && r.shift === name && !isRefusedReturn(r) && !(user.manager && r.state === 'attention'));
       if (inTheWay.length) throw fail('till.outbox-not-empty', { count: inTheWay.length });
       await tx.put('meta', shiftKey(at), { ...open, counting: true });
     });
@@ -1129,13 +1142,15 @@ export async function createTill(env = browser()) {
   offer('sendFor', async (cashier) => {
     const user = requireUser();
     if (!user.manager) throw fail('till.wrong-phase');
-    const theirs = async () => (await store.read((tx) => tx.all('outbox'))).filter((r) => r.cashier === cashier && r.tenant === user.tenant).length;
-    const before = await theirs();
+    const theirs = async () => (await store.read((tx) => tx.all('outbox'))).filter((r) => r.cashier === cashier && r.tenant === user.tenant);
     await outbox.revive((r) => r.cashier === cashier && r.tenant === user.tenant && !isRefusedReturn(r));
+    const before = await theirs();
     await flush(cashier, { now: true, tenant: user.tenant, vouched: cashier !== user.id });
     await changed();
-    const left = await theirs();
-    return { sent: Math.max(0, before - left), left };
+    const after = await theirs();
+    const still = new Set(after.map((r) => r.id));
+    // A refused return is neither: it changed nothing, and there is nothing to send.
+    return { sent: before.filter((r) => !still.has(r.id)).length, left: after.filter((r) => !isRefusedReturn(r)).length };
   });
 
   // --- Start ---

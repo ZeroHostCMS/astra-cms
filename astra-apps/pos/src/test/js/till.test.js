@@ -976,6 +976,40 @@ for (const [what, fault] of Object.entries(refusedOnTheWay)) {
   });
 }
 
+for (const [what, get] of [['no answer', 'down'], ['an error', { status: 500, body: { code: 'internal', error: 'x' } }], ['a page of a firewall', { status: 403, body: '<html>' }]]) {
+  test(`receipts that get no answer hold up nothing, also when asking for them gets ${what}`, async () => {
+    for (const many of [1, 3]) {
+      const { world, tab, server } = await sellingWorld();
+      server.fault = () => 'down';
+      const ids = [];
+      for (let i = 0; i < many + 4; i++) ids.push((await tab.till.sell(oneLatte())).id);
+      const bad = new Set(ids.slice(0, many));
+      server.asked = 0;
+      server.fault = (r) => (bad.has(r.headers['Idempotency-Key']) ? (server.asked++, 'down') : bad.has(r.path.split('/').pop()) ? get : null);
+      for (let i = 0; i < 10; i++) await world.advance(60_000);
+      assert.equal(server.receipts().length, 4);
+      for (let i = 0; i < 60; i++) await world.advance(60_000);
+      assert.equal(tab.till.state.outbox.attention, many, 'and a manager can close the shift');
+      const asked = server.asked;
+      for (let i = 0; i < 60; i++) await world.advance(5_000);
+      assert.ok(server.asked - asked < many * 4, 'and the till does not ask all the time');
+      server.fault = () => null;
+      await world.advance(400_000);
+      assert.equal(server.receipts().length, many + 4);
+    }
+  });
+}
+
+test('sending by hand reaches the others at once, although one gets no answer at all', async () => {
+  const { tab, server } = await sellingWorld();
+  server.fault = () => 'down';
+  const bad = await tab.till.sell(oneLatte());
+  for (let i = 0; i < 4; i++) await tab.till.sell(oneLatte());
+  const manager = await (async () => { server.fault = (r) => (r.path.startsWith('/api/doc/PosSale') ? 'down' : null); return tab.signIn('mai'); })();
+  server.fault = (r) => (r.headers['Idempotency-Key'] === bad.id || r.path.endsWith(bad.id) ? 'down' : null);
+  assert.deepEqual(await manager.till.sendFor('u-an'), { sent: 4, left: 1 });
+});
+
 test('a manager closes a shift with a receipt that gets no answer, and it arrives as a late one', async () => {
   const { world, tab, server } = await sellingWorld();
   let bad;
@@ -1006,6 +1040,16 @@ test('a server in trouble says nothing about any receipt', async () => {
     await world.advance(400_000);
     assert.equal(server.receipts().length, 5, what);
   }
+});
+
+test('after a long outage all receipts are sent within a minute', async () => {
+  const { world, tab, server } = await sellingWorld();
+  server.fault = (r) => (r.path.startsWith('/api/doc/PosSale') ? 'down' : null);   // the rest of the server answers
+  for (let i = 0; i < 3; i++) await tab.till.sell(oneLatte());
+  for (let i = 0; i < 90; i++) await world.advance(20_000);
+  server.fault = () => null;
+  for (let i = 0; i < 12; i++) await world.advance(5_000);
+  assert.equal(server.receipts().length, 3);
 });
 
 test('a receipt without another one to compare with is shown after an hour in which the server wrote other things', async () => {
@@ -1142,7 +1186,7 @@ test('a refused return is never sent by itself, because its customer got no mone
   const manager = await tab.signIn('mai');
   server.fault = (r) => (r.query.get('submit') ? 'down' : null);
   await assert.rejects(manager.till.giveBack({ original: sold.id, lines: [{ row: 'r1', qty: 1 }], payments: cash(55_000) }), code('till.return-pending'));
-  server.fault = (r) => (r.query.get('submit') ? { status: 403, body: { code: 'permission.write-document', error: 'x' } } : null);
+  server.fault = (r) => (r.query.get('submit') ? { status: 422, body: { code: 'pos.return.window-over', error: 'x' } } : null);
   await world.advance(400_000);
   server.fault = () => null;
   for (let i = 0; i < 3; i++) await world.advance(16 * 60_000);
@@ -1191,6 +1235,77 @@ test('while a return is undecided nobody on the device can make another one of t
   await second.till.retry(pending.id);
   assert.equal((await second.till.receipt(pending.id)).sync, 'sent');
   assert.equal(server.receipts().length, 2);
+});
+
+for (const [what, no, get] of [['the manager may not any more', { status: 403, body: { code: 'permission.create', error: 'x' } }], ['the shop does not know them', { status: 403, body: { code: 'tenant.not-a-member', error: 'x' } }],
+  ['nothing may be read any more', { status: 403, body: { code: 'permission.create', error: 'x' } }, { status: 403, body: { code: 'permission.read', error: 'x' } }],
+  ['it is refused and hidden', { status: 403, body: { code: 'permission.create', error: 'x' } }, { status: 404, body: { code: 'doc.not-found', error: 'x' } }],
+  ['the key is taken and the receipt hidden', { status: 409, body: { code: 'doc.idempotency.conflict', error: 'x' } }, { status: 404, body: { code: 'doc.not-found', error: 'x' } }],
+  ['another check comes before the look for it', { status: 422, body: { code: 'pos.return.too-many-pieces', error: 'x' } }]]) {
+  test(`a return that was saved unheard is not taken for refused when ${what}`, async () => {
+    for (const how of ['retry', 'background', 'dies']) {
+      const { world, tab, server, device } = await sellingWorld();
+      server.addManager('tam', 'u-tam', 'Tâm');
+      const sold = await tab.till.sell({ lines: latte(2), payments: cash(110_000) });
+      await world.settle();
+      let manager = await tab.signIn('mai');
+      const back = { original: sold.id, lines: [{ row: 'r2', qty: 1 }], payments: cash(55_000) };
+      const isReturn = (r) => r.query.get('submit') === 'true';
+      let sent = false;
+      server.fault = (r) => {
+        if (!isReturn(r)) return sent ? 'down' : null;
+        sent = true;
+        if (how === 'dies') manager.kill();
+        return 'lost';
+      };
+      await Promise.race([assert.rejects(manager.till.giveBack({ ...back, key: 'a' }), code('till.return-pending')), manager.died]);
+      server.fault = (r) => (isReturn(r) ? no : r.path.startsWith('/api/doc/PosSale/') && !r.path.endsWith(sold.id) ? get ?? null : null);
+      if (how === 'dies') manager = await device.open(undefined, manager.session);
+      if (how === 'retry') await manager.till.retry(device.records('outbox')[0].id);
+      else await world.advance(400_000);
+      assert.equal(device.records('outbox').length, get ? 1 : 0, 'found as soon as it can be');
+      if (device.records('outbox').length) {
+        const other = await manager.signIn('tam');
+        await assert.rejects(other.till.giveBack({ ...back, key: 'b' }), code('till.return-pending'));
+        server.fault = () => null;
+        manager = await other.signIn('mai');
+        await world.advance(400_000);
+      }
+      assert.deepEqual([device.records('outbox').length, server.receipts().filter((r) => r.data.kind === 'Return').length], [0, 1], how);
+    }
+  });
+}
+
+test('a return that never arrived is refused for good by the rules, also when it was sent before', async () => {
+  const { world, tab, server, device } = await sellingWorld();
+  const sold = await tab.till.sell(oneLatte());
+  await world.settle();
+  const manager = await tab.signIn('mai');
+  const back = { original: sold.id, lines: [{ row: 'r1', qty: 1 }], payments: cash(55_000), key: 'a' };
+  server.fault = (r) => (r.query.get('submit') ? 'down' : null);
+  await assert.rejects(manager.till.giveBack(back), code('till.return-pending'));
+  server.fault = (r) => (r.query.get('submit') ? { status: 422, body: { code: 'pos.return.window-over', error: 'x' } } : null);
+  await assert.rejects(manager.till.giveBack(back), code('pos.return.window-over'));
+  assert.equal(device.records('outbox').length, 0);
+});
+
+test('a refused return keeps nobody from counting, and is not reported as unsent', async () => {
+  const { world, tab, server, device } = await sellingWorld();
+  server.addManager('tam', 'u-tam', 'Tâm');
+  const sold = await tab.till.sell(oneLatte());
+  await world.settle();
+  const manager = await tab.signIn('mai');
+  server.fault = (r) => (r.query.get('submit') ? 'down' : null);
+  await assert.rejects(manager.till.giveBack({ original: sold.id, lines: [{ row: 'r1', qty: 1 }], payments: cash(55_000) }), code('till.return-pending'));
+  let next = await manager.signIn('an');
+  await assert.rejects(next.till.startCounting(), code('till.outbox-not-empty'));
+  next = await next.signIn('tam');
+  server.fault = (r) => (r.query.get('submit') ? { status: 422, body: { code: 'pos.return.window-over', error: 'x' } } : null);
+  assert.deepEqual(await next.till.sendFor('u-mai'), { sent: 0, left: 0 });
+  assert.equal(device.records('outbox').length, 1, 'its manager can still see why');
+  next = await next.signIn('an');
+  await next.till.startCounting();
+  assert.equal(next.till.state.phase, 'counting');
 });
 
 test('two tabs that give back the same receipt at one moment make one return', async () => {
@@ -1252,6 +1367,20 @@ test('a wrong clock charges the right price, and somebody is told', async () => 
   await world.advance(4.5 * 3600_000);       // 14:30
   assert.equal(tab.till.price(BREAD).total, 7_500);
   assert.equal(tab.till.state.clockAhead, null);
+});
+
+test('a clock that was set back without a connection is remembered over a reload', async () => {
+  const { world, tab, server, device } = await sellingWorld();
+  server.fault = () => 'down';
+  device.skew = -3 * 3600_000;
+  await world.advance(6_000);
+  const next = await tab.reload();
+  const { time } = await next.till.sell(oneLatte());
+  assert.match(time, /^2026-12-25T10:0/);
+  assert.equal(JSON.parse(device.records('outbox')[0].body).clock_offset, -3 * 3600);
+  server.fault = () => null;
+  await world.advance(120_000);
+  assert.equal(next.till.state.clockAhead, -3 * 3600);
 });
 
 test('the price that was told holds when the clock is measured before the customer has paid', async () => {
