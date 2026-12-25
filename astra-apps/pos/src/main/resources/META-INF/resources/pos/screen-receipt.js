@@ -1,6 +1,6 @@
 // One receipt: right after a sale with the change in large figures, later to look at it, print it again or take goods back.
 
-import { button, fill, h, icon, money, note, spinner } from './ui.js';
+import { announce, button, fill, h, icon, money, note, spinner } from './ui.js';
 import { printPaper, receiptPaper, ticketPaper } from './print.js';
 
 /** Where a receipt is on its way to the server, with a picture and a word. */
@@ -11,22 +11,61 @@ export function syncTag({ t }, r) {
 
 export function receiptScreen(app, { param: id }) {
   const { t, till } = app;
-  const fresh = app.justSold === id;
+  let fresh = app.justSold === id;
   let receipt = app.receipts.get(id) ?? null;
+  let refused = null;   // why the server did not take a return; it is not on the device any more
   const root = h('div', { class: 'receipt-page' });
   const next = button(t.newSale, { kind: 'primary big', iconName: 'plus', 'data-focus': 'new', onclick: () => app.go('', { replace: true }) });
 
   async function load() {
     try {
+      const wasUnsure = unsure();
       receipt = await till.receipt(id);
       app.receipts.set(id, receipt);
+      const settled = wasUnsure && !unsure();
+      if (settled) fresh = true;   // the money is due only now, also when the page was opened again in between
       show();
+      if (settled) announce(`${t.returned}. ${t.refund}: ${money(receipt.total)}`);
     } catch (error) {
+      if (unsure() && error?.code === 'till.receipt-unknown') { refused ??= app.message(error); show(); }
       if (!receipt) fill(root, h('div', { class: 'page narrow' }, h('h1', { tabindex: '-1' }, t.receiptMissing), note('bad', app.message(error)), button(t.tryAgain, { onclick: load }), button(t.back, { onclick: () => app.go('receipts') })));
     }
   }
 
+  /** A return that the server may or may not have: until that is known, no money leaves the drawer. */
+  const unsure = () => receipt?.kind === 'Return' && receipt.sync !== 'sent';
+
+  function showUnsure() {
+    const r = receipt;
+    const transferred = r.payments.some((p) => p.method === 'VietQR');
+    const text = refused || r.sync === 'attention' ? (transferred ? t.returnRefusedTransfer : t.returnRefusedText) : (transferred ? t.returnHoldTransfer : t.returnHold);
+    fill(root,
+      h('section', { class: 'receipt-main' },
+        h('h1', { tabindex: '-1' }, refused || r.sync === 'attention' ? t.returnRefused : t.returnUnsure),
+        note('bad', h('strong', null, text)),
+        refused ? h('p', null, refused) : r.error ? h('p', null, app.message(r.error)) : null,
+        h('div', { class: 'tags' }, h('span', { class: 'tag' }, r.printedNumber), h('span', { class: 'tag' }, icon('returned'), t.kindReturn), refused ? null : syncTag(app, r)),
+        refused ? button(t.back, { kind: 'primary big', 'data-focus': 'leave', onclick: () => app.go('receipts', { replace: true }) })
+          : r.sync === 'blocked' ? button(t.goStatus, { kind: 'primary big', 'data-focus': 'go-status', onclick: () => app.go('status') })
+            : [button(t.returnCheck, { kind: 'primary big', 'data-focus': 'check', disabled: !app.state.online, onclick: check }), app.state.online ? null : h('p', { class: 'hint' }, t.returnCheckOffline)]));
+  }
+
+  /** Goes on with the same return, never with a second one. */
+  const check = () => app.run('check-return', async () => {
+    try {
+      await (app.returns.get(id) ?? (() => till.retry(id)))();
+    } catch (error) {
+      if (error?.code !== 'till.return-pending') {
+        if (await till.receipt(id).then(() => false, (e) => e?.code === 'till.receipt-unknown')) refused = app.message(error);
+        else throw error;
+      }
+    }
+    if (refused) show();
+    else await load();
+  });
+
   function show() {
+    if (unsure()) { showUnsure(); return; }
     const r = receipt;
     const change = r.payments.reduce((sum, p) => sum + (p.change ?? 0), 0);
     const isReturn = r.kind === 'Return';
@@ -63,9 +102,9 @@ export function receiptScreen(app, { param: id }) {
   return {
     title: receipt ? t.receiptTitle(receipt.printedNumber) : t.receipts,
     element: root,
-    focus: fresh ? next : null,
+    focus: fresh && !unsure() ? next : null,
     // The mark "waiting" must go away as soon as the server has the sale.
-    update: () => { if (receipt && receipt.sync !== 'sent') load(); else if (receipt && !fresh) show(); },
+    update: () => { if (refused) return; if (unsure()) show(); if (receipt && receipt.sync !== 'sent') load(); else if (receipt && !fresh) show(); },
     back: () => app.go(fresh ? '' : 'receipts'),
     leave: () => { if (fresh) app.justSold = null; },
   };

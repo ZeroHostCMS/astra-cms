@@ -10,6 +10,7 @@ const MESSAGES = {
   'till.offline': ['Đang mất mạng. Hãy thử lại khi có mạng.', 'There is no connection. Try again when it is back.'],
   'till.outbox-not-empty': ['Còn phiếu chưa gửi. Hãy gửi hết trước khi đếm tiền.', 'Some receipts have not been sent. Send them before you count.'],
   'till.storage-failed': ['Không lưu được phiếu trên máy này. Phiếu chưa được ghi; hãy thử lại.', 'The receipt could not be stored on this device. Nothing was sold; try again.'],
+  'till.return-pending': ['mất kết nối nên chưa biết phiếu trả hàng đã được lưu hay chưa', 'the connection broke, and it is not known yet whether the return was saved'],
   'till.wrong-phase': ['Không làm được việc này lúc này.', 'This is not possible now.'],
   'pos.shift.difference-too-large': ['Tiền đếm được không khớp; hãy đếm lại hoặc nhờ quản lý cửa hàng đóng ca.', 'The counted cash does not match; count it again, or ask a store manager to close the shift.'],
   'pos.shift.counted-too-often': ['Tiền của ca này đã được đếm 2 lần; hãy nhờ quản lý cửa hàng.', 'The cash was already counted twice; ask a store manager.'],
@@ -156,14 +157,24 @@ export class FakeTill extends EventTarget {
   }
 
   async giveBack({ key, original, lines, payments }) {
-    if (this.#sold.has(key)) return this.receipt(this.#sold.get(key));
+    if (this.#sold.has(key)) {
+      if (!this.state.online) throw this.error('till.return-pending');
+      await this.sync();
+      return this.receipt(this.#sold.get(key));
+    }
     const preview = await this.previewReturn({ original, lines });
-    const receipt = { ...preview, printedNumber: this.nextNumber(), sync: 'sent', payments: payments.map((p) => ({ ...p, change: 0 })) };
+    const breaks = this.#options.fail?.method === 'giveBack';
+    if (breaks) this.#options.fail = null;
+    const receipt = { ...preview, printedNumber: this.nextNumber(), sync: breaks ? 'waiting' : 'sent', payments: payments.map((p) => ({ ...p, change: 0 })) };
     this.#counter++;
     for (const { row, qty } of lines) this.#returned.set(original + row, (this.#returned.get(original + row) ?? 0) + qty);
     this.#receipts.unshift(receipt);
     this.#sold.set(key, receipt.id);
-    this.set({});
+    this.#countOutbox();
+    if (breaks) {
+      this.set({ online: false });
+      throw this.error('till.return-pending');
+    }
     return receipt;
   }
 

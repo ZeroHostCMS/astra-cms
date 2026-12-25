@@ -33,6 +33,7 @@ const app = {
   justSold: null,       // the receipt whose change is still to be given
   closed: null,         // the result of the shift that was just closed
   receipts: new Map(),  // seen in this window, so that a receipt opens at once
+  returns: new Map(),   // id of a return that nobody is sure of -> how to go on with that one
   saveDraft: () => true,
 
   get state() { return this.till.state; },
@@ -254,7 +255,8 @@ let bannerKey = '';
 
 function changed() {
   const { state } = app;
-  if (state.book?.currency !== before?.book?.currency) setFormat(app.language, state.book?.currency);
+  // Also at the start: a till without a price book still writes amounts and times in the chosen language.
+  if (!before || state.book?.currency !== before.book?.currency) setFormat(app.language, state.book?.currency);
   if (state.shift?.mine) app.closed = null;
   if (state.user?.tenant && app.draft.tenant && app.draft.tenant !== state.user.tenant) app.clearDraft();
   if (restored && state.phase === 'selling' && app.sellsHere) {
