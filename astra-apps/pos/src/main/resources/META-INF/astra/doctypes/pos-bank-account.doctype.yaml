@@ -5,6 +5,7 @@ naming: { field: account_id }     # "all-stores", or "store-" and the store's co
 
 # Where the money of VietQR payments goes. A till uses the active account of its store, and without one the active account
 # of all stores. Whoever can change this can redirect the customers' money: a store manager may not.
+# This is the account in use; PosBankAccountChange has what it was before and who changed it.
 fields:
   - { name: account_id,     type: Data,  read-only: true, label: Account ID }
   - { name: store,          type: Link,  options: Store, in-list: true, projected: true, label: Only for store }   # empty: for every store
@@ -12,7 +13,6 @@ fields:
   - { name: account_number, type: Data,  required: true, in-list: true, label: Account number }
   - { name: holder,         type: Data,  required: true, in-list: true, label: Account holder }
   - { name: active,         type: Check, default: true, in-list: true, projected: true, label: Active }
-  - { name: changes,        type: Table, options: PosBankAccountChange, read-only: true, label: Who changed it }
 
 permissions:
   - { role: admin,         read: true, create: true, write: true }
@@ -30,4 +30,3 @@ translations:
       account_number: Số tài khoản
       holder: Chủ tài khoản
       active: Đang dùng
-      changes: Ai đã thay đổi

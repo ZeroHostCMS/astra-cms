@@ -1,20 +1,29 @@
 name: PosBankAccountChange
 module: pos
-kind: child
+kind: transaction
 
-# The account as it was after one change.
+# A PosBankAccount as it was after one change, and who made it. Written by the server when the account is saved; nobody can
+# write, change or remove one. Cashiers may not read it: they need the account in use, not who changed it before.
+# No field is read-only: PosBankAccountChangeHook says why.
 fields:
-  - { name: changed_at,     type: Datetime, read-only: true, label: Changed at }
-  - { name: changed_by,     type: Data,     read-only: true, label: Changed by }
-  - { name: bank_bin,       type: Data,     read-only: true, label: Bank number (BIN) }
-  - { name: account_number, type: Data,     read-only: true, label: Account number }
-  - { name: holder,         type: Data,     read-only: true, label: Account holder }
-  - { name: active,         type: Check,    read-only: true, label: Active }
+  - { name: account,        type: Data,     required: true, in-list: true, projected: true, label: Account ID }   # the name of the PosBankAccount
+  - { name: changed_at,     type: Datetime, required: true, in-list: true, label: Changed at }
+  - { name: changed_by,     type: Data,     required: true, in-list: true, projected: true, label: Changed by }
+  - { name: bank_bin,       type: Data,     required: true, in-list: true, label: Bank number (BIN) }
+  - { name: account_number, type: Data,     required: true, in-list: true, label: Account number }
+  - { name: holder,         type: Data,     required: true, in-list: true, label: Account holder }
+  - { name: active,         type: Check,    in-list: true, label: Active }
+
+permissions:
+  - { role: admin,         read: true }
+  - { role: accountant,    read: true }
+  - { role: store-manager, read: true }
 
 translations:
   vi:
-    label: Lần thay đổi tài khoản
+    label: Lần thay đổi tài khoản VietQR
     fields:
+      account: Mã tài khoản
       changed_at: Thay đổi lúc
       changed_by: Người thay đổi
       bank_bin: Mã ngân hàng (BIN)

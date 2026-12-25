@@ -55,6 +55,10 @@ public class PosSaleHook implements DocLifecycleHook {
 
     @Override
     public void beforeSave(Document sale) {
+        // Whose receipt it is was decided by its kind when it was created.
+        if (sale.name() != null && !Objects.equals(sale.getString("kind"), docs.get(Pos.SALE, sale.name()).orElseThrow().getString("kind"))) {
+            throw DocValidationException.of("pos.sale.kind-fixed", "field", "kind");
+        }
         Document shift = openShift(sale);
         // A sale is its cashier's, whoever sends it: they find it among their own, and a repeat from their device gets its answer.
         if (sale.name() == null && !isReturn(sale)) sale.owner(shift.owner());
@@ -77,6 +81,7 @@ public class PosSaleHook implements DocLifecycleHook {
         requireStillDraft(sale);
         Document shift = openShift(sale);
         SaleForm.check(sale, shift, seenBy(sale, shift));
+        nameSubmitter(sale, shift);
         if (isReturn(sale)) {
             Returns.Filled filled = returns.fill(sale, true);
             SaleForm.requirePaid(sale);
@@ -125,7 +130,8 @@ public class PosSaleHook implements DocLifecycleHook {
 
     /**
      * The shift, which must be open. A cashier sells only in a shift they opened, and is not told whether another one
-     * exists. A manager can send the sales of a cashier who does not come back, and the sale then names both. A return is made by a manager in whatever shift is open at the till, because its cash drawer pays for it.
+     * exists. A manager can send the sales of a cashier who does not come back, and the sale then names both. A return is
+     * made by a manager in whatever shift is open at the till, because its cash drawer pays for it.
      * Only a sale that says it is late may name a shift that was closed.
      */
     private Document openShift(Document sale) {
@@ -140,11 +146,17 @@ public class PosSaleHook implements DocLifecycleHook {
         return shift;
     }
 
+    /** Names who submits, unless they wrote it. Comes before {@link #stamp}, which takes a submitter for the sender if there is none. */
+    private void nameSubmitter(Document sale, Document shift) {
+        String writer = Pos.blank(sale.get("sent_by")) ? shift.owner() : sale.getString("sent_by");
+        if (caller.userId() != null && !caller.userId().equals(writer)) sale.set("submitted_by", caller.userId());
+    }
+
     /** What the server knows better than the device: where and on which business day it was sold, and when it arrived. */
     private void stamp(Document sale, Document shift) {
         for (String field : List.of("cashier", "register", "store", "business_date")) sale.set(field, shift.getString(field));
-        // Never taken back: a cashier who submits what a manager wrote does not make it their own.
-        if (caller.userId() != null && !caller.userId().equals(shift.owner())) sale.set("sent_by", caller.userId());
+        // The first one stays: whoever submits what somebody else wrote does not make it their own.
+        if (Pos.blank(sale.get("sent_by")) && caller.userId() != null && !caller.userId().equals(shift.owner())) sale.set("sent_by", caller.userId());
         if (Pos.blank(sale.get("received_at"))) {
             ZonedDateTime now = clock.now().truncatedTo(ChronoUnit.SECONDS);
             sale.set("received_at", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(now));

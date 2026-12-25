@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.astra.doctype.stock.StockLedgerStore;
 import io.astra.doctype.store.DocumentStore;
+import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.tenant.TenantContext;
 import io.astra.spi.time.BusinessClock;
 import io.quarkus.security.runtime.QuarkusPrincipal;
@@ -27,6 +28,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
@@ -36,11 +38,11 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
-import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** What a till asks of the server in a day, over HTTP only and in the order it asks, as a cashier and as a store manager. */
@@ -51,6 +53,8 @@ class PosTillApiTest {
     private static final String BINH = "u-binh";
     private static final String MANAGER = "u-manager";
     private static final String BOOKS = "u-books";
+
+    private static final String CHANGES = "PosBankAccountChange?account=all-stores";
 
     @Inject DocumentStore store;
     @Inject StockLedgerStore stock;
@@ -252,6 +256,7 @@ class PosTillApiTest {
                 .body("data.total", equalTo(10_000)).body("data.lines[0].restock", equalTo(false));
         put(t, "PosSale/" + look.get("receipt_id"), Map.of("lines", List.of(Map.of("item", "WATER", "original_line", water, "quantity", 2)))).statusCode(422)
                 .body("details.code", contains("pos.return.too-many-pieces"));
+        put(t, "PosSale/" + look.get("receipt_id"), Map.of("kind", "Sale")).statusCode(422).body("details.code", contains("pos.sale.kind-fixed"));
         Map<String, Object> given = back(receipt(shift, 3), (String) first.get("receipt_id"), water, 1);
         send(t, given).statusCode(422).body("details.code", contains("pos.payment.total-differs"));
         given.put("payments", List.of(Map.of("method", "Cash", "amount", 10_000)));
@@ -312,11 +317,11 @@ class PosTillApiTest {
         Map<String, Object> own = sale(opened(t, "K2", "till-2"), 1, book, CASH);
         send(t, own).statusCode(201).body("owner", equalTo(MANAGER)).body("data.cashier", equalTo(MANAGER)).body("data.sent_by", nullValue());
 
-        // A draft that a manager wrote stays marked when the cashier submits it
+        // A draft that a manager wrote stays theirs when somebody else submits it
         Map<String, Object> draft = sale(shift, 3, book, CASH);
         post(t, "PosSale", draft).statusCode(201).body("data.sent_by", equalTo(MANAGER));
         signIn(t, AN, "cashier");
-        in(t).post(url + draft.get("receipt_id") + "/submit").then().statusCode(200).body("data.sent_by", equalTo(MANAGER));
+        in(t).post(url + draft.get("receipt_id") + "/submit").then().statusCode(200).body("data.sent_by", equalTo(MANAGER)).body("data.submitted_by", equalTo(AN));
 
         // The cashier's own device comes back and sends the same
         send(t, open).statusCode(200).header("Idempotent-Replay", equalTo("true"));
@@ -329,6 +334,10 @@ class PosTillApiTest {
         put(t, "PosShift/" + shift.path("name"), Map.of("counted_cash", 740_000)).statusCode(200).body("data.counted_by", equalTo(MANAGER)).body("data.first_counted_by", equalTo(AN))
                 .body("data.first_count", equalTo(700_000));
         put(t, "PosShift/" + shift.path("name"), Map.of("counted_cash", 740_000)).statusCode(200).body("data.counts", equalTo(2));   // the same count
+        signIn(t, "u-manager-2", "store-manager");
+        put(t, "PosShift/" + shift.path("name"), Map.of("counted_cash", 740_000)).statusCode(200).body("data.counts", equalTo(3)).body("data.counted_by", equalTo("u-manager-2"))
+                .body("data.first_counted_by", equalTo(AN));   // the same amount, counted by somebody else
+        signIn(t, MANAGER, "store-manager");
         in(t).post("/api/doc/PosShift/" + shift.path("name") + "/submit").then().statusCode(200).body("data.sales_count", equalTo(3)).body("data.cash_difference", equalTo(0));
         Map<String, Object> last = sale(shift, 4, book, CASH);
         send(t, last).statusCode(422).body("details.code", contains("pos.shift.closed"));
@@ -337,6 +346,62 @@ class PosTillApiTest {
         send(t, late(sale(shift, 5, book, CASH))).statusCode(422).body("details.code", contains("pos.sale.not-your-shift"));
         get(t, "PosSale").statusCode(200).body("$", empty());
         assertEquals("95", TenantContext.call(t, () -> stock.balance("WATER", "W1").qty().stripTrailingZeros().toPlainString()));   // five sales of one bottle each
+    }
+
+    @Test
+    @TestSecurity(user = MANAGER, roles = "/tenants/till-drafts/store-manager")
+    void aReceiptNamesWhoWroteItAndADraftWithMoneyIsCounted() {
+        String t = "till-drafts";
+        cafe(t);
+        TenantContext.run(t, () -> store.update("PosRegister", "K1", Map.of("device", "till-1")));
+        String book = book(t);
+        signIn(t, AN, "cashier");
+        Response shift = opened(t, "K1", "till-1");
+        Map<String, Object> theirs = sale(shift, 1, book, CASH);
+        post(t, "PosSale", theirs).statusCode(201).body("data.sent_by", nullValue());
+
+        signIn(t, "u-manager-2", "store-manager");
+        in(t).post("/api/doc/PosSale/" + theirs.get("receipt_id") + "/submit").then().statusCode(200).body("data.sent_by", equalTo("u-manager-2")).body("data.submitted_by", equalTo("u-manager-2"));
+        signIn(t, MANAGER, "store-manager");
+        Map<String, Object> written = sale(shift, 2, book, CASH);
+        post(t, "PosSale", written).statusCode(201).body("data.sent_by", equalTo(MANAGER));
+        signIn(t, "u-manager-2", "store-manager");
+        in(t).post("/api/doc/PosSale/" + written.get("receipt_id") + "/submit").then().statusCode(200).body("data.sent_by", equalTo(MANAGER)).body("data.submitted_by", equalTo("u-manager-2"));
+        Map<String, Object> alone = sale(shift, 3, book, CASH);
+        send(t, alone).statusCode(201).body("data.sent_by", equalTo("u-manager-2")).body("data.submitted_by", nullValue());
+        String water = get(t, "PosSale/" + theirs.get("receipt_id")).extract().path("data.lines[1].row_id");
+
+        // Two returns that nobody submitted, of which one says that money was given back; and a sale of a kind that the tenant added
+        post(t, "PosSale", back(receipt(shift, 4), (String) theirs.get("receipt_id"), water, 1)).statusCode(201);
+        Map<String, Object> paid = back(receipt(shift, 5), (String) theirs.get("receipt_id"), water, 1);
+        paid.put("payments", List.of(Map.of("method", "Cash", "amount", 10_000)));
+        post(t, "PosSale", paid).statusCode(201);
+        signIn(t, "u-admin", "admin");
+        given().header("X-Astra-Tenant", t).contentType("text/plain").body("fields: { modify: [ { name: kind, options: [Sale, Return, Staff] } ] }").put("/api/overlay/PosSale").then().statusCode(200);
+        signIn(t, "u-manager-2", "store-manager");
+        Map<String, Object> staff = sale(shift, 6, book, CASH);
+        staff.putAll(Map.of("kind", "Staff", "payments", List.of()));
+        post(t, "PosSale", staff).statusCode(201);
+        put(t, "PosShift/" + shift.path("name"), Map.of("counted_cash", 860_000)).statusCode(200);
+        in(t).post("/api/doc/PosShift/" + shift.path("name") + "/submit").then().statusCode(200).body("data.drafts", equalTo(2)).body("data.needs_review", equalTo(true))
+                .body("data.cash_difference", equalTo(0));
+    }
+
+    @Test
+    void withoutARequestOnlyTheCashierOfTheShiftSells() {
+        String t = "till-job";
+        cafe(t);
+        TenantContext.run(t, () -> {
+            store.update("PosRegister", "K1", Map.of("device", "till-1"));
+            String shift = store.insert("PosShift", Map.of("register", "K1", "device", "till-1", "opening_cash", 0), AN).name();
+            Map<String, Object> r = new LinkedHashMap<>(Map.of("receipt_id", id(), "shift", shift, "device_time", clock.now().toOffsetDateTime().toString(), "clock_offset", 0,
+                    "receipt_number", "K1-" + clock.today().format(DateTimeFormatter.ofPattern("yyMMdd")) + "-0001", "total", 10_000,
+                    "lines", List.of(Map.of("item", "WATER", "quantity", 1, "unit_price", 10_000, "discount", 0, "net", 10_000, "tax_rate", 8, "tax", 741)),
+                    "payments", List.of(Map.of("method", "Cash", "amount", 10_000))));
+            DocValidationException refused = assertThrows(DocValidationException.class, () -> store.insert("PosSale", r, MANAGER));
+            assertEquals("pos.sale.not-your-shift", refused.messages().getFirst().code());
+            assertEquals(AN, store.insert("PosSale", r, AN).owner());
+        });
     }
 
     // --- The bank account ---
@@ -353,30 +418,61 @@ class PosTillApiTest {
             bad.put(c[0], c[1]);
             post(t, "PosBankAccount", bad).statusCode(422).body("details.code", contains(c[2])).body("details.field", contains(c[0]));
         }
-        post(t, "PosBankAccount", good).statusCode(201).body("data.active", equalTo(true)).body("data.changes", hasSize(1)).body("data.changes[0].changed_by", equalTo(BOOKS));
+        post(t, "PosBankAccount", good).statusCode(201).body("data.active", equalTo(true));
         post(t, "PosBankAccount", good).statusCode(422).body("details.code", contains("doc.already-exists"));
         Map<String, Object> ofStore = new HashMap<>(good);
         ofStore.put("store", "S1");
         post(t, "PosBankAccount", ofStore).statusCode(201).body("name", equalTo("store-S1"));
         put(t, "PosBankAccount/all-stores", Map.of("store", "S1")).statusCode(422).body("details.code", contains("pos.bank.store-fixed"));
-        put(t, "PosBankAccount/all-stores", Map.of("holder", "CAFE")).statusCode(200).body("data.changes", hasSize(1));   // nothing changed
+        put(t, "PosBankAccount/all-stores", Map.of("holder", "CAFE")).statusCode(200);   // nothing changed
+        put(t, "PosBankAccount/all-stores", Map.of("account_number", "9 9")).statusCode(422);   // refused, so there is nothing to remember
 
         signIn(t, "u-admin", "admin");
-        put(t, "PosBankAccount/all-stores", Map.of("account_number", "9999")).statusCode(200).body("data.changes.changed_by", contains(BOOKS, "u-admin"))
-                .body("data.changes.account_number", contains("0011001100", "9999")).body("data.changes[1].changed_at", notNullValue());
-        assertEquals(422, put(t, "PosBankAccount/all-stores", Map.of("changes", List.of())).extract().statusCode());
+        put(t, "PosBankAccount/all-stores", Map.of("account_number", "9999")).statusCode(200);
+        String change = get(t, CHANGES).statusCode(200).body("data.changed_by", contains("u-admin", BOOKS)).body("data.account_number", contains("9999", "0011001100"))
+                .body("data.active", contains(true, true)).body("[0].data.changed_at", notNullValue()).extract().path("[1].name");
+
+        // Nobody writes, changes or removes a change
+        Map<String, Object> made = new HashMap<>(good);
+        made.putAll(Map.of("account", "all-stores", "changed_by", BOOKS, "changed_at", "2026-01-01T00:00:00Z", "active", true));
+        String one = "PosBankAccountChange/" + change;
+        for (String role : List.of("admin", "accountant", "store-manager")) {
+            signIn(t, "u-" + role, role);
+            get(t, one).statusCode(200);
+            post(t, "PosBankAccountChange", made).statusCode(403);
+            put(t, one, Map.of("changed_by", "nobody")).statusCode(403);
+            assertEquals(405, in(t).delete("/api/doc/" + one).statusCode());
+            for (String step : List.of("submit", "cancel", "amend")) assertTrue(Set.of(403, 422).contains(in(t).post("/api/doc/" + one + "/" + step).statusCode()));
+        }
+        TenantContext.run(t, () -> {   // nor does other code of the server
+            assertThrows(DocValidationException.class, () -> store.insert("PosBankAccountChange", made, "job"));
+            assertThrows(DocValidationException.class, () -> store.update("PosBankAccountChange", change, Map.of("changed_by", "nobody")));
+            for (String field : List.of("account", "changed_at", "changed_by", "bank_bin", "account_number", "holder", "active")) {
+                assertThrows(DocValidationException.class, () -> store.updateSystemFields("PosBankAccountChange", change, 1, Map.of(field, "1")));
+            }
+        });
+        get(t, CHANGES).body("size()", equalTo(2)).body("[1].data.changed_by", equalTo(BOOKS));
+
+        // However often it was changed, it can be corrected and switched off
+        TenantContext.run(t, () -> { for (int i = 0; i < 501; i++) store.update("PosBankAccount", "all-stores", Map.of("holder", "CAFE " + i)); });
+        signIn(t, "u-admin", "admin");
+        put(t, "PosBankAccount/all-stores", Map.of("account_number", "0011001100", "active", false)).statusCode(200).body("data.active", equalTo(false));
+        assertEquals(504, TenantContext.call(t, () -> store.find("PosBankAccountChange", Map.of("account", "all-stores"), 1_000).size()));
 
         for (String role : List.of("store-manager", "cashier")) {
             signIn(t, "u-" + role, role);
-            get(t, "PosBankAccount/all-stores").statusCode(200);
+            get(t, "PosBankAccount/all-stores").statusCode(200).body("data.keySet()", containsInAnyOrder("account_id", "bank_bin", "account_number", "holder", "active"));
             post(t, "PosBankAccount", good).statusCode(403);
             put(t, "PosBankAccount/all-stores", Map.of("account_number", "1")).statusCode(403);
         }
+        get(t, CHANGES).statusCode(403);   // the cashier
+        get(t, one).statusCode(403);
         signIn(t, "u-bot", "release-bot");
         get(t, "PosBankAccount").statusCode(403);
         get(t, "PosBankAccount/all-stores").statusCode(403);
+        get(t, CHANGES).statusCode(403);
         post(t, "PosBankAccount", good).statusCode(403);
         in(t).header("Accept", "application/json, text/event-stream").body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_doctypes\",\"arguments\":{}}}")
-                .post("/mcp").then().statusCode(200).body("result.structuredContent.items.name", not(hasItem("PosBankAccount")));
+                .post("/mcp").then().statusCode(200).body("result.structuredContent.items.name", not(hasItem("PosBankAccount"))).body("result.structuredContent.items.name", not(hasItem("PosBankAccountChange")));
     }
 }

@@ -422,7 +422,9 @@ class PosSaleTest {
                 .body("data.register", equalTo("K1")).body("data.store", equalTo("S1")).body("data.time_differs", equalTo(false))
                 .body("data.payments[0].change", equalTo(100_000)).body("data.payments[0].confirmed_by", nullValue())
                 .body("data.payments[1].confirmed_by", equalTo(AN)).body("data.payments[1].change", nullValue());
-        for (String secret : List.of("MILK", "COFFEE", "SUGAR\"", "152", "stock", "cost", "PosSaleCost")) assertFalse(answer.asString().contains(secret), secret + " in " + answer.asString());
+        // Random ids and times can have any digits in them
+        String told = answer.asString().replaceAll("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\\d{4}-\\d\\d-\\d\\dT[0-9:.]+", "");
+        for (String secret : List.of("MILK", "COFFEE", "SUGAR\"", "152", "stock", "cost", "PosSaleCost")) assertFalse(told.contains(secret), secret + " in " + told);
 
         Document cost = cost("sale-sale", sale);
         // 0.054 kg of coffee at 250000, 0.6 l of milk at 30000, a bottle out of 100 worth 433333

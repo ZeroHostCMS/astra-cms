@@ -17,11 +17,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
  * Where the money of VietQR payments goes. Whoever changes this can take the customers' money, so every state it was
- * ever in stays on the document with who saved it and when, and nothing can be taken off that list.
+ * ever in is kept beside it as a {@link PosBankAccountChangeHook PosBankAccountChange}, with who saved it and when.
  */
 @ApplicationScoped
 public class PosBankAccountHook implements DocLifecycleHook {
@@ -63,20 +64,17 @@ public class PosBankAccountHook implements DocLifecycleHook {
         if (!Pos.blank(account.get(field)) && !pattern.matcher(account.getString(field)).matches()) errors.add(Message.of(code, "field", field));
     }
 
-    /** Adds a row to the changes when something differs from the last one. */
+    /** Writes down what the account becomes, when that differs from what is stored. */
     private void remember(Document account) {
-        List<Map<String, Object>> changes = new ArrayList<>();
-        for (Document.Row row : account.rows("changes")) changes.add(new LinkedHashMap<>(row.data()));
-        Map<String, Object> last = changes.isEmpty() ? Map.of() : changes.getLast();
-        if (!changes.isEmpty() && WATCHED.stream().allMatch(f -> Objects.equals(text(last.get(f)), text(account.get(f))))) return;
+        Optional<Document> stored = account.name() == null ? Optional.empty() : docs.get(DOCTYPE, account.name());
+        if (stored.filter(s -> WATCHED.stream().allMatch(f -> Objects.equals(text(s.get(f)), text(account.get(f))))).isPresent()) return;
+        String user = caller.userId() == null ? account.owner() : caller.userId();
         Map<String, Object> change = new LinkedHashMap<>();
+        change.put("account", account.getString("account_id"));
         for (String field : WATCHED) change.put(field, account.get(field));
-        change.put("changed_by", caller.userId() == null ? account.owner() : caller.userId());
+        change.put("changed_by", user);
         change.put("changed_at", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(clock.now().truncatedTo(ChronoUnit.SECONDS)));
-        changes.add(change);
-        // A full list would have to lose its oldest rows, and then a hundred small changes would hide a large one.
-        if (changes.size() > Pos.MAX_ROWS) throw DocValidationException.of("pos.bank.too-many-changes", "max", Pos.MAX_ROWS);
-        account.set("changes", changes);
+        PosBankAccountChangeHook.record(docs, change, user);
     }
 
     private static String text(Object value) { return value == null ? "" : value.toString(); }

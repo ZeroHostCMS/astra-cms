@@ -39,12 +39,11 @@ class ShiftPosting {
     /** Closes the books of a shift whose cash was counted, and fills in what they say. */
     void close(Document shift, boolean mayAcceptAnyDifference) {
         Document accounts = accounts();
-        // Of the drafts only sales: the draft of a return shows a manager what would be given back, and no money moved.
         // At one moment: the receipts and what they cost belong together. One more than allowed tells a list that was cut off.
         List<List<Document>> read = docs.findTogether(List.of(
                 new Selection(Pos.SALE, Map.of("shift", shift.name(), "docstatus", "1"), List.of("kind", "total", "tax", "payments"), Pos.MOST_RECEIPTS + 1),
                 new Selection(Pos.COST, Map.of("shift", shift.name()), List.of("stock_check", "value", "account"), Pos.MOST_RECEIPTS + 1),
-                new Selection(Pos.SALE, Map.of("shift", shift.name(), "docstatus", "0", "kind", "Sale"), List.of(), Pos.MOST_RECEIPTS)));
+                new Selection(Pos.SALE, Map.of("shift", shift.name(), "docstatus", "0"), List.of("kind", "payments"), Pos.MOST_RECEIPTS)));
         List<Document> receipts = read.get(0);
         List<Document> costs = read.get(1);
         if (receipts.size() > Pos.MOST_RECEIPTS || costs.size() > Pos.MOST_RECEIPTS) {
@@ -65,7 +64,8 @@ class ShiftPosting {
             throw DocValidationException.of("pos.shift.difference-too-large");   // not by how much, or counting again would be guessing
         }
         long open = costs.stream().filter(c -> !"Complete".equals(c.getString("stock_check"))).count();
-        int drafts = read.get(2).size();
+        // A return without payments only shows a manager what would be given back. With them, money may have left the drawer.
+        long drafts = read.get(2).stream().filter(d -> !PosSaleHook.isReturn(d) || !d.rows("payments").isEmpty()).count();
         shift.set("expected_cash", expected).set("cash_difference", difference)
                 .set("sales_count", totals.sales()).set("sales_total", totals.salesTotal())
                 .set("returns_count", totals.returns()).set("returns_total", totals.returnsTotal())
