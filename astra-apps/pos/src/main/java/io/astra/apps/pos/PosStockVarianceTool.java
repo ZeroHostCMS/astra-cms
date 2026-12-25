@@ -30,6 +30,9 @@ import java.util.TreeMap;
 /**
  * MCP tool: what stock counts found against what the stock ledger expected, and the documents that moved those items
  * since they were counted before. The sales say what they took themselves: a recipe may have changed since.
+ *
+ * <p>It needs recipes and stock documents, which the role {@code release-bot} may not read, so it is for people who ask
+ * with their own account.
  */
 @ApplicationScoped
 public class PosStockVarianceTool implements McpTool {
@@ -57,7 +60,7 @@ public class PosStockVarianceTool implements McpTool {
         return "Expected against counted stock, for one StockCount or for all counts of a warehouse in a period, with what lies behind each difference: how much sales took of the item since "
                 + "it was last counted, by the thing sold, with its recipe and receipts; goods received, issued (waste, staff meals) or transferred; stock documents never submitted; and "
                 + "sales whose ingredients were not taken from stock because a recipe is missing or the ledger refused. Differences are in stock units, below zero when goods are missing. "
-                + "The tool states facts and no causes: say what is a guess of yours, and do not accuse anybody. At most " + MOST_DAYS + " days.";
+                + "The tool states facts and no causes: say what is a guess of yours, and do not accuse anybody. At most " + MOST_DAYS + " days. Needs an account that may read recipes and stock documents; an agent's own account may not.";
     }
 
     @Override public Map<String, Object> inputSchema() {

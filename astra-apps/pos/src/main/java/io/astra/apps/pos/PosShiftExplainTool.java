@@ -6,6 +6,7 @@ import io.astra.spi.doc.DocumentService;
 import io.astra.spi.doc.DocumentService.Selection;
 import io.astra.spi.i18n.InvalidArgumentException;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.security.Caller;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -14,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -32,6 +34,7 @@ public class PosShiftExplainTool implements McpTool {
     private static final int MOST_REVIEWS = 10;
 
     @Inject DocumentService docs;
+    @Inject Caller caller;
 
     @Override public String name() { return "pos_shift_explain"; }
 
@@ -81,7 +84,9 @@ public class PosShiftExplainTool implements McpTool {
         out.put("wrong_device_clocks", listed(receipts, r -> Pos.yes(r.get("time_differs")),
                 r -> with(receipt(r, false), "received_at", r.getString("received_at"), "device_clock_ahead_seconds", r.get("clock_offset"))));
         out.put("never_submitted", listed(found.get(1), r -> true, r -> receipt(r, counted)));
-        out.put("stock_not_taken", listed(found.get(2), c -> !"Complete".equals(c.getString("stock_check")), PosShiftExplainTool::gaps));
+        List<Document> notTaken = found.get(2).stream().filter(c -> !"Complete".equals(c.getString("stock_check"))).toList();
+        // An agent's token may not read what a sale took: that is what a drink is made of.
+        out.put("stock_not_taken", Pos.isAgent(caller) ? receiptsOnly(notTaken) : listed(notTaken, c -> true, PosShiftExplainTool::gaps));
         out.put("reviews", found.get(3).stream().map(r -> with(new LinkedHashMap<>(Map.of("review", r.name())), "reviewer", r.getString("reviewer"),
                 "reviewed_at", r.getString("reviewed_at"), "note", Evidence.quoted(r.get("note")))).toList());
         return out;
@@ -165,6 +170,15 @@ public class PosShiftExplainTool implements McpTool {
         Map<String, Object> out = with(receipt(r, amount), "price_check", r.getString("price_check"));
         if (!Pos.blank(r.get("book_total"))) out.put("charged_less_book", Evidence.number(Pos.number(r.get("total")).subtract(Pos.number(r.get("book_total")))));
         return with(out, "price_book", Evidence.quoted(r.get("price_book")));
+    }
+
+    /** How many receipts there are of each kind of trouble, and which, but no item, quantity or reason of the ledger. */
+    private static Map<String, Object> receiptsOnly(List<Document> costs) {
+        Map<String, Evidence> byCheck = new TreeMap<>();
+        for (Document cost : costs) byCheck.computeIfAbsent(cost.getString("stock_check"), c -> new Evidence()).add(cost.getString("sale"));
+        Map<String, Object> out = new LinkedHashMap<>();
+        byCheck.forEach((check, receipts) -> out.put(check, receipts.counted()));
+        return out;
     }
 
     private static Map<String, Object> gaps(Document cost) {

@@ -74,7 +74,7 @@ make demo-express SCENES="13"
 scripts/mcp-claude.sh ha saigon-express   # connect your own Claude Code as customer care
 ```
 
-At the point of sale, an agent can backtest a promotion on past receipts and propose it as a draft, explain a shift, and show what lies behind a gap in the stock.
+At the point of sale, an agent can backtest a promotion on past receipts and propose it as a draft, and explain a shift. Managers and accountants who connect with their own account can also ask what lies behind a gap in the stock; an agent's account cannot, because that needs recipes and stock documents.
 
 **Register an agent with an account of its own that has the role `release-bot` and no other**, not with the owner's token. The server cannot tell an agent with the owner's token from the owner: the MCP server has no approve tool, but the same token can approve a promotion over the REST API. The account in the demo is `aibot`:
 
@@ -82,7 +82,7 @@ At the point of sale, an agent can backtest a promotion on past receipts and pro
 scripts/mcp-claude.sh aibot saigon-express
 ```
 
-For the point of sale, `release-bot` reads items and their groups, price books, promotions, sales with their costs, shifts and their reviews, stock documents and recipes. That includes margins and purchase prices, so give the account only to an agent that may know them. It does not read accounts, registers, stores, warehouses or the stock balances. The only documents of the point of sale it can create are drafts of promotions, and it can change, submit or cancel none.
+For the point of sale, `release-bot` reads items and their groups, price books, promotions, sales, shifts and their reviews. The tools also tell it the margin of the sales in a backtest, but not the cost documents behind it, so give the account only to an agent that may know your margins. It does not read recipes, stock documents, accounts, registers, stores, warehouses or the stock balances. The only documents of the point of sale it can create are drafts of promotions, and it can change, submit or cancel none.
 
 Read next: [AGENTS.md](../AGENTS.md), [plugin tiers guide](plugin-tiers.md).
 

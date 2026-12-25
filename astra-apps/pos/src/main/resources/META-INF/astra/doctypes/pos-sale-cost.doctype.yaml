@@ -21,7 +21,7 @@ permissions:
   - { role: admin,         read: true }
   - { role: store-manager, read: true }
   - { role: accountant,    read: true }
-  - { role: release-bot,   read: true }   # the AI's token: margins and what sales took from stock
+  - { role: release-bot,   read: tools }  # the AI's token: a backtest tells it the margin; the rows would tell what a drink is made of
 
 translations:
   vi:
