@@ -36,6 +36,9 @@ public class PosShiftHook implements DocLifecycleHook {
     /** All that a cashier may write on a shift once it is open. */
     private static final String COUNT = "counted_cash";
 
+    /** One count and one correction. With more, a cashier could find out by trying which difference is accepted. */
+    private static final int MOST_COUNTS = 2;
+
     @Inject DocumentService docs;
     @Inject BusinessClock clock;
     @Inject Caller caller;
@@ -125,7 +128,8 @@ public class PosShiftHook implements DocLifecycleHook {
 
     /**
      * A manager may correct what was typed in, but not the register: what was copied from it belongs to it. A cashier
-     * counts the cash and nothing else. The first count stays beside a corrected one.
+     * counts the cash and nothing else, and at most {@link #MOST_COUNTS} times. The first count stays beside a corrected one.
+     * Of two counts saved at one moment the kernel refuses the second, because the shift has changed since it was read.
      */
     private void change(Document shift) {
         Document stored = docs.get(Pos.SHIFT, shift.name()).orElseThrow();
@@ -134,7 +138,13 @@ public class PosShiftHook implements DocLifecycleHook {
             if (!Objects.equals(stored.getString(field), shift.getString(field))) errors.add(Message.of("pos.shift.opening-fixed", "field", field));
         }
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
-        if (!Pos.manages(caller)) requireOnlyCounted(stored, shift);
+        boolean manager = Pos.manages(caller);
+        if (!manager) requireOnlyCounted(stored, shift);
+        if (!Pos.blank(shift.get(COUNT)) && !same(stored.get(COUNT), shift.get(COUNT))) {   // the same amount again is the same count
+            int counts = Pos.blank(stored.get("counts")) ? 0 : Pos.number(stored.get("counts")).intValueExact();
+            if (!manager && counts >= MOST_COUNTS) throw DocValidationException.of("pos.shift.counted-too-often", "field", COUNT, "max", MOST_COUNTS);
+            shift.set("counts", counts + 1);
+        }
         if (Pos.blank(stored.get("first_count")) && !Pos.blank(shift.get(COUNT))) shift.set("first_count", shift.get(COUNT));
     }
 

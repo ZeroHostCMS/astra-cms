@@ -443,11 +443,42 @@ class PosShiftCloseTest {
     }
 
     @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-recount/cashier")
+    void aCashierCorrectsTheCountOnce() throws Exception {
+        shop("close-recount");
+        String shift = shift("close-recount", "K1", AN);
+        count("close-recount", shift, 400_000).statusCode(200).body("data.counts", equalTo(1));
+        count("close-recount", shift, 400_000).statusCode(200).body("data.counts", equalTo(1));   // sent again
+        count("close-recount", shift, 410_000).statusCode(200).body("data.counts", equalTo(2));
+        for (long third : new long[] {420_000, 400_000}) {
+            count("close-recount", shift, third).statusCode(422).body("details.code", contains("pos.shift.counted-too-often"));
+        }
+        in("close-recount").body("{\"counted_cash\":null}").put("/api/doc/PosShift/" + shift);   // emptying it does not begin anew
+        count("close-recount", shift, 420_000).statusCode(422).body("details.code", contains("pos.shift.counted-too-often"));
+        in("close-recount").body("{\"counts\":0}").put("/api/doc/PosShift/" + shift).then().statusCode(422);
+        TenantContext.run("close-recount", () -> store.update("PosShift", shift, Map.of("counted_cash", OPENING)).orElseThrow());   // nobody limits a manager
+        figures(shiftNow("close-recount", shift), "counts 3", "first_count 400000", "counted_cash 500000");
+        submit("close-recount", shift).then().statusCode(200).body("data.counts", equalTo(3));
+
+        for (int round = 0; round < 5; round++) {   // one count is left, and several are sent at one moment
+            String next = shift("close-recount", "K1", AN);
+            count("close-recount", next, 1).statusCode(200);
+            List<Callable<Integer>> work = IntStream.range(2, 6).<Callable<Integer>>mapToObj(i -> () -> count("close-recount", next, i).extract().statusCode()).toList();
+            List<Integer> answers = atOnce(work);
+            assertEquals(1, Collections.frequency(answers, 200), answers.toString());
+            figures(shiftNow("close-recount", next), "counts 2");
+            TenantContext.run("close-recount", () -> store.submit("PosShift", next).orElseThrow());
+        }
+    }
+
+    @Test
     @TestSecurity(user = "u-manager", roles = "/tenants/close-manager/store-manager")
     void aManagerClosesWithAnyDifference() {
         shop("close-manager");
         String shift = shift("close-manager", "K1", AN);
+        for (long other : new long[] {1, 2, 3}) count("close-manager", shift, other).statusCode(200);
         close("close-manager", shift, OPENING - 90_000);
+        figures(shiftNow("close-manager", shift), "counts 4", "first_count 1");
         assertEquals(List.of("1111 credit 90000", "1381 debit 90000"), voucher("close-manager", shift));
         assertEquals("u-manager", shiftNow("close-manager", shift).getString("closed_by"));
     }
