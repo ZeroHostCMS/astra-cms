@@ -1,7 +1,7 @@
 ---
 phase: 6
 title: "Shift, sale and return"
-status: in-progress
+status: completed
 priority: P1
 effort: ""
 dependencies: [4, 5]
@@ -56,9 +56,9 @@ New app `astra-apps/pos`.
 
 ## Verification
 
-- [ ] At least 60 shared pricing cases, including midnight, weekday limits, rounding and competing promotions.
-- [ ] A tampered price is accepted, flagged and visible to the manager.
-- [ ] Two simultaneous returns of the same line cannot refund it twice.
-- [ ] A cashier sells only in a shift they opened, reads only their own sales and shifts, and gets 403 on `PosSaleCost`.
-- [ ] A cashier who submits a return gets 403.
-- [ ] Payments must equal the total; change is given only from cash.
+- [x] At least 60 shared pricing cases, including midnight, weekday limits, rounding and competing promotions.
+- [x] A tampered price is accepted, flagged and visible to the manager.
+- [x] Two simultaneous returns of the same line cannot refund it twice.
+- [x] A cashier sells only in a shift they opened, reads only their own sales and shifts, and gets 403 on `PosSaleCost`.
+- [x] A cashier who submits a return gets 403.
+- [x] Payments must equal the total; change is given only from cash.
