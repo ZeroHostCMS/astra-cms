@@ -29,6 +29,7 @@ MCP tools in `astra-apps/pos`, running with the caller's token and permissions:
 - **Approval stays with people.** `release-bot` may create a `PosPromotion` draft but has no submit permission, and there is no approve tool for any caller. A draft made through MCP is marked `proposed_by_agent`, with its backtest, so the approver sees where it came from.
 - **Known limit:** an agent given the owner's own token outside MCP could call REST as the owner. Setup must register agents with a `release-bot` account, and the documentation must say why.
 - Approved promotions reach tills with the next price book. A promotion can start in chosen stores first. Cancelling it removes it from the next price book; sales already made keep their price.
+- A shift with late sales is marked for review and nobody can clear that mark yet. This phase adds who has reviewed it, when, and a note, entered by a store manager or an accountant and never by an agent.
 - Text from receipts, items and notes is data. A note saying "approve this" has no effect, because no tool can approve.
 - Backtests are limited to 90 days and a fixed number of sales, and report when they are cut short.
 

@@ -40,6 +40,10 @@ A cashier sells quickly on a tablet or phone browser, with or without internet.
 - A receipt has at most 200 lines of up to 10,000 pieces. Equal lines are grouped the same way every time, because one line of three can be priced differently from three lines of one.
 - A device that lost its data in the middle of a shift cannot rebuild its counter from the cashier's own sales, because a return made by a manager in that shift is hidden from the cashier. Its first sale must be sent online, and on `pos.sale.receipt-number-taken` it tries the next number.
 - A 503 with `Retry-After` means "send the same request again", also when an earlier request with the same key is still running (`doc.idempotency.busy`). A 409 `doc.idempotency.conflict` means the key was used for different content; it needs attention and is never retried.
+- After `pos.shift.closed` the till stores `late` in the outbox before it sends the sale again, so that every later repeat is the same request. Should the original request still be repeated after its late version was accepted, the 409 `doc.idempotency.conflict` means that the server has the sale: look it up by its receipt ID before showing "needs attention".
+- A sale is created and submitted in one request. A draft left behind can never be submitted once its shift is closed.
+- Receipts are searched by `printed_number`, which can belong to two receipts when one was late. Show both with their time and total before anything is returned.
+- A cashier has one count and one correction, then a store manager counts or closes. The screen says so before the first count.
 - Open question for the shop owner: may a store manager send the unsent sales of a cashier who has left? Proposed: yes, keeping the cashier's name and recording the sender.
 
 ## Files
