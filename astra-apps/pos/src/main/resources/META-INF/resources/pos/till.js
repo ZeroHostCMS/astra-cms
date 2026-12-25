@@ -172,6 +172,8 @@ const CLOCK_WRONG = 600;
 const OVERDUE = 30 * 60_000;
 /** The clock and the time that passed may drift apart by so much before the clock counts as set by somebody. */
 const CLOCK_SET = 5_000;
+/** Whoever sets a clock by hand is off by up to so many seconds. */
+const SET_BY_HAND = 60;
 
 const isBlank = (value) => value === undefined || value === null || value === '';
 
@@ -194,6 +196,7 @@ export async function createTill(env = browser()) {
   // What is in memory of the stored data. The store is right when they differ: other tabs write to it too.
   let device = null;
   let offset;                   // seconds that the device was ahead when that was last measured
+  let confirmed;                // the same as the server last said it, whatever was concluded from jumps of the clock since
   let measuredAt;               // now() less elapsed() at that moment; it changes only when the clock is set or the device sleeps
   let tenant = null;
   let book = null;
@@ -233,9 +236,9 @@ export async function createTill(env = browser()) {
       if (contact.offset !== undefined) {
         measuredAt = now() - elapsed();
         // The header counts whole seconds, so a second more or less says nothing new.
-        if (offset === undefined || Math.abs(contact.offset - offset) > 1) {
-          offset = contact.offset;
-          store.write((tx) => tx.put('meta', 'offset', offset)).catch(() => { });   // measured again with the next answer
+        if ([offset, confirmed].some((known) => known === undefined || Math.abs(contact.offset - known) > 1)) {
+          offset = confirmed = contact.offset;
+          store.write(async (tx) => { for (const key of ['offset', 'confirmed-offset']) await tx.put('meta', key, contact.offset); }).catch(() => { });   // measured again with the next answer
           show();
         }
       }
@@ -247,24 +250,29 @@ export async function createTill(env = browser()) {
     if (before !== online) show();
   });
 
-  /** The clock was set back: what is known of it is stored at once, or a reload without a connection would not know it. */
+  /** After a jump of the clock: what is known of it is stored at once, or a reload without a connection would not know it. */
   function noteClock() {
+    if (!clockJumped()) return;
     const ahead = aheadNow();
-    if (ahead === offset) return;
-    offset = ahead;
     measuredAt = now() - elapsed();
     heardAt = -Infinity;   // measured again as soon as the server answers
+    if (ahead === offset) return;
+    offset = ahead;
     store.write((tx) => tx.put('meta', 'offset', ahead)).catch(() => { });
     show();
   }
 
   const clockJumped = () => measuredAt !== undefined && Math.abs(now() - elapsed() - measuredAt) > CLOCK_SET;
 
-  /** Seconds that the device is ahead now. Set back meanwhile, it is so much less; set forward, it could as well have slept. */
+  /**
+   * Seconds that the device is ahead now. When its clock jumps back, somebody has set it. A jump forward can as well be a device
+   * that slept, and counts as set only when it leads back to what the server has confirmed: the clock is right again.
+   */
   function aheadNow() {
-    if (offset === undefined || measuredAt === undefined) return offset;
-    const jump = now() - elapsed() - measuredAt;
-    return jump < -CLOCK_SET ? offset + Math.round(jump / 1000) : offset;
+    if (offset === undefined || !clockJumped()) return offset;
+    const jump = Math.round((now() - elapsed() - measuredAt) / 1000);
+    const back = offset !== confirmed && Math.abs(offset + jump - confirmed) <= SET_BY_HAND;
+    return jump < 0 || back ? offset + jump : offset;
   }
 
   /** The right time at the moment that the clock of the device calls {@code moment}, and the offset that says so. */
@@ -391,6 +399,7 @@ export async function createTill(env = browser()) {
       return {
         at,
         offset: await tx.get('meta', 'offset'),
+        confirmed: await tx.get('meta', 'confirmed-offset'),
         last: (await tx.get('meta', 'last-user')) ?? null,
         people: (await tx.get('meta', 'people')) ?? {},
         shop: (at && await tx.get('meta', `${at}/shop`)) || null,
@@ -405,7 +414,10 @@ export async function createTill(env = browser()) {
     const understood = !found.latest || canPrice(found.latest.content);
     if (!understood) needFiles(found.latest.version);
     book = !understood && known?.tenant === tenant && canPrice(known.content) ? known : found.latest;
-    offset ??= found.offset;
+    if (offset === undefined && found.offset !== undefined) {
+      ({ offset, confirmed } = found);
+      measuredAt = now() - elapsed();
+    }
     show();
   }
 

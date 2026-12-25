@@ -52,6 +52,7 @@ export class Device {
   tabs = new Set();
   steps = 0;
   skew = 0;             // how far its clock is off
+  slept = 0;            // while it sleeps, the time that a page can measure stands still
   full = false;         // no transaction can be stored any more
   stored = new Set();   // the id of every receipt that was ever in the outbox
 
@@ -168,7 +169,7 @@ export class Tab {
     return {
       store: this.store(),
       now: () => world.time + device.skew,
-      elapsed: () => world.time,
+      elapsed: () => world.time - device.slept,
       chance: world.chance,
       random: (bytes) => bytes.map(() => Math.floor(world.chance() * 256)),
       sha256: async (text) => new Uint8Array(createHash('sha256').update(text).digest()),

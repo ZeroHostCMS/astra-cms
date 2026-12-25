@@ -1456,6 +1456,33 @@ test('a clock that was set back without a connection is remembered over a reload
   assert.equal(next.till.state.clockAhead, -3 * 3600);
 });
 
+test('without a connection the right time survives a clock that is set back and right again, reloads and sleep', async () => {
+  const HOUR = 3600_000;
+  const steps = {
+    back: async (w) => { w.device.skew -= 3 * HOUR; await w.world.advance(6_000); },
+    right: async (w) => { w.device.skew = 20_000; await w.world.advance(6_000); },   // by hand
+    reload: async (w) => { w.tab = await w.tab.reload(); await w.world.settle(); },
+    sleep: async (w) => { w.device.slept += HOUR; await w.world.advance(HOUR); await w.world.advance(6_000); },
+  };
+  for (const story of ['back', 'back right', 'back reload', 'back right reload', 'back reload right', 'sleep', 'sleep back', 'back sleep', 'back sleep right', 'back reload sleep right',
+    'back sleep reload', 'back right sleep', 'back right back', 'back right back reload right']) {
+    const w = await sellingWorld();
+    w.server.fault = () => 'down';
+    for (const step of story.split(' ')) await steps[step](w);
+    const { time } = await w.tab.till.sell(oneLatte());
+    assert.ok(Math.abs(Date.parse(time) - w.world.time) < 30_000, `${story}: ${time}`);
+    // The server confirms it, and from then on that counts.
+    w.server.fault = () => null;
+    await w.world.advance(120_000);
+    const { clock_offset: sent } = w.server.receipts()[0].data;
+    assert.ok(Math.abs(sent - w.device.skew / 1000) <= 21, `${story}: ${sent}`);
+    const next = await w.tab.reload();
+    w.server.fault = () => 'down';
+    const later = await next.till.sell(oneLatte());
+    assert.ok(Math.abs(Date.parse(later.time) - w.world.time) < 3_000, `${story}, then confirmed: ${later.time}`);
+  }
+});
+
 test('the price that was told holds when the clock is measured before the customer has paid', async () => {
   const { world, tab, server, device } = await sellingWorld();
   device.skew = 5 * 3600_000;
