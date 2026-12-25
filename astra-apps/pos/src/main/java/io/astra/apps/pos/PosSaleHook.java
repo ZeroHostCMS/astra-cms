@@ -56,7 +56,9 @@ public class PosSaleHook implements DocLifecycleHook {
     @Override
     public void beforeSave(Document sale) {
         Document shift = openShift(sale);
-        SaleForm.check(sale, shift, user(sale));
+        // A sale is its cashier's, whoever sends it: they find it among their own, and a repeat from their device gets its answer.
+        if (sale.name() == null && !isReturn(sale)) sale.owner(shift.owner());
+        SaleForm.check(sale, shift, seenBy(sale, shift));
         if (isReturn(sale)) returns.fill(sale, false);
         stamp(sale, shift);
     }
@@ -74,7 +76,7 @@ public class PosSaleHook implements DocLifecycleHook {
         if (late) docs.lock(Pos.REGISTER, sale.getString("register"), LockMode.EXCLUSIVE);
         requireStillDraft(sale);
         Document shift = openShift(sale);
-        SaleForm.check(sale, shift, user(sale));
+        SaleForm.check(sale, shift, seenBy(sale, shift));
         if (isReturn(sale)) {
             Returns.Filled filled = returns.fill(sale, true);
             SaleForm.requirePaid(sale);
@@ -115,9 +117,15 @@ public class PosSaleHook implements DocLifecycleHook {
     /** Who is doing this: the caller, or outside a request whoever the document belongs to. */
     private String user(Document sale) { return caller.userId() == null ? sale.owner() : caller.userId(); }
 
+    /** Who saw a transfer: the cashier who sold, though a manager sends the sale later; and whoever gives money back. */
+    private String seenBy(Document sale, Document shift) { return isReturn(sale) ? user(sale) : shift.owner(); }
+
+    /** Whether a manager sends what a cashier sold. Outside a request nobody is there to be named, so then it is refused. */
+    private boolean sendsForAnother() { return caller.userId() != null && Pos.manages(caller); }
+
     /**
      * The shift, which must be open. A cashier sells only in a shift they opened, and is not told whether another one
-     * exists. A return is made by a manager in whatever shift is open at the till, because its cash drawer pays for it.
+     * exists. A manager can send the sales of a cashier who does not come back, and the sale then names both. A return is made by a manager in whatever shift is open at the till, because its cash drawer pays for it.
      * Only a sale that says it is late may name a shift that was closed.
      */
     private Document openShift(Document sale) {
@@ -126,7 +134,7 @@ public class PosSaleHook implements DocLifecycleHook {
         }
         if (Pos.blank(sale.get("shift"))) throw DocValidationException.of("doctype.field.required", "field", "shift");
         String name = sale.getString("shift");
-        Document shift = docs.get(Pos.SHIFT, name).filter(s -> isReturn(sale) || Objects.equals(s.owner(), user(sale)))
+        Document shift = docs.get(Pos.SHIFT, name).filter(s -> isReturn(sale) || Objects.equals(s.owner(), user(sale)) || sendsForAnother())
                 .orElseThrow(() -> DocValidationException.of("pos.sale.not-your-shift", "field", "shift", "shift", name));
         if (shift.docstatus() != 0 && (isReturn(sale) || !Pos.yes(sale.get("late")))) throw DocValidationException.of("pos.shift.closed", "field", "shift", "shift", name);
         return shift;
@@ -134,7 +142,9 @@ public class PosSaleHook implements DocLifecycleHook {
 
     /** What the server knows better than the device: where and on which business day it was sold, and when it arrived. */
     private void stamp(Document sale, Document shift) {
-        for (String field : List.of("register", "store", "business_date")) sale.set(field, shift.getString(field));
+        for (String field : List.of("cashier", "register", "store", "business_date")) sale.set(field, shift.getString(field));
+        // Never taken back: a cashier who submits what a manager wrote does not make it their own.
+        if (caller.userId() != null && !caller.userId().equals(shift.owner())) sale.set("sent_by", caller.userId());
         if (Pos.blank(sale.get("received_at"))) {
             ZonedDateTime now = clock.now().truncatedTo(ChronoUnit.SECONDS);
             sale.set("received_at", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(now));

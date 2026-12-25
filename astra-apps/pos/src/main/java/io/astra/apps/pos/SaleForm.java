@@ -29,7 +29,7 @@ final class SaleForm {
 
     private SaleForm() { }
 
-    /** @param user who is selling, and so who saw a transfer that is said to have been seen */
+    /** @param user who saw a transfer that is said to have been seen */
     static void check(Document sale, Document shift, String user) {
         List<Message> errors = new ArrayList<>();
         checkReceipt(sale, shift, errors);
