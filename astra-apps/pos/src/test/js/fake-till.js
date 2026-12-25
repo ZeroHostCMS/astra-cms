@@ -35,7 +35,7 @@ export class FakeTill extends EventTarget {
 
   constructor(options = {}) {
     super();
-    this.#options = { phase: 'selling', online: true, manager: false, mine: true, storageSafe: true, sends: true, signInNeeded: false, old: false, empty: false, noBook: false, items: 0, waiting: 0, attention: 0, others: 0,
+    this.#options = { phase: 'selling', online: true, manager: false, mine: true, storageSafe: true, sends: true, signInNeeded: false, old: false, empty: false, noBook: false, items: 0, waiting: 0, attention: 0, others: 0, unsigned: 0, denied: 0, differs: 0,
       cash: true, vietqr: true, bank: true, tenants: 1, currency: 'VND', delay: 0, sendAfter: 700, history: 0, counts: 0, fail: null, ...options };
     const o = this.#options;
     const book = o.noBook ? null : fakeBook({ items: o.items, currency: o.currency, empty: o.empty, old: o.old, fetchedAt: new Date(Date.now() - (o.old ? 30 : 0.2) * 3600e3).toISOString() });
@@ -48,12 +48,19 @@ export class FakeTill extends EventTarget {
       company: { legalName: 'Công ty TNHH Cà phê Phố Nhỏ', taxCode: '0312345678', address: '12 Nguyễn Huệ, TP. Hồ Chí Minh' },
       bank: o.bank ? { bin: '970436', account: '0071001234567', holder: 'CTY TNHH CA PHE PHO NHO' } : null,
       shift: ['selling', 'counting'].includes(o.phase) || (o.phase === 'no-shift' && !o.mine) ? { name: 'SHF-2612-00007', cashier: 'Nguyễn Thị Lan', mine: o.mine, businessDate: '2026-12-25', openedAt: opened, openingCash: 500000, counts: o.counts } : null,
-      outbox: { waiting: 0, attention: 0, others: o.others ? [{ cashier: 'hung', name: 'Phạm Văn Hùng', count: o.others }] : [] },
+      outbox: { waiting: 0, attention: 0, others: o.others ? [{ cashier: 'hung', name: 'Phạm Văn Hùng', count: o.others }] : [], unconfirmed: null, denied: null },
     });
     this.#counted = o.counts;
     if (book && !o.empty) for (let i = o.history; i > 0; i--) this.#past(i);
     for (let i = 0; i < o.waiting; i++) this.#receipts.unshift(this.#example('waiting', i));
     for (let i = 0; i < o.attention; i++) this.#receipts.unshift({ ...this.#example('attention', i), error: this.error(['pos.sale.receipt-number-taken', 'pos.register.store-inactive'][i % 2]) });
+    for (const [name, sync] of [['unsigned', 'asked'], ['denied', 'denied']]) for (let i = 0; i < o[name]; i++) this.#receipts.unshift({ ...this.#example('blocked', i), unsigned: sync });
+    for (let i = 0; i < o.differs; i++) {
+      const mine = this.#example('attention', i);
+      const [line] = mine.lines;
+      const tax = Math.round(line.net * 8 / 108);
+      this.#receipts.unshift({ ...mine, error: this.error('doc.already.exists'), onServer: { ...mine, sync: 'sent', lines: [{ ...line, tax }], total: line.net, discount: line.discount, tax, payments: [{ method: 'VietQR', amount: line.net, confirmed: true, change: 0 }] } });
+    }
     this.#countOutbox();
   }
 
@@ -108,7 +115,31 @@ export class FakeTill extends EventTarget {
     }
   }
 
-  nextNumber() { return `K1-261225-${String(this.#counter + 1).padStart(4, '0')}`; }
+  #numbers = new Map();   // key of a cart -> the number promised to it
+
+  nextNumber() {
+    for (let n = this.#counter + 1; ; n++) {
+      const number = `K1-261225-${String(n).padStart(4, '0')}`;
+      if (![...this.#numbers.values()].includes(number) && !this.#receipts.some((r) => r.printedNumber === number)) return number;
+    }
+  }
+
+  async reserveNumber(key) {
+    await this.#work('reserveNumber');
+    if (!this.#numbers.has(key)) this.#numbers.set(key, this.nextNumber());
+    return this.#numbers.get(key);
+  }
+
+  async releaseNumber(key) { if (!this.#sold.has(key)) this.#numbers.delete(key); }
+
+  async confirmReceipts(ids) { this.#answer(ids, { unsigned: null, sync: 'waiting' }); for (const id of ids) this.#later(id); }
+
+  async denyReceipts(ids) { this.#answer(ids, { unsigned: 'denied' }); }
+
+  #answer(ids, changes) {
+    this.#receipts = this.#receipts.map((r) => (ids.includes(r.id) && r.unsigned ? { ...r, ...changes } : r));
+    this.#countOutbox();
+  }
 
   async sold(key) { return this.#receipts.find((r) => r.id === this.#sold.get(key)) ?? null; }
 
@@ -118,8 +149,7 @@ export class FakeTill extends EventTarget {
     if (this.state.phase !== 'selling') throw this.error('till.wrong-phase');
     const priced = this.price(lines, at);
     if (payments.reduce((sum, p) => sum + p.amount, 0) !== priced.total) throw this.error('pos.payment.total-differs');
-    const printedNumber = this.nextNumber();
-    this.#counter++;
+    const printedNumber = this.#numbers.get(key) ?? this.nextNumber();
     const receipt = { ...this.#write({ lines, priced, payments, printedNumber, time: at.toISOString() }), buyer };
     this.#receipts.unshift(receipt);
     this.#sold.set(key, receipt.id);
@@ -129,9 +159,9 @@ export class FakeTill extends EventTarget {
     return receipt;
   }
 
-  async receipts({ text = '', limit = 50, sync } = {}) {
+  async receipts({ text = '', limit = 50, sync, ids } = {}) {
     await this.#work('receipts');
-    return this.#receipts.filter((r) => r.printedNumber.toLowerCase().includes(text.toLowerCase()) && (!sync || r.sync === sync)).slice(0, limit);
+    return this.#receipts.filter((r) => r.printedNumber.toLowerCase().includes(text.toLowerCase()) && (!sync || r.sync === sync) && (!ids || ids.includes(r.id))).slice(0, limit);
   }
 
   async receipt(id) {
@@ -144,7 +174,8 @@ export class FakeTill extends EventTarget {
   async previewReturn({ original, lines }) {
     await this.#work('previewReturn', true);
     if (!this.state.user?.manager) throw this.error('pos.return.not-allowed');
-    const sale = await this.receipt(original);
+    const found = await this.receipt(original);
+    const sale = found.onServer ?? found;
     const back = lines.map(({ row, qty }) => {
       const line = sale.lines.find((l) => l.row === row);
       const before = this.#returned.get(original + row) ?? 0;
@@ -180,7 +211,7 @@ export class FakeTill extends EventTarget {
 
   async startCounting() {
     await this.#work('startCounting', true);
-    if (this.state.outbox.waiting + this.state.outbox.attention) throw this.error('till.outbox-not-empty');
+    if (this.state.outbox.waiting + (this.state.user.manager ? 0 : this.state.outbox.attention)) throw this.error('till.outbox-not-empty');
     this.set({ phase: 'counting' });
   }
 
@@ -203,7 +234,7 @@ export class FakeTill extends EventTarget {
     const expected = this.state.shift.openingCash + taken('Cash');
     const difference = this.#count - expected;
     if (!this.state.user.manager && Math.abs(difference) > 50000) throw this.error('pos.shift.difference-too-large');
-    const result = { expected, counted: this.#count, difference, sales: this.#receipts.filter((r) => r.kind === 'Sale').length, returns: this.#receipts.filter((r) => r.kind === 'Return').length, cash: taken('Cash'), vietqr: taken('VietQR'), late: 0, drafts: 0 };
+    const result = { expected, counted: this.#count, difference, sales: this.#receipts.filter((r) => r.kind === 'Sale').length, returns: this.#receipts.filter((r) => r.kind === 'Return').length, salesTotal: this.#sum('Sale'), returnsTotal: this.#sum('Return'), cash: taken('Cash'), vietqr: taken('VietQR'), late: 0, drafts: 0 };
     this.#receipts = [];
     this.set({ phase: 'no-shift', shift: null });
     return result;
@@ -231,6 +262,8 @@ export class FakeTill extends EventTarget {
 
   /* ---------- inside ---------- */
 
+  #sum(kind) { return this.#receipts.filter((r) => r.kind === kind).reduce((sum, r) => sum + r.total, 0); }
+
   async #work(method, needsServer = false) {
     await new Promise((resolve) => { setTimeout(resolve, this.#options.delay); });
     const { fail } = this.#options;
@@ -251,7 +284,11 @@ export class FakeTill extends EventTarget {
 
   #countOutbox() {
     const count = (sync) => this.#receipts.filter((r) => r.sync === sync).length;
-    this.set({ outbox: { ...this.state.outbox, waiting: count('waiting'), attention: count('attention') } });
+    const unsigned = (state) => {
+      const list = this.#receipts.filter((r) => r.unsigned === state);
+      return list.length ? { ids: list.map((r) => r.id), count: list.length, total: list.reduce((sum, r) => sum + r.total, 0) } : null;
+    };
+    this.set({ outbox: { ...this.state.outbox, waiting: count('waiting') + count('blocked'), attention: count('attention'), unconfirmed: unsigned('asked'), denied: unsigned('denied') } });
   }
 
   #write({ lines, priced, payments, printedNumber, time, sync = 'waiting' }) {

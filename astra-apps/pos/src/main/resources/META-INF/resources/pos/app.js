@@ -6,7 +6,7 @@ import { createTill } from './till.js';
 import { TEXTS, firstLanguage, textsFor } from './texts.js';
 import { bare, paidSoFar, pieces } from './cart.js';
 import { claimDraft, newDraft } from './draft.js';
-import { announce, button, closeDialogs, confirm, dateTime, dialog, fill, guardDoubleTaps, h, icon, iconButton, setFormat, spinner, time, toast, viewChanged } from './ui.js';
+import { announce, button, closeDialogs, confirm, dateTime, dialog, fill, guardDoubleTaps, h, icon, iconButton, money, setFormat, spinner, time, toast, viewChanged } from './ui.js';
 import * as start from './screen-start.js';
 import { sellScreen } from './screen-sell.js';
 import { payScreen } from './screen-pay.js';
@@ -14,7 +14,7 @@ import { receiptScreen } from './screen-receipt.js';
 import { receiptsScreen } from './screen-receipts.js';
 import { returnScreen } from './screen-return.js';
 import { closeScreen, closedScreen } from './screen-close.js';
-import { statusScreen } from './screen-status.js';
+import { answerButtons, statusScreen } from './screen-status.js';
 
 const element = (id) => document.getElementById(id);
 
@@ -54,9 +54,15 @@ const app = {
   change(changes) {
     this.draft = { ...this.draft, ...changes, tenant: this.state.user?.tenant ?? this.draft.tenant };
     this.draftSafe = this.saveDraft(this.draft);
+    // An empty cart is not kept, so nobody could give its number back later.
+    if (!this.draft.lines.length && !this.draft.paid.length) this.releaseNumber(this.draft.key);
   },
 
+  /** Another receipt may have the number of a cart that is given up. After a sale this does nothing. */
+  releaseNumber(key) { this.till.releaseNumber(key).catch(() => { /* a gap in the numbers harms nobody */ }); },
+
   clearDraft() {
+    this.releaseNumber(this.draft.key);
     this.draft = newDraft();
     this.buyer = null;
     this.payAt = null;
@@ -159,16 +165,20 @@ function show(force = false) {
 
 /* ---------- header ---------- */
 
+/** Receipts that nobody signed for are not on their way, although they wait. */
+const unsigned = ({ unconfirmed, denied }) => (unconfirmed?.count ?? 0) + (denied?.count ?? 0);
+
 const ROOTS = new Set(['starting', 'signIn', 'open', 'sell', 'closed']);
 
 function connection() {
   const { t, state } = app;
   const { waiting, attention, others } = state.outbox;
+  const sendable = waiting - unsigned(state.outbox);
   const unsent = waiting + others.reduce((sum, o) => sum + o.count, 0);
   if (attention) return { kind: 'bad', picture: 'alert', text: t.needAttention(attention) };
   if (!state.online) return { kind: 'warn', picture: 'offline', text: unsent ? t.offlineWaiting(unsent) : t.offline };
   if (state.signInNeeded) return { kind: 'warn', picture: 'lock', text: `${t.syncWaiting}: ${unsent}` };
-  if (waiting) return { kind: 'info', picture: 'send', text: t.sending(waiting) };
+  if (sendable) return { kind: 'info', picture: 'send', text: t.sending(sendable) };
   if (unsent) return { kind: 'warn', picture: 'clock', text: `${t.syncWaiting}: ${unsent}` };
   return { kind: 'ok', picture: 'online', text: t.online };
 }
@@ -215,7 +225,7 @@ function openMenu() {
 
 async function signOut() {
   const { t, state } = app;
-  const notes = [state.outbox.waiting ? t.signOutUnsent(state.outbox.waiting) : null, state.shift ? t.signOutShift : null, app.draft.lines.length ? t.signOutCart : null].filter(Boolean);
+  const notes = [state.online ? null : t.signOutOffline, state.outbox.waiting ? t.signOutUnsent(state.outbox.waiting) : null, state.shift ? t.signOutShift : null, app.draft.lines.length ? t.signOutCart : null].filter(Boolean);
   if (notes.length && !(await confirm({ title: t.signOutTitle, text: notes.map((n) => h('span', { class: 'para' }, n)), yes: t.signOut, no: t.cancel, closeLabel: t.close }))) return;
   await app.run('sign-out', () => app.till.signOut());
 }
@@ -237,13 +247,16 @@ function renderBanner() {
   const { signInNeeded, storageSafe, book, outbox, problem } = state;
   const quiet = state.phase === 'starting' || state.phase === 'signed-out' || current?.name === 'status';
   const all = [problem && { id: 'problem-' + problem.code, kind: 'bad', text: app.message(problem), hide: true }, ...(quiet ? [] : [
+    outbox.unconfirmed && { id: 'unsigned', kind: 'warn', text: t.unsignedNotice(outbox.unconfirmed.count, money(outbox.unconfirmed.total)), buttons: [
+      button(t.bannerDetails, { 'data-focus': 'unsigned-show', onclick: () => app.go('status') }), ...answerButtons(app, outbox.unconfirmed.ids)] },
     outbox.attention && { id: 'attention', kind: 'bad', text: t.bannerAttention(outbox.attention), action: t.bannerDetails, run: () => app.go('status') },
     signInNeeded && { id: 'sign-in', kind: 'warn', text: t.bannerSignIn, action: t.signIn, run: () => app.signIn() },
     book?.old && { id: 'prices', kind: 'warn', text: t.bannerOldPrices(dateTime(book.fetchedAt)), hide: true },
     !storageSafe && { id: 'storage', kind: 'warn', text: t.bannerStorage, action: t.bannerDetails, run: () => app.go('status'), hide: true },
   ])].filter((b) => b && !hidden.has(b.id));
   const banner = all[0];
-  fill(element('banner'), banner && h('div', { class: 'banner ' + banner.kind, role: 'status' }, icon('alert'), h('span', null, banner.text),
+  fill(element('banner'), banner && h('div', { class: 'banner ' + banner.kind + (banner.buttons ? ' asks' : ''), role: 'status' }, icon('alert'), h('span', null, banner.text),
+    banner.buttons && h('div', { class: 'answers' }, banner.buttons),
     banner.action && button(banner.action, { 'data-focus': 'banner', onclick: banner.run }),
     banner.hide && iconButton('close', t.dismiss, { onclick: () => { hidden.add(banner.id); renderBanner(); } })));
 }
@@ -268,7 +281,7 @@ function changed() {
   show();
   renderHeader();
   // An unchanged banner stays as it is, or a screen reader would say it again with every sale.
-  const key = JSON.stringify([state.problem?.code, state.outbox.attention, state.signInNeeded, state.storageSafe, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
+  const key = JSON.stringify([state.problem?.code, state.outbox.attention, state.outbox.unconfirmed?.ids, state.signInNeeded, state.storageSafe, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
   if (key !== bannerKey) renderBanner();
   bannerKey = key;
 }
