@@ -10,6 +10,7 @@ import io.astra.spi.ledger.GeneralLedger.Entry;
 import io.astra.spi.stock.StockLedger.Balance;
 import io.astra.spi.stock.StockLedger.Movement;
 import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.time.BusinessClock;
 import io.quarkus.test.junit.QuarkusMock;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.security.TestSecurity;
@@ -21,7 +22,6 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -57,6 +57,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class StockDocumentsTest {
 
     @Inject DocumentStore store;
+    @Inject BusinessClock businessClock;
     @Inject StockLedgerStore stock;
     @Inject LedgerStore books;
     @Inject TenantTransactions tx;
@@ -100,7 +101,7 @@ class StockDocumentsTest {
     /** Brings an account to zero, as an accountant would by a voucher of their own. */
     private void clear(String account) {
         BigDecimal balance = books.balance(account, null);
-        books.post("Test", "CLEAR-" + account, LocalDate.now(), List.of(Entry.credit(account, null, balance.max(BigDecimal.ZERO)), Entry.debit(account, null, balance.negate().max(BigDecimal.ZERO)),
+        books.post("Test", "CLEAR-" + account, businessClock.today(), List.of(Entry.credit(account, null, balance.max(BigDecimal.ZERO)), Entry.debit(account, null, balance.negate().max(BigDecimal.ZERO)),
                 Entry.debit("1111", null, balance.max(BigDecimal.ZERO)), Entry.credit("1111", null, balance.negate().max(BigDecimal.ZERO))), null);
         assertEquals("0", plain(books.balance(account, null)));
     }
@@ -473,7 +474,7 @@ class StockDocumentsTest {
         String draft = TenantContext.call("doc-race", () -> store.insert("StockCount", count("W1", "MILK 20 L"), "u").name());
         // The draft expects 24. A sale of 3 is still open when the count is submitted: 21 are there, 20 were counted
         assertEquals(List.of("sold", "21 -1 -30000"), overlapping("doc-race",
-                () -> { stock.post("Sale", "S1", LocalDate.now(), List.of(Movement.issued("1", "MILK", "W1", new BigDecimal(3), "L"))); return "sold"; },
+                () -> { stock.post("Sale", "S1", businessClock.today(), List.of(Movement.issued("1", "MILK", "W1", new BigDecimal(3), "L"))); return "sold"; },
                 () -> cells(store.submit("StockCount", draft).orElseThrow(), "expected_qty", "difference", "value").getFirst()));
         TenantContext.run("doc-race", () -> assertStock("MILK", "W1", "20 600000"));
     }
@@ -535,7 +536,7 @@ class StockDocumentsTest {
         });
         TenantContext.run("doc-adopt-first", () -> {   // the first settings of a tenant are no exception
             for (String account : List.of("152", "632", "642", "1111", "1381", "3381")) store.insert("Account", Map.of("account_number", account, "account_name", account, "root_type", "Asset"), "u");
-            books.post("Test", "OPEN", LocalDate.now(), List.of(Entry.debit("152", null, new BigDecimal(5)), Entry.credit("1111", null, new BigDecimal(5))), null);
+            books.post("Test", "OPEN", businessClock.today(), List.of(Entry.debit("152", null, new BigDecimal(5)), Entry.credit("1111", null, new BigDecimal(5))), null);
             assertEquals(List.of("stock.accounts.balance inventory_account"), refusals(() -> store.insert("InventoryAccounts", accounts(), "u")));
         });
     }
@@ -627,6 +628,34 @@ class StockDocumentsTest {
             Map<String, Object> backdated = new HashMap<>(count("W1", "MILK 1 L"));
             backdated.put("posting_date", "2027-01-31");
             assertEquals(List.of("doctype.field.read-only posting_date"), refusals(() -> store.insert("StockCount", backdated, "u")));
+        });
+    }
+
+    @Test
+    void anAmendmentIsDatedAnewUnlessSomebodyEntersADate() {
+        now("2027-01-20T10:00:00Z");
+        cafe("doc-amended");
+        String[] january = TenantContext.call("doc-amended", () -> {
+            Map<String, Object> dated = entry("Receipt", "W1", "MILK 3 L 30000");
+            dated.put("posting_date", "2027-01-15");
+            return new String[] {enter(entry("Receipt", "W1", "MILK 2 L 30000")).name(), enter(dated).name(), count(count("W1", "MILK 4 L")).name()};
+        });
+        now("2027-02-03T10:00:00Z");
+        TenantContext.run("doc-amended", () -> {
+            for (int i = january.length - 1; i >= 0; i--) {
+                String doctype = i == 2 ? "StockCount" : "StockEntry";
+                store.cancel(doctype, january[i]).orElseThrow();
+                Document amendment = store.amend(doctype, january[i], "u").orElseThrow();
+                assertNull(amendment.getString("posting_date"), doctype);
+                boolean entered = i == 1;
+                if (entered) {
+                    store.update(doctype, amendment.name(), Map.of("posting_date", "2027-01-16")).orElseThrow();
+                    store.update(doctype, amendment.name(), Map.of("note", "saved again")).orElseThrow();
+                }
+                String day = entered ? "2027-01-16" : "2027-02-03";
+                assertEquals(day, store.submit(doctype, amendment.name()).orElseThrow().getString("posting_date"));
+                assertEquals(Set.of(day), books.entries(amendment.name(), null, 9).stream().map(e -> e.get("posting_date").toString()).collect(Collectors.toSet()));
+            }
         });
     }
 
@@ -743,7 +772,10 @@ class StockDocumentsTest {
         });
     }
 
-    /** Whatever overlaps, both ledgers end up equal, and nobody is ended by a deadlock: that would fail its task here. */
+    /**
+     * Entries, transfers, counts and cancellations that overlap leave both ledgers equal, and none is ended by a deadlock:
+     * that would fail its task here. The accounts stay the same throughout; changes of them have tests of their own.
+     */
     @Test
     void documentsInParallelKeepBothLedgersEqual() throws Exception {
         cafe("doc-parallel");

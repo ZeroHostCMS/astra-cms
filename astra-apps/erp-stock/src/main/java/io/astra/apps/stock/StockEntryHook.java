@@ -47,6 +47,9 @@ public class StockEntryHook implements DocLifecycleHook {
 
     @Override
     public void beforeSave(Document entry) {
+        // An amendment starts as a copy, with the date its original was posted on. The original was taken back on the day it
+        // was cancelled, so the same date again would count it twice in that month. A date entered later stays.
+        if (entry.amendedFrom() != null && docs.get(DOCTYPE, entry.name()).isEmpty()) entry.data().remove("posting_date");
         for (Line line : check(entry)) {
             line.row().set("stock_qty", StockDocuments.shown(line.stockQty()));
         }
