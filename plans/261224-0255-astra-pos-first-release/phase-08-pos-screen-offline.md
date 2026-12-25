@@ -1,7 +1,7 @@
 ---
 phase: 8
 title: "POS screen and offline mode"
-status: pending
+status: in-progress
 priority: P1
 effort: ""
 dependencies: [6]
@@ -45,7 +45,13 @@ A cashier sells quickly on a tablet or phone browser, with or without internet.
 - Receipts are searched by `printed_number`, which can belong to two receipts when one was late. Show both with their time and total before anything is returned.
 - A cashier has one count and one correction, then a store manager counts or closes. The screen says so before the first count.
 - The till stops selling before the count. When a sale or return followed it all the same, closing answers `pos.shift.receipts-after-count` and the till asks for a new count.
-- Open question for the shop owner: may a store manager send the unsent sales of a cashier who has left? Proposed: yes, keeping the cashier's name and recording the sender.
+- A store manager or an admin may send the unsent sales of a cashier who does not come back. The receipt keeps the cashier's name and records who sent it. When the sale turns out to be on the server already, that is success, not an error.
+
+**Decisions**
+
+- The parts meet in one file: `till.js` is everything but the screen, and its comment is the contract. `pricing.js`, `vietqr.js` and `qr.js` are pure functions.
+- The bank account for VietQR is a `PosBankAccount` document, one for the tenant and optionally one per store. Only an admin or an accountant writes it, because whoever can change it can redirect the customers' money. Everybody who sells may read it.
+- No third-party library and no request to another host, so nothing at the counter depends on someone else's server.
 
 ## Files
 

@@ -63,9 +63,9 @@ SaaS sign-up, plans and billing (the next plan); managers limited to one store; 
 | 5 | [Atomic, retry-safe submit](./phase-05-atomic-idempotent-submit.md) | Completed |
 | 6 | [Shift, sale and return](./phase-06-pos-shift-sale-return.md) | Completed |
 | 7 | [Shift close and posting](./phase-07-shift-close-and-posting.md) | Completed |
-| 8 | [POS screen and offline mode](./phase-08-pos-screen-offline.md) | Pending |
-| 9 | [Retail e-invoice](./phase-09-retail-einvoice.md) | Pending |
-| 10 | [Agent promotions and shift investigator](./phase-10-agent-promotions-and-shift-investigator.md) | Pending |
+| 8 | [POS screen and offline mode](./phase-08-pos-screen-offline.md) | In progress |
+| 9 | [Retail e-invoice](./phase-09-retail-einvoice.md) | In progress |
+| 10 | [Agent promotions and shift investigator](./phase-10-agent-promotions-and-shift-investigator.md) | In progress |
 | 11 | [Demo, documentation and review](./phase-11-demo-docs-review.md) | Pending |
 
 Order: 1, 2, 3, 4 in sequence. Phase 5 needs only 1. Phase 6 needs 4 and 5. After 6, phases 7 to 10 can proceed, except that 10 needs 7. Phase 11 is last.

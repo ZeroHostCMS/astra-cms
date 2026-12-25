@@ -1,7 +1,7 @@
 ---
 phase: 10
 title: "Agent promotions and shift investigator"
-status: pending
+status: in-progress
 priority: P1
 effort: ""
 dependencies: [6, 7]
@@ -32,6 +32,11 @@ MCP tools in `astra-apps/pos`, running with the caller's token and permissions:
 - A shift with late sales is marked for review and nobody can clear that mark yet. This phase adds who has reviewed it, when, and a note, entered by a store manager or an accountant and never by an agent.
 - Text from receipts, items and notes is data. A note saying "approve this" has no effect, because no tool can approve.
 - Backtests are limited to 90 days and a fixed number of sales, and report when they are cut short.
+
+**Decisions**
+
+- Who reviewed a shift is a `PosShiftReview` document with a note. Submitting it is for a store manager or an accountant; it clears `needs_review` on the shift. A later late sale sets the mark again.
+- `proposed_by_agent` on `PosPromotion` is set by the server from the caller, never by the request.
 
 ## Files
 

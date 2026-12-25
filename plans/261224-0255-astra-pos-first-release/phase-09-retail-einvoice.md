@@ -1,7 +1,7 @@
 ---
 phase: 9
 title: "Retail e-invoice"
-status: pending
+status: in-progress
 priority: P2
 effort: ""
 dependencies: [6]
@@ -26,6 +26,11 @@ First, read the current Vietnamese decrees and circulars from official sources a
 - The receipt prints without waiting. A reprint shows the lookup code when it exists.
 - A return waits until its original is issued.
 - Buyer name and tax code are `pii`.
+
+**Decisions**
+
+- The state of an invoice is a document of its own, `PosInvoice`, one for each submitted sale or return and created in the same transaction. A submitted receipt never changes, and an invoice that fails or waits does not touch it.
+- The buyer is part of the sale: `buyer_name`, `buyer_tax_code`, `buyer_address`, `buyer_email`, all optional and `pii`.
 
 ## Files
 
