@@ -9,7 +9,7 @@ import { claimDraft, newDraft } from './draft.js';
 import { announce, button, closeDialogs, confirm, dateTime, dialog, fill, guardDoubleTaps, h, icon, iconButton, money, setFormat, spinner, time, toast, viewChanged } from './ui.js';
 import * as start from './screen-start.js';
 import { sellScreen } from './screen-sell.js';
-import { payScreen } from './screen-pay.js';
+import { payScreen, settleScreen } from './screen-pay.js';
 import { receiptScreen } from './screen-receipt.js';
 import { receiptsScreen } from './screen-receipts.js';
 import { returnScreen } from './screen-return.js';
@@ -28,13 +28,12 @@ const app = {
   language: firstLanguage(remembered.get('language'), navigator.languages),
   t: null,
   draft: newDraft(),
-  buyer: null,          // only in memory: personal data does not stay on the device
-  payAt: null,          // when the total was shown to the customer; the sale is priced with this moment
   justSold: null,       // the receipt whose change is still to be given
   closed: null,         // the result of the shift that was just closed
   receipts: new Map(),  // seen in this window, so that a receipt opens at once
   returns: new Map(),   // id of a return that nobody is sure of -> how to go on with that one
   saveDraft: () => true,
+  paidInOtherWindows: () => 0,
 
   get state() { return this.till.state; },
 
@@ -51,28 +50,29 @@ const app = {
     }
   },
 
+  /** Every change of the cart comes through here. A cart without goods and without money has ended. */
   change(changes) {
     this.draft = { ...this.draft, ...changes, tenant: this.state.user?.tenant ?? this.draft.tenant };
-    this.draftSafe = this.saveDraft(this.draft);
-    // Whoever wanted an invoice for these goods is not the next customer.
-    if (!this.draft.lines.length) this.buyer = null;
-    // An empty cart is not kept, so nobody could give up its number later. What was shown to its customer is no matter of the next.
-    if (!this.draft.lines.length && !this.draft.paid.length) {
-      this.releaseNumber(this.draft.key);
-      if (this.draft.coded?.length) this.change({ coded: [] });
-    }
+    if (this.draft.lines.length || this.draft.paid.length) this.draftSafe = this.saveDraft(this.draft);
+    else this.endCart();
   },
 
-  /** The number of a cart that is given up is left out: a customer may have it in a transfer. After a sale this does nothing. */
-  releaseNumber(key) { this.till.releaseNumber(key).catch(() => { /* the next cart has another key, and so another number */ }); },
-
-  clearDraft() {
-    this.releaseNumber(this.draft.key);
+  /** The next customer begins with nothing of this one. The number is left out: this customer may have it in a transfer. */
+  endCart() {
+    this.till.releaseNumber(this.draft.key).catch(() => { /* the next cart has another key, and so another number */ });   // after a sale this does nothing
     this.draft = newDraft();
-    this.buyer = null;
-    this.payAt = null;
     this.draftSafe = this.saveDraft(this.draft);
   },
+
+  /** The money received for this cart is in the hands of another person or in another shift, so it cannot become a sale here. */
+  get paidElsewhere() {
+    const { taken, tenant, paid } = this.draft;
+    const { user, shift } = this.state;
+    return paid.length > 0 && Boolean((taken && (taken.by !== user?.id || taken.shift !== shift?.name)) || (tenant && user?.tenant && tenant !== user.tenant));
+  },
+
+  /** What to say when a cart ends whose code may have been paid; empty when none was shown. */
+  codedWarning({ coded }) { return coded.length ? `${this.t.codedTitle(coded.map((sum) => money(sum)).join(', '))} ${this.t.codedText}` : ''; },
 
   go(route, { replace = false } = {}) {
     const hash = '#/' + route;
@@ -103,6 +103,7 @@ const app = {
     } finally {
       running.delete(name);
       if (!running.size) document.body.classList.remove('busy');
+      viewChanged();   // what was pressed has had its effect: a second tap was not meant for what stands there now
     }
   },
 
@@ -121,7 +122,7 @@ const hidden = new Set();   // banners that were dismissed in this window
 
 const SCREENS = {
   starting: start.startingScreen, who: start.whoScreen, signIn: start.signInScreen, tenant: start.tenantScreen, registers: start.registersScreen, open: start.openScreen,
-  sell: sellScreen, pay: payScreen, receipt: receiptScreen, receipts: receiptsScreen, return: returnScreen, close: closeScreen, closed: closedScreen, status: statusScreen,
+  sell: sellScreen, pay: payScreen, settle: settleScreen, receipt: receiptScreen, receipts: receiptsScreen, return: returnScreen, close: closeScreen, closed: closedScreen, status: statusScreen,
 };
 
 function wanted() {
@@ -132,6 +133,8 @@ function wanted() {
   if (phase === 'confirm-user') return { name: 'who' };
   if (name === 'status') return { name: 'status' };
   if (phase === 'signed-out') return { name: 'signIn' };
+  // Money that was received is given back before anybody goes on without the cart that it is for.
+  if (app.paidElsewhere || (app.draft.paid.length && (name === 'settle' || name === 'tenant'))) return { name: 'settle', param };
   if (user && !user.tenant && user.tenants.length > 1) return { name: 'tenant' };
   if (name === 'tenant' && user?.tenants.length > 1) return { name: 'tenant' };
   if (phase === 'no-register' || (name === 'registers' && phase === 'no-shift')) return { name: 'registers' };
@@ -195,7 +198,7 @@ function connection() {
 function renderHeader() {
   const { t, state } = app;
   // Before there is a register, no other screen could be behind the back button.
-  const inner = current && !ROOTS.has(current.name) && !(state.phase === 'no-register' && current.name !== 'status');
+  const inner = current && !ROOTS.has(current.name) && !(current.name === 'settle' && app.paidElsewhere) && !(state.phase === 'no-register' && current.name !== 'status');
   if (state.phase === 'starting') return fill(element('header'));
   const { kind, picture, text } = connection();
   fill(element('header'),
@@ -234,6 +237,7 @@ function openMenu() {
 
 async function signOut() {
   const { t, state } = app;
+  if (app.draft.paid.length) { app.go('settle'); return; }
   const notes = [state.online ? null : t.signOutOffline, state.outbox.waiting ? t.signOutUnsent(state.outbox.waiting) : null, state.shift ? t.signOutShift : null, app.draft.lines.length ? t.signOutCart : null].filter(Boolean);
   if (notes.length && !(await confirm({ title: t.signOutTitle, text: notes.map((n) => h('span', { class: 'para' }, n)), yes: t.signOut, no: t.cancel, closeLabel: t.close }))) return;
   await app.run('sign-out', () => app.till.signOut());
@@ -267,6 +271,7 @@ function renderBanner() {
     !storageSafe && { id: 'storage', kind: 'warn', text: t.bannerStorage, action: t.bannerDetails, run: () => app.go('status'), hide: true },
   ])].filter((b) => b && !hidden.has(b.id));
   const banner = all[0];
+  viewChanged();   // it moves everything below it
   fill(element('banner'), banner && h('div', { class: 'banner ' + banner.kind + (banner.buttons ? ' asks' : ''), role: 'status' }, icon('alert'), h('span', null, banner.text),
     banner.buttons && h('div', { class: 'answers' }, banner.buttons),
     banner.action && button(banner.action, { 'data-focus': 'banner', onclick: banner.run }),
@@ -298,11 +303,8 @@ function changed() {
   // Also at the start: a till without a price book still writes amounts and times in the chosen language.
   if (!before || state.book?.currency !== before.book?.currency) setFormat(app.language, state.book?.currency);
   if (state.shift?.mine) app.closed = null;
-  if (state.user?.tenant && app.draft.tenant && app.draft.tenant !== state.user.tenant) {
-    const paid = paidSoFar(app.draft.paid);
-    app.clearDraft();
-    if (paid) toast(app.t.paidOfOtherShop(money(paid)), { kind: 'bad' });
-  }
+  if (state.user?.tenant && app.draft.tenant && app.draft.tenant !== state.user.tenant && !app.draft.paid.length) app.endCart();
+  if (state.phase === 'signed-out' && app.draft.buyer) app.change({ buyer: null });
   if (restored && state.phase === 'selling' && app.sellsHere) {
     if (app.draft.lines.length) toast(app.t.cartRestored(pieces(app.draft.lines), time(restored)));
     restored = null;
@@ -340,18 +342,20 @@ async function main() {
   app.till = till;
   app.draft = claimed.draft;
   app.saveDraft = claimed.save;
+  app.paidInOtherWindows = claimed.elsewhere;
   till.setLanguage(app.language);
   if (claimed.restored) {
     // The window may have died after the sale was stored and before the cart was cleared.
     const sold = await till.sold(claimed.draft.key).catch(() => null);
     if (sold) {
-      app.clearDraft();
+      app.endCart();
       app.receipts.set(sold.id, sold);
       toast(app.t.cartWasSold(sold.printedNumber), { action: app.t.bannerDetails, onaction: () => app.go('receipt/' + encodeURIComponent(sold.id)) });
     } else restored = claimed.draft.savedAt;
   }
   till.addEventListener('change', changed);
   window.addEventListener('hashchange', () => show());
+  window.addEventListener('storage', () => { if (current?.name === 'close') current.screen.update(); });   // a cart of another window
   window.addEventListener('keydown', shortcuts);
   // Promotions start and end by the clock, also while nobody touches the screen.
   setInterval(() => { if (current?.name === 'sell') current.screen.update(); }, 30_000);

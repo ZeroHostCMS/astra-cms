@@ -308,6 +308,7 @@ legend { padding: 0 0 8px; } legend .muted { font-size: 14px; margin-left: 4px; 
 .change .give strong { color: var(--accent); font-size: 30px; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .split > .btn { min-height: 56px; } .split .field-error { grid-column: 1 / -1; }
+.settle { display: grid; gap: 12px; } .settle li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; } .settle strong { font-size: 20px; } .settle .btn { grid-column: 1 / -1; } .plain { color: var(--muted); }
 .paid { display: grid; gap: 6px; }
 .paid li { display: flex; align-items: center; gap: 10px; padding-left: 12px; border-radius: var(--radius); background: var(--ok-soft); } .paid .icon { color: var(--ok); } .paid .icon-btn .icon { color: var(--ink); }
 .paid span { flex: 1; }

@@ -21,11 +21,18 @@ export function closeScreen(app) {
     return [h('h1', { tabindex: '-1' }, t.closeTitle), shift ? h('p', { class: 'muted' }, t.closeShiftOf(shift.cashier, time(shift.openedAt))) : null];
   }
 
+  /** Money that was received for no sale is in the drawer, and nobody would know why the count is over. */
+  function held(mine, elsewhere) {
+    fill(root, head(),
+      mine ? note('bad', t.closePaid(money(mine)), ' ', button(t.closeSettle, { 'data-focus': 'settle', onclick: () => app.go('settle/close') })) : null,
+      elsewhere ? note('bad', t.closePaidElsewhere(money(elsewhere))) : null,
+      app.state.phase === 'counting' ? goOn() : null);
+  }
+
   /** Before the till stops selling: what will happen, and what is in the way. */
   function before() {
     const { online, outbox, user } = app.state;
     const cart = pieces(app.draft.lines);
-    const paid = paidSoFar(app.draft.paid);
     const others = outbox.others.reduce((sum, o) => sum + o.count, 0);
     const goStatus = () => button(t.closeGoStatus, { 'data-focus': 'unsent', onclick: () => app.go('status') });
     // What the server refused is no reason to keep a shift open for ever: a manager may close with it.
@@ -33,7 +40,7 @@ export function closeScreen(app) {
     fill(root, head(),
       h('ul', { class: 'facts' }, h('li', null, icon('lock'), t.closeStops), h('li', null, icon('cash'), t.countText), h('li', { class: 'strong' }, icon('alert'), user?.manager ? t.closeManager : t.closeOnce)),
       message ? note('bad', message) : null,
-      paid ? note('bad', t.closePaidOpen(money(paid)), ' ', button(t.closeGoCart, { 'data-focus': 'open-cart', onclick: () => app.go('cart') })) : cart ? note('warn', t.closeCartOpen(cart)) : null,
+      cart ? note('warn', t.closeCartOpen(cart)) : null,
       !online ? note('warn', t.closeOffline) : null,
       outbox.waiting ? note('warn', t.closeUnsent(outbox.waiting), ' ', kept ? null : goStatus()) : null,
       kept ? note('warn', user?.manager ? t.closeManagerMay(kept) : t.closeCallManager(kept), ' ', goStatus()) : null,
@@ -100,6 +107,8 @@ export function closeScreen(app) {
   }
 
   function show(moveFocus = false) {
+    const waiting = [paidSoFar(app.draft.paid), app.paidInOtherWindows()];
+    if (waiting[0] || waiting[1]) { kind = 'held'; held(...waiting); return; }
     const next = app.state.phase !== 'counting' ? 'before' : saved === null ? 'counting' : 'ready';
     if (next !== 'counting') { if (next === 'before') { field = null; saved = null; } }
     // Typing goes on while the state of the till changes around it.

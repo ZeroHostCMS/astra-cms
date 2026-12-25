@@ -4,7 +4,7 @@
 import { bare, emailLooksRight, paidSoFar, pieces, quickAmounts, taxCodeLooksRight } from './cart.js';
 import { qrMatrix, qrPath } from './qr.js';
 import { vietQr } from './vietqr.js';
-import { amount, announce, button, confirm, currencyDigits, dialog, fill, h, icon, iconButton, money, moneyField, note, spinner, SETTLE } from './ui.js';
+import { amount, announce, button, confirm, currencyDigits, dialog, fill, h, icon, iconButton, money, moneyField, note, spinner, toast, viewChanged, SETTLE } from './ui.js';
 
 export function payScreen(app) {
   const { t, till } = app;
@@ -13,8 +13,8 @@ export function payScreen(app) {
   const canQr = Boolean(register?.takesVietqr && bank && book?.currency === 'VND');
   const methods = [register?.takesCash && 'Cash', register?.takesVietqr && 'VietQR'].filter(Boolean);
 
-  app.payAt ??= new Date();
-  let total = app.priced(app.payAt).priced?.total ?? null;
+  if (!app.draft.payAt) app.change({ payAt: new Date() });
+  let total = app.priced(app.draft.payAt).priced?.total ?? null;
   let method = methods[0];
   let tendered = null;       // null: exactly what is due
   let split = false;
@@ -41,7 +41,7 @@ export function payScreen(app) {
   const splitAmount = () => (part !== null && part > 0 && part <= left() ? part : null);
   const due = () => (split ? splitAmount() ?? 0 : left());
 
-  const coded = () => app.draft.coded ?? [];
+  const coded = () => app.draft.coded;
 
   /** A code that is gone from the screen may still be on the phone of the customer, or paid. */
   function showCoded() {
@@ -180,14 +180,14 @@ export function payScreen(app) {
     finish.disabled = selling || total === null || left() < 0 || (left() > 0 && (!sum || short || (method === 'VietQR' && !(canQr && transferNote)) || !method));
     fill(foot,
       left() > 1 && method ? button(split ? t.splitStop : t.split, { kind: 'quiet', 'data-focus': 'split', onclick: () => { split = !split; part = null; tendered = null; show(); if (split) panel.querySelector('input')?.focus(); } }) : null,
-      app.state.book ? button(app.buyer ? t.buyerSet(app.buyer.name || app.buyer.taxCode || app.buyer.email || app.buyer.address) : t.buyer, { kind: 'quiet', iconName: app.buyer ? 'check' : 'receipt', 'data-focus': 'buyer', onclick: () => editBuyer(app, showFoot) }) : null,
+      app.state.book ? button(app.draft.buyer ? t.buyerSet(app.draft.buyer.name || app.draft.buyer.taxCode || app.draft.buyer.email || app.draft.buyer.address) : t.buyer, { kind: 'quiet', iconName: app.draft.buyer ? 'check' : 'receipt', 'data-focus': 'buyer', onclick: () => editBuyer(app, showFoot) }) : null,
       // Next to the button that it is about, where no small screen can scroll it away.
       method === 'VietQR' && canQr && transferNote && sum ? note('warn', t.qrWarning) : null,
       finish);
   }
 
   function showSummary() {
-    const { priced } = app.priced(app.payAt);
+    const { priced } = app.priced(app.draft.payAt);
     const nets = new Map((priced?.lines ?? []).map((l) => [l.row, l]));
     fill(summary, h('h2', null, t.cart, ' ', h('span', { class: 'muted' }, t.pieces(pieces(app.draft.lines)))),
       h('ul', null, app.draft.lines.map((line) => h('li', null, h('span', { class: 'qty' }, line.qty + ' ×'), h('span', null, line.title, line.optionTitles.length ? h('small', null, line.optionTitles.join(', ')) : null), h('span', null, amount(nets.get(line.row)?.net ?? 0))))),
@@ -213,7 +213,7 @@ export function payScreen(app) {
 
   /** False when the cart costs something else than what is on the screen; the new total is shown instead. */
   function stillTheSame() {
-    const { priced, error } = app.priced(app.payAt);
+    const { priced, error } = app.priced(app.draft.payAt);
     if (priced && priced.total === total) return true;
     total = priced?.total ?? null;
     tendered = null;
@@ -238,7 +238,8 @@ export function payScreen(app) {
   function takePart(payment) {
     if (!stillTheSame()) return;
     clearTimeout(shown);
-    app.change({ paid: [...app.draft.paid, payment], coded: payment.method === 'VietQR' ? coded().filter((sum) => sum !== payment.amount) : coded() });
+    const { user, shift } = app.state;
+    app.change({ paid: [...app.draft.paid, payment], taken: app.draft.taken ?? { shift: shift.name, by: user.id, name: user.name }, coded: payment.method === 'VietQR' ? coded().filter((sum) => sum !== payment.amount) : coded() });
     split = false;
     part = null;
     tendered = null;
@@ -250,17 +251,17 @@ export function payScreen(app) {
 
   async function removePart(i) {
     if (!(await confirm({ title: t.paidRemoveTitle, text: t.paidRemoveText, yes: t.paidRemoveYes, no: t.cancel, closeLabel: t.close, danger: true }))) return;
-    app.change({ paid: app.draft.paid.filter((_, n) => n !== i) });
+    giveBack(app, i);
     show();
   }
 
   function sell(payments) {
-    const { key, lines } = app.draft;
+    const { key, lines, buyer, payAt } = app.draft;
     selling = true;
     showFoot();
     return app.run('sell', async () => {
-      const receipt = await till.sell({ key, at: app.payAt, lines: bare(lines), payments, ...(app.buyer ? { buyer: app.buyer } : {}) });
-      app.clearDraft();
+      const receipt = await till.sell({ key, at: payAt, lines: bare(lines), payments, ...(buyer ? { buyer } : {}) });
+      app.endCart();
       app.receipts.set(receipt.id, receipt);
       app.justSold = receipt.id;
       app.go('receipt/' + encodeURIComponent(receipt.id), { replace: true });
@@ -292,6 +293,52 @@ export function payScreen(app) {
   };
 }
 
+/** One part of the money is back with the customer. */
+function giveBack(app, i) {
+  const paid = app.draft.paid.filter((_, n) => n !== i);
+  app.change({ paid, taken: paid.length ? app.draft.taken : null });
+}
+
+/**
+ * Money was received for a cart that ends without a sale, or that somebody else began or began in another shift. Every part
+ * is given back and said to be, and with the last one the cart ends.
+ */
+export function settleScreen(app, { param: then }) {
+  const { t } = app;
+  const root = h('div', { class: 'page narrow' });
+
+  function show() {
+    const { paid, taken, lines } = app.draft;
+    const other = app.paidElsewhere;
+    fill(root, h('h1', { tabindex: '-1' }, t.settleTitle(money(paidSoFar(paid)))),
+      note('warn', other && taken ? t.settleOther(taken.name) : t.settleText),
+      h('ul', { class: 'plain' }, lines.map((l) => h('li', null, `${l.qty} × ${l.title}`))),
+      h('ul', { class: 'settle' }, paid.map((p, i) => h('li', { class: 'card' }, h('span', null, p.method === 'Cash' ? t.cash : t.vietqr), h('strong', null, money(p.amount)),
+        button(p.method === 'Cash' ? t.settleCash : t.settleTransfer, { kind: 'big', iconName: 'returned', 'data-focus': 'given-' + i, onclick: () => given(i) })))),
+      h('p', { class: 'hint' }, t.settleEnds),
+      other ? null : button(t.settlePay, { kind: 'quiet', iconName: 'cash', 'data-focus': 'go-on', onclick: () => app.go('pay', { replace: true }) }));
+    root.scrollTop = 0;
+  }
+
+  function given(i) {
+    const { draft } = app;
+    if (draft.paid.length > 1) {
+      giveBack(app, i);
+      show();
+      viewChanged();   // the button of the next part stands there now
+      announce(t.settleTitle(money(paidSoFar(app.draft.paid))));
+      return;
+    }
+    app.endCart();
+    const coded = app.codedWarning(draft);
+    toast(coded ? `${t.cartCleared}. ${coded}` : t.cartCleared, { kind: coded ? 'bad' : 'ok' });
+    app.go(then === 'close' ? 'close' : '', { replace: true });
+  }
+
+  show();
+  return { title: t.settleTitle(money(paidSoFar(app.draft.paid))), element: root, update: show, back: () => app.go(then === 'close' ? 'close' : 'cart') };
+}
+
 export function qrPicture({ size, path }, label) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -313,7 +360,7 @@ function editBuyer(app, saved) {
   const box = dialog({ title: t.buyer, closeLabel: t.close });
   const field = (id, label, attrs) => {
     const problem = h('p', { class: 'field-error', id: `buyer-${id}-error`, role: 'alert' });
-    const input = h('input', { id: 'buyer-' + id, type: 'text', autocomplete: 'off', value: app.buyer?.[id] ?? '', 'aria-describedby': problem.id, ...attrs });
+    const input = h('input', { id: 'buyer-' + id, type: 'text', autocomplete: 'off', value: app.draft.buyer?.[id] ?? '', 'aria-describedby': problem.id, ...attrs });
     return { id, input, problem, element: h('div', { class: 'field' }, h('label', { for: input.id }, label), input, problem) };
   };
   const fields = [
@@ -335,10 +382,10 @@ function editBuyer(app, saved) {
       if (value) buyer[id] = id === 'taxCode' ? value.replace(/\s/g, '') : value;
     }
     if (wrong) { wrong.focus(); return; }
-    app.buyer = Object.keys(buyer).length ? buyer : null;
+    app.change({ buyer: Object.keys(buyer).length ? buyer : null });
     box.close();
     saved();
   };
   fill(box.body, h('form', { class: 'stack', novalidate: true, onsubmit: (e) => { e.preventDefault(); save(); } }, h('p', { class: 'muted' }, t.buyerText), fields.map((f) => f.element), h('button', { type: 'submit', hidden: true })));
-  fill(box.footer, app.buyer ? button(t.buyerClear, { kind: 'big', onclick: () => { app.buyer = null; box.close(); saved(); } }) : null, button(t.save, { kind: 'primary big', onclick: save }));
+  fill(box.footer, app.draft.buyer ? button(t.buyerClear, { kind: 'big', onclick: () => { app.change({ buyer: null }); box.close(); saved(); } }) : null, button(t.save, { kind: 'primary big', onclick: save }));
 }

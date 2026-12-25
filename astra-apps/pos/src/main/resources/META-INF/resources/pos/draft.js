@@ -1,10 +1,23 @@
-// The unfinished cart, kept on the device so that a reload, a new sign-in or a closed browser does not lose it. It holds
-// item codes, quantities, what was already paid and which amounts were shown in a payment code, and nothing about the buyer. Each window has a cart of its own: a lock
-// that the browser drops when the window dies tells which carts belong to nobody any more.
+// The unfinished cart, with everything that belongs to its customer and to nobody after them. It ends by being replaced as a
+// whole, so a new field needs no rule of its own. What KEPT names is stored on the device, so that a reload, a new sign-in or a
+// closed browser does not lose it. Each window has a cart of its own: a lock that the browser drops when the window dies tells
+// which carts belong to nobody any more.
 
 const PREFIX = 'astra-pos.cart.';
 
-export const newDraft = (tenant = null) => ({ key: uuid(), tenant, savedAt: null, lines: [], paid: [], coded: [] });
+export const newDraft = (tenant = null) => ({
+  key: uuid(), tenant, savedAt: null, lines: [],
+  paid: [],       // parts of the total that were received
+  taken: null,    // of the first of them: { shift, by, name }, the shift and the person that have the money
+  coded: [],      // amounts that were shown in a payment code
+  buyer: null,    // who wants an invoice
+  payAt: null,    // when the total was shown to the customer; the sale is priced with this moment
+});
+
+/** Not the buyer: personal data does not stay on the device. Not the moment of the total: after a break it is shown anew. */
+const KEPT = ['key', 'tenant', 'lines', 'paid', 'taken', 'coded'];
+
+const received = (draft) => draft.paid.reduce((sum, p) => sum + p.amount, 0);
 
 export function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -31,9 +44,10 @@ function hold(locks, name) {
 }
 
 /**
- * Finds the newest cart that no other window works on, or starts an empty one.
+ * Finds the cart that no other window works on, or starts an empty one. One with money received comes first, then the newest.
  *
- * @returns {Promise<{draft: Object, restored: boolean, save: (draft: Object) => boolean}>} `save` says whether it worked
+ * @returns {Promise<{draft: Object, restored: boolean, save: (draft: Object) => boolean, elsewhere: () => number}>} `save` says whether it
+ *   worked; `elsewhere` is the money received for the unfinished carts of other windows, also of closed ones
  */
 export async function claimDraft({ storage, locks, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const find = async () => {
@@ -48,17 +62,18 @@ export async function claimDraft({ storage, locks, wait = (ms) => new Promise((r
   const name = found?.name ?? PREFIX + uuid();
   if (!found) await hold(locks, name);
   return {
-    draft: found?.draft ?? newDraft(),
+    draft: { ...newDraft(), ...found?.draft },
     restored: Boolean(found),
     save(draft) {
       try {
         if (!draft.lines.length && !draft.paid.length) storage.removeItem(name);
-        else storage.setItem(name, JSON.stringify({ ...draft, savedAt: new Date().toISOString() }));
+        else storage.setItem(name, JSON.stringify({ ...Object.fromEntries(KEPT.map((field) => [field, draft[field]])), savedAt: new Date().toISOString() }));
         return true;
       } catch {
         return false;
       }
     },
+    elsewhere: () => saved(storage).reduce((sum, other) => sum + (other.name === name ? 0 : received(other.draft)), 0),
   };
 }
 
@@ -74,5 +89,5 @@ function saved(storage) {
       } catch { /* not ours, or damaged: leave it alone */ }
     }
   } catch { /* the browser refuses storage: the cart lives as long as the page */ }
-  return all.sort((a, b) => String(b.draft.savedAt).localeCompare(String(a.draft.savedAt)));
+  return all.sort((a, b) => Boolean(received(b.draft)) - Boolean(received(a.draft)) || String(b.draft.savedAt).localeCompare(String(a.draft.savedAt)));
 }

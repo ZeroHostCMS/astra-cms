@@ -69,3 +69,29 @@ test('damaged content is ignored, and a refusing storage is reported', async () 
   storage.setItem = () => { throw new Error('full'); };
   assert.equal(save(withLine()), false);
 });
+
+test('nothing about the buyer is written, and a stored cart has every field of a new one', async () => {
+  const storage = new Storage();
+  const { save } = await claimDraft({ storage, locks: undefined, wait });
+  save({ ...withLine(), buyer: { name: 'Khách A' }, payAt: new Date(), later: 'a field that nobody thought about' });
+  const written = [...storage.map.values()].join();
+  assert.doesNotMatch(written, /Khách A|buyer|payAt|later/);
+  storage.setItem('astra-pos.cart.old', JSON.stringify({ key: 'k', lines: withLine().lines, paid: [{ method: 'Cash', amount: 1000 }] }));
+  const { draft } = await claimDraft({ storage, locks: undefined, wait });
+  assert.deepEqual(Object.keys(newDraft()).filter((field) => !(field in draft)), []);
+});
+
+test('a cart with money received is taken up first, and that of another window is told of', async () => {
+  const storage = new Storage();
+  const locks = new Locks();
+  const first = await claimDraft({ storage, locks: locks.window(1), wait });
+  const second = await claimDraft({ storage, locks: locks.window(2), wait });
+  const paid = { ...withLine(), paid: [{ method: 'Cash', amount: 1000 }, { method: 'VietQR', amount: 500 }] };
+  first.save(paid);
+  assert.deepEqual([first.elsewhere(), second.elsewhere()], [0, 1500]);
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
+  second.save(withLine());   // newer, but without money
+  locks.close(1);
+  locks.close(2);
+  assert.equal((await claimDraft({ storage, locks: locks.window(3), wait })).draft.key, paid.key);
+});

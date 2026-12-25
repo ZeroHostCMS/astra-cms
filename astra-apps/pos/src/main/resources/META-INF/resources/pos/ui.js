@@ -185,14 +185,18 @@ export function announce(text) {
 }
 
 let toastTimer;
+/** Shows a sentence for a moment. Returns how to take it away before. */
 export function toast(text, { kind = 'info', action, onaction } = {}) {
   const box = document.getElementById('toast');
   clearTimeout(toastTimer);
-  const hide = () => box.replaceChildren();
-  box.replaceChildren(h('div', { class: 'toast ' + kind, role: kind === 'bad' ? 'alert' : 'status' },
+  const hide = () => { if (node.isConnected) { node.remove(); viewChanged(); } };
+  const node = h('div', { class: 'toast ' + kind, role: kind === 'bad' ? 'alert' : 'status' },
     icon({ bad: 'alert', ok: 'check', info: 'check' }[kind]), h('span', null, text),
-    action && h('button', { type: 'button', class: 'btn', onclick: () => { hide(); onaction(); } }, action)));
+    action && h('button', { type: 'button', class: 'btn', onclick: () => { hide(); onaction(); } }, action));
+  box.replaceChildren(node);
+  appeared(node);
   toastTimer = setTimeout(hide, kind === 'bad' ? 8000 : 5000);
+  return hide;
 }
 
 /* ---------- a second tap in the same place ---------- */

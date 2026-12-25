@@ -6,7 +6,7 @@
 import { modifiersOf, paidSoFar, pieces, put, search, searchIndex, setQty } from './cart.js';
 import { uuid } from './draft.js';
 import { chooseOptions } from './screen-options.js';
-import { amount, announce, appeared, button, confirm, fill, h, icon, iconButton, money, note, spinner, stepper, toast } from './ui.js';
+import { amount, announce, appeared, button, fill, h, icon, iconButton, money, note, spinner, stepper, toast, viewChanged } from './ui.js';
 
 /** More tiles than anybody reads; typing one more letter is faster than scrolling. */
 const RESULTS = 60;
@@ -145,6 +145,8 @@ export function sellScreen(app, { view }) {
 
   /* ---------- cart ---------- */
 
+  let dropUndo;
+
   async function pick(item, bySearch = false) {
     const modifiers = modifiersOf(book, item);
     let chosen = { qty: 1, options: [], optionTitles: [], pay: false };
@@ -153,6 +155,7 @@ export function sellScreen(app, { view }) {
       if (!chosen) return;
     }
     const line = { row: uuid(), item: item.code, title: item.title, qty: chosen.qty, options: chosen.options, optionTitles: chosen.optionTitles };
+    if (!app.draft.lines.length) dropUndo?.();   // the cart of the next customer
     app.change({ lines: put(app.draft.lines, line) });
     if (bySearch) { input.value = ''; showMenu(); input.focus(); }
     showCart();
@@ -176,46 +179,32 @@ export function sellScreen(app, { view }) {
 
   /** What is said when lines go away; louder when the customer of an emptied cart may have paid by a code. */
   function sayGone(was, text) {
-    const coded = !app.draft.lines.length && was.coded?.length ? `. ${t.codedTitle(was.coded.map((sum) => money(sum)).join(', '))} ${t.codedText}` : '';
-    const emptied = !app.draft.lines.length;
-    toast(text + coded, { kind: coded ? 'bad' : undefined, action: t.undo, onaction: () => undo(was, emptied) });
+    const coded = app.draft.lines.length ? '' : app.codedWarning(was);
+    dropUndo = toast(coded ? `${text}. ${coded}` : text, { kind: coded ? 'bad' : undefined, action: t.undo, onaction: () => undo(was) });
   }
 
-  /** Money that was received belongs to this cart. It goes back to the customer first, or the next one would pay less. */
-  async function mayEmpty() {
-    const { key, paid } = app.draft;
-    if (!paid.length) return true;
-    const parts = paid.map((p) => `${p.method === 'Cash' ? t.cash : t.vietqr} ${money(p.amount)}`).join(', ');
-    if (!(await confirm({ title: t.clearPaidTitle(money(paidSoFar(paid))), text: t.clearPaidText(parts), yes: t.clearPaidYes, no: t.cancel, closeLabel: t.close, danger: true }))) return false;
-    if (app.draft.key !== key) return false;
-    app.change({ paid: [] });
-    return true;
-  }
-
-  const before = () => ({ ...app.draft, buyer: app.buyer });
-
-  async function change(line, qty) {
-    const lines = setQty(app.draft.lines, line.row, qty);
-    if (!lines.length && !(await mayEmpty())) return;
-    const was = before();
+  function change(line, qty) {
+    const was = app.draft;
+    const lines = setQty(was.lines, line.row, qty);
+    if (!lines.length && was.paid.length) { app.go('settle'); return; }
     app.change({ lines });
     showCart();
+    if (lines.length < was.lines.length) viewChanged();   // the next line has moved up under the finger
     if (qty < 1) sayGone(was, t.lineRemoved(line.title));
     announce(t.totalIs(money(app.priced().priced?.total ?? 0)));
   }
 
-  /** Brings back the lines, unless that cart was sold or replaced meanwhile. */
-  function undo(was, emptied) {
-    if (app.draft.key !== was.key) return;
-    app.change({ lines: was.lines, coded: was.coded });
-    if (emptied) app.buyer = was.buyer;
+  /** Brings back the lines, or all of a cart that has ended when no other was begun. */
+  function undo(was) {
+    if (app.draft.key === was.key) app.change({ lines: was.lines });
+    else if (!app.draft.lines.length) app.change(was);
     showCart();
   }
 
-  async function clearCart() {
-    if (!(await mayEmpty())) return;
-    const was = before();
-    app.change({ lines: [] });
+  function clearCart() {
+    const was = app.draft;
+    if (was.paid.length) { app.go('settle'); return; }
+    app.endCart();
     showCart();
     sayGone(was, t.cartCleared);
   }
@@ -226,7 +215,7 @@ export function sellScreen(app, { view }) {
       app.go('cart');
       return;
     }
-    app.payAt = null;
+    app.change({ payAt: null });
     app.go('pay');
   }
 
@@ -239,7 +228,7 @@ export function sellScreen(app, { view }) {
 
     fill(cart,
       h('div', { class: 'cart-head' }, h('h1', { tabindex: '-1' }, t.cart), count ? h('span', { class: 'muted' }, t.pieces(count)) : null,
-        lines.length || app.draft.paid.length ? button(t.cartClear, { kind: 'quiet', iconName: 'trash', 'data-focus': 'clear', onclick: clearCart }) : null),
+        lines.length ? button(t.cartClear, { kind: 'quiet', iconName: 'trash', 'data-focus': 'clear', onclick: clearCart }) : null),
       lines.length ? h('ul', { class: 'lines' }, lines.map((line) => cartLine(line, priceOf.get(line.row), titles)))
         : h('div', { class: 'empty' }, icon('receipt'), h('strong', null, t.cartEmpty), h('p', null, t.cartEmptyText)),
       h('div', { class: 'cart-foot' },
