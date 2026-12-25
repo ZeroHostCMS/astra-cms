@@ -23,6 +23,15 @@ public interface McpTool {
     List<String> reads();
 
     /**
+     * DocTypes the tool creates documents of, as the caller: the kernel refuses the call of somebody who may not create
+     * them. Documents an app creates are otherwise not checked against anybody's permissions. A tool that only reads
+     * keeps the default.
+     */
+    default List<String> creates() {
+        return List.of();
+    }
+
+    /**
      * Whether a successful call may commit a write. The kernel then answers with {@code X-Tx-LSN}, the WAL position
      * after the call, so the client can demand read-your-writes from replicas. Read-only tools keep the default.
      */

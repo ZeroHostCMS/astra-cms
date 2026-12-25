@@ -19,7 +19,8 @@ import java.util.Map;
 /**
  * Runs an app's {@link McpTool} for the authenticated caller of the current request, whichever endpoint received it
  * (the MCP server, or a REST facade such as the dispatch copilot): binds the caller's tenant, requires full read
- * permission (own reads are not enough: a tool does not filter by owner) on every DocType in {@link McpTool#reads()},
+ * permission (own reads are not enough: a tool does not filter by owner) on every DocType in {@link McpTool#reads()} and
+ * create permission on those in {@link McpTool#creates()},
  * logs user, tenant and tool, and masks PII in the result. Whether the call may have written is reported so the
  * endpoint can answer with {@code X-Tx-LSN}.
  */
@@ -42,11 +43,12 @@ public class AppToolInvoker {
         return tools.stream().toList();
     }
 
-    /** The tool, after checking the caller may read everything it reads; unknown names are an {@link IllegalArgumentException}. */
+    /** The tool, after checking the caller may read everything it reads and create what it creates; unknown names are an {@link IllegalArgumentException}. */
     public McpTool authorize(String name) {
         McpTool tool = tools.stream().filter(t -> t.name().equals(name)).findFirst()
                 .orElseThrow(() -> new InvalidArgumentException(Message.of("ai.tool.unknown", "tool", name)));
         for (String doctype : tool.reads()) permissions.require(doctype, tenant.roles(), Action.READ);
+        for (String doctype : tool.creates()) permissions.require(doctype, tenant.roles(), Action.CREATE);
         return tool;
     }
 
