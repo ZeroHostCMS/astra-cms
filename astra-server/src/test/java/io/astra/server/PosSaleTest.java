@@ -588,6 +588,37 @@ class PosSaleTest {
     }
 
     @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-rules/cashier")
+    void aBookWithUnknownPriceRulesIsAReasonOfItsOwnAndTheSaleIsKept() {
+        cafe("sale-rules");
+        String shift = shift("sale-rules", "K1", AN);
+        Map<String, Object> plain = sale("sale-rules", shift, "LATTE 1 45000");
+        Map<String, Object> options = sale("sale-rules", shift, "LATTE 1 45000 SUGAR:NONE");
+        for (Map<String, Object> sale : List.of(plain, options)) {
+            sale.put("price_book", "fake-rules");
+            send("sale-rules", sale).then().statusCode(201).body("docstatus", equalTo(1)).body("data.price_check", equalTo("UnknownRules"))
+                    .body("data.total", equalTo(45_000)).body("data.book_total", nullValue());
+            assertEquals(3, rows(cost("sale-rules", sale)).size());   // the plain drink left stock
+        }
+        assertEquals(List.of(), gaps(cost("sale-rules", plain)));
+        assertEquals(List.of("LATTE OptionsUnknown"), gaps(cost("sale-rules", options)));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-lines/cashier")
+    void aSaleHasAtMostTwoHundredLines() {
+        cafe("sale-lines");
+        String shift = shift("sale-lines", "K1", AN);
+        String[] lines = IntStream.range(0, 201).mapToObj(i -> "WATER 1 10000").toArray(String[]::new);
+        refused("sale-lines", sale("sale-lines", shift, lines), "pos.sale.lines-too-many lines");
+        in("sale-lines").body(text(sale("sale-lines", shift, lines))).post("/api/doc/PosSale").then().statusCode(422).body("details.code", contains("pos.sale.lines-too-many"));
+        Map<String, Object> most = sale("sale-lines", shift, Arrays.copyOf(lines, 200));
+        send("sale-lines", most).then().statusCode(201).body("data.price_check", equalTo("OK"));
+        assertEquals(200, cost("sale-lines", most).rows("rows").size());
+        assertEquals("-100", inStock("sale-lines", "WATER", "W1").split(" ")[0]);
+    }
+
+    @Test
     @TestSecurity(user = AN, roles = "/tenants/sale-book/cashier")
     void aSaleIsPricedWithTheBookThatItsTillHad() {
         cafe("sale-book");

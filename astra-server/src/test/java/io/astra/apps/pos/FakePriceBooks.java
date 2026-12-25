@@ -17,8 +17,9 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Test-only: two small price books, so that sales can be tested without a menu. Book {@code fake-1} has no promotions and
- * {@code fake-2} takes 10 % off every latte. The qualifier keeps it out of the way of whoever injects the real books.
+ * Test-only: small price books, so that sales can be tested without a menu. Book {@code fake-1} has no promotions,
+ * {@code fake-2} takes 10 % off every latte, and {@code fake-rules} was made for price rules that nobody here knows. The
+ * qualifier keeps them out of the way of whoever injects the real books.
  */
 @ApplicationScoped
 @FakePriceBooks.Fake
@@ -36,13 +37,14 @@ public class FakePriceBooks implements PriceBooks {
 
     @Override
     public Optional<PriceBook> version(String version) {
-        return version.equals("fake-1") || version.equals("fake-2") ? Optional.of(new Book(version)) : Optional.empty();
+        return List.of("fake-1", "fake-2", "fake-rules").contains(version) ? Optional.of(new Book(version)) : Optional.empty();
     }
 
     private record Book(String version) implements PriceBook {
 
         @Override
         public Priced price(Cart cart) {
+            requireKnownRules();
             PRICED_AT.put(cart.store(), cart.at());
             List<Priced.Line> lines = new ArrayList<>();
             for (Cart.Line line : cart.lines()) {
@@ -59,6 +61,7 @@ public class FakePriceBooks implements PriceBooks {
 
         @Override
         public Consumption.Line consumption(Cart.Line line) {
+            requireKnownRules();
             known(ITEMS, line.item());
             String size = null;
             List<Change> changes = new ArrayList<>();
@@ -69,6 +72,10 @@ public class FakePriceBooks implements PriceBooks {
                 if (option.equals("EXTRA:SHOT")) changes.add(Change.by("COFFEE", new BigDecimal(9), "G"));
             }
             return new Consumption.Line(line.row(), line.item(), size, BigDecimal.valueOf(line.qty()), changes);
+        }
+
+        private void requireKnownRules() {
+            if (version.equals("fake-rules")) throw new PriceBookException(Message.of("pos.price-book.rules-unknown", "version", version, "rules", 9));
         }
 
         private static long known(Map<String, Long> prices, String code) {

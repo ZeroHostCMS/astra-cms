@@ -19,6 +19,9 @@ import java.util.regex.Pattern;
  */
 final class SaleForm {
 
+    /** The most lines that a price book prices in one cart, and so the most that a till sells at once. */
+    static final int MAX_LINES = 200;
+
     /** More pieces than anybody rings up in one line. */
     static final int MAX_QUANTITY = 10_000;
 
@@ -40,6 +43,7 @@ final class SaleForm {
             checkQuantities(sale, errors);
         } else {
             if (!Pos.blank(sale.get("original"))) errors.add(Message.of("pos.sale.only-for-returns", "field", "original"));
+            if (sale.rows("lines").size() > MAX_LINES) errors.add(Message.of("pos.sale.lines-too-many", "field", "lines", "max", MAX_LINES));
             checkQuantities(sale, errors);
             checkAmounts(sale, errors);
         }

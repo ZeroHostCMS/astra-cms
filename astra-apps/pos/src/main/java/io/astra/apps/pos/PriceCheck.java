@@ -21,6 +21,9 @@ import java.util.Optional;
 @ApplicationScoped
 class PriceCheck {
 
+    /** Why a book refuses every cart: it was made for price rules that this server does not have. */
+    private static final String RULES_UNKNOWN = "pos.price-book.rules-unknown";
+
     /** Every source of price books. */
     @Inject @Any Instance<PriceBooks> sources;
     @Inject BusinessClock clock;
@@ -42,8 +45,9 @@ class PriceCheck {
         Priced priced;
         try {
             priced = book.get().price(new Cart(sale.getString("store"), at, lines.stream().map(SaleForm::cartLine).toList()));
-        } catch (PriceBookException notInTheBook) {
-            sale.set("price_check", "NotPriceable");
+        } catch (PriceBookException refused) {
+            // The cashier can do nothing about the rules, so this must not look like a cart that was put together wrongly.
+            sale.set("price_check", RULES_UNKNOWN.equals(refused.reason().code()) ? "UnknownRules" : "NotPriceable");
             return;
         }
         Currency currency = tenant.baseCurrency();   // asked once: inside a transaction every answer may be a query
