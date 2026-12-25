@@ -323,9 +323,12 @@ class PosTillApiTest {
         in(t).queryParam("docstatus", 1).get("/api/doc/PosSale").then().statusCode(200).body("name", containsInAnyOrder(arrived.get("receipt_id"), open.get("receipt_id"), draft.get("receipt_id")))
                 .body("data.sent_by", containsInAnyOrder(null, MANAGER, MANAGER));
 
-        // After the shift was closed by a manager
+        // After the shift was closed by a manager, who counted again
+        put(t, "PosShift/" + shift.path("name"), Map.of("counted_cash", 700_000)).statusCode(200).body("data.counted_by", equalTo(AN)).body("data.first_counted_by", equalTo(AN));
         signIn(t, MANAGER, "store-manager");
-        put(t, "PosShift/" + shift.path("name"), Map.of("counted_cash", 740_000)).statusCode(200);
+        put(t, "PosShift/" + shift.path("name"), Map.of("counted_cash", 740_000)).statusCode(200).body("data.counted_by", equalTo(MANAGER)).body("data.first_counted_by", equalTo(AN))
+                .body("data.first_count", equalTo(700_000));
+        put(t, "PosShift/" + shift.path("name"), Map.of("counted_cash", 740_000)).statusCode(200).body("data.counts", equalTo(2));   // the same count
         in(t).post("/api/doc/PosShift/" + shift.path("name") + "/submit").then().statusCode(200).body("data.sales_count", equalTo(3)).body("data.cash_difference", equalTo(0));
         Map<String, Object> last = sale(shift, 4, book, CASH);
         send(t, last).statusCode(422).body("details.code", contains("pos.shift.closed"));

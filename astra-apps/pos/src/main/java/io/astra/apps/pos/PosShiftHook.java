@@ -156,8 +156,12 @@ public class PosShiftHook implements DocLifecycleHook {
             if (!manager && counts >= MOST_COUNTS) throw DocValidationException.of("pos.shift.counted-too-often", "field", COUNT, "max", MOST_COUNTS);
             shift.set("counts", counts + 1);
             shift.set("counted_receipts", receipts);
+            shift.set("counted_by", caller.userId() == null ? shift.owner() : caller.userId());
+            if (Pos.blank(stored.get("first_count"))) {
+                shift.set("first_count", shift.get(COUNT));
+                shift.set("first_counted_by", shift.get("counted_by"));
+            }
         }
-        if (Pos.blank(stored.get("first_count")) && !Pos.blank(shift.get(COUNT))) shift.set("first_count", shift.get(COUNT));
     }
 
     /** A field other than the count that differs from what is stored. */
