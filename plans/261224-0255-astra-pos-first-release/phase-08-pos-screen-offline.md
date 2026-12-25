@@ -29,7 +29,8 @@ A cashier sells quickly on a tablet or phone browser, with or without internet.
 - Unsynced sales are never deleted automatically. The app requests persistent storage and warns when it is refused.
 - Opening and closing a shift, and returns, need a connection. Closing also needs an empty outbox on that device.
 - Tokens can expire offline: selling goes on under the cashier who opened the shift, and syncing waits for that cashier to sign in again. Signing in as someone else does not send their sales.
-- The price book carries a version. A till older than 24 hours shows a warning.
+- The price book carries a version. While online, the till asks for a book when a shift opens, when the connection returns, and every 15 minutes; an unchanged menu costs one small answer. A book fetched more than 24 hours ago shows a warning.
+- The till uses the version that this request names, in the new book or in the 409 answer. It never picks the newest book from a list, because an older book can be stored after a newer one.
 - Several tabs: one holds the outbox using the Web Locks API.
 
 **Rules the server already expects**
