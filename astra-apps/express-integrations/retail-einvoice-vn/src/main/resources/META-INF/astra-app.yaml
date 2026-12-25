@@ -1,0 +1,12 @@
+id: retail-einvoice-vn
+version: 1.0.0
+tier: isolated-jvm
+entrypoint: vn.einvoice.retail.RetailEInvoiceVn
+spi: io.astra.spi.integration.RetailInvoiceProvider
+provenance: { author: astra-localisation-vn, generator: human }
+capabilities:
+  network: [ "http://partner-sandbox:8090" ]      # a sandbox: nothing issued there is an invoice
+config:
+  base-url: http://partner-sandbox:8090
+  series: 1C26MAA
+runtime: { timeout: 3s, max-concurrency: 16 }

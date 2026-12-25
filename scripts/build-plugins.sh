@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Express demo's Tier 1 plugins (carrier and e-invoice) and copies each jar to
+# Builds the demo's Tier 1 plugins (carrier, e-invoice and retail e-invoice) and copies each jar to
 # astra-apps/express-integrations/plugins/<id>-<version>.jar, where scripts/demo-tiers.sh uploads them from.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -8,7 +8,7 @@ if JDK25=$(/usr/libexec/java_home -v 25 2>/dev/null); then export JAVA_HOME="$JD
 ./mvnw -q -f astra-apps/express-integrations/pom.xml package -DskipTests
 out=astra-apps/express-integrations/plugins
 mkdir -p "$out"
-for m in fastship-1.0.0 fastship-1.1.0 fastship-1.2.0-bad einvoice-vn einvoice-kh; do
+for m in fastship-1.0.0 fastship-1.1.0 fastship-1.2.0-bad einvoice-vn einvoice-kh retail-einvoice-vn; do
   dir=astra-apps/express-integrations/$m
   id=$(sed -n 's/^id: *//p' "$dir/src/main/resources/META-INF/astra-app.yaml")
   version=$(sed -n 's/^version: *//p' "$dir/src/main/resources/META-INF/astra-app.yaml")

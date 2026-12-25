@@ -1,23 +1,28 @@
 """Sandbox of the demo's outside partners: FastShip (a last-mile carrier) and two tax authorities' e-invoice
-services (Vietnam, Cambodia). Partners give integrators a sandbox like this one; it answers with realistic codes
+services (Vietnam, Cambodia), with a service of its own for the receipts of shops in Vietnam. Nothing it issues is an
+invoice. Partners give integrators a sandbox like this one; it answers with realistic codes
 after 20-80 ms. Standard library only. Run: python3 partner_sandbox.py [port]
 
 Idempotent like the real services it stands for: a booking is keyed by its waybill and an invoice by its order, so a
 retry (a pod died mid-call, or the plugin timed out after the partner answered) gets the first answer back instead of
-a second booking or a duplicate tax invoice. An Idempotency-Key header, when sent, takes precedence over the body."""
+a second booking or a duplicate tax invoice. A shop's invoice is keyed by its receipt, and one that was refused may be
+sent again. An Idempotency-Key header, when sent, takes precedence over the body."""
 import itertools
 import json
 import random
+import re
 import sys
 import threading
 import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-counters = {"fastship": itertools.count(1), "vn": itertools.count(1), "kh": itertools.count(1)}
+counters = {"fastship": itertools.count(1), "vn": itertools.count(1), "kh": itertools.count(1),
+            "vn-retail": itertools.count(1), "vn-retail-trial": itertools.count(1)}
 lock = threading.Lock()
 answers = {}  # (route, idempotency key) -> first answer
-BUSINESS_KEY = {"/fastship/bookings": "waybill", "/tax/vn/invoices": "order", "/tax/kh/invoices": "order"}
+BUSINESS_KEY = {"/fastship/bookings": "waybill", "/tax/vn/invoices": "order", "/tax/kh/invoices": "order",
+                "/tax/vn/retail-invoices": "receipt", "/tax/vn/retail-corrections": "receipt"}
 FEES = {"Same city": 16000, "Domestic": 26000, "Remote": 38000}
 
 
@@ -47,7 +52,37 @@ def tax_kh(body):
             "status": "issued", "authority": "General Department of Taxation (sandbox)"}
 
 
-ROUTES = {"/fastship/bookings": fastship, "/tax/vn/invoices": tax_vn, "/tax/kh/invoices": tax_kh}
+class Refused(Exception):
+    """The request can be understood and will never be accepted as it is."""
+
+
+def retail_vn(body):
+    """Checks what a receipt says about itself, and calculates nothing for it. A trial counts in a series of its own."""
+    if not all((body.get("seller") or {}).get(k) for k in ("name", "tax_code", "address")):
+        raise Refused("the seller needs a name, a tax code and an address")
+    code = (body.get("buyer") or {}).get("tax_code")
+    if code and not re.fullmatch(r"[0-9]{10}(-?[0-9]{3})?|[0-9]{12}", code):
+        raise Refused("the tax code of the buyer must have 10, 12 or 13 digits")
+    lines = body.get("lines") or []
+    if sum(line["amount"] for line in lines) != body["total"] or sum(line["vat"] for line in lines) != body["vat"]:
+        raise Refused("the lines do not add up to the total")
+    if body.get("tax_method") == "direct" and any(line["vat_rate"] is not None or line["vat"] for line in lines):
+        raise Refused("a receipt under the direct method has no VAT")
+    trial = body.get("trial") is True
+    n = next_no("vn-retail-trial" if trial else "vn-retail")
+    return {"status": "issued", "series": "TRIAL" if trial else body.get("series", "1C26MAA"), "number": "%08d" % n,
+            "authority_code": "SANDBOX-%011d" % n, "lookup": "R%s%010X" % ("T" if trial else "", random.randrange(16 ** 10)),
+            "issued_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+
+
+def retail_correction_vn(body):
+    if not (body.get("original") or {}).get("number"):
+        raise Refused("a correction needs the invoice that it corrects")
+    return retail_vn(body)
+
+
+ROUTES = {"/fastship/bookings": fastship, "/tax/vn/invoices": tax_vn, "/tax/kh/invoices": tax_kh,
+          "/tax/vn/retail-invoices": retail_vn, "/tax/vn/retail-corrections": retail_correction_vn}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -66,14 +101,19 @@ class Handler(BaseHTTPRequestHandler):
         time.sleep(random.uniform(0.02, 0.08))
         path = self.path.split("?")[0]
         key = self.headers.get("Idempotency-Key") or body.get(BUSINESS_KEY[path])
-        if not key:
-            return self.reply(200, route(body))
-        with lock:
-            first = answers.get((path, key))
-        if first is None:
-            answer = route(body)
+        try:
+            if not key:
+                return self.reply(200, route(body))
             with lock:
-                first = answers.setdefault((path, key), answer)
+                first = answers.get((path, key))
+            if first is None:
+                answer = route(body)
+                with lock:
+                    first = answers.setdefault((path, key), answer)
+        except Refused as e:
+            return self.reply(422, {"error": str(e)})
+        except (KeyError, TypeError) as e:
+            return self.reply(400, {"error": "field missing or of the wrong type: %s" % e})
         self.reply(200, first)
 
     def do_GET(self):
