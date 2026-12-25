@@ -1,7 +1,10 @@
 package io.astra.apps.pos;
 
+import io.astra.spi.security.Caller;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.List;
 
 /** Names and values that the documents of the point of sale share. */
 final class Pos {
@@ -18,7 +21,15 @@ final class Pos {
     /** The rows that one Table field can hold. */
     static final int MAX_ROWS = 500;
 
+    /** More receipts than one till can ring up in a day: one every four seconds, day and night. */
+    static final int MOST_RECEIPTS = 20_000;
+
+    private static final List<String> MANAGERS = List.of("store-manager", "admin");
+
     private Pos() { }
+
+    /** Whether the caller runs a store. Outside a request the system itself is at work, which nobody restricts. */
+    static boolean manages(Caller caller) { return caller.userId() == null || MANAGERS.stream().anyMatch(caller.roles()::contains); }
 
     static boolean blank(Object v) { return v == null || v.toString().isBlank(); }
 

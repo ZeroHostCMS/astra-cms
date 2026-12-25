@@ -19,6 +19,8 @@ import java.util.regex.Pattern;
  */
 final class SaleForm {
 
+    static final String CASH = "Cash";
+
     /** Lower case only: the same identifier in capitals would be another document. */
     private static final Pattern UUID_V7 = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     /** A device that lost its clock may say 1970, but no year that times cannot be calculated with. */
@@ -122,7 +124,7 @@ final class SaleForm {
             String method = payment.getString("method");
             BigDecimal amount = Pos.number(payment.get("amount"));
             BigDecimal tendered = Pos.number(payment.get("tendered"));
-            boolean cash = "Cash".equals(method);
+            boolean cash = CASH.equals(method);
             if (!Pos.yes(cash ? shift.get("takes_cash") : "VietQR".equals(method) ? shift.get("takes_vietqr") : null)) {
                 errors.add(Message.of("pos.payment.method-not-taken", "field", at + "method", "method", method));
             }

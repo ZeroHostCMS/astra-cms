@@ -95,7 +95,8 @@ class PosSaleTest {
             item("TEA", "CUP", false, 20_000, null);
             recipe("", 200, 18, 10);
             recipe("L", 300, 27, 15);
-            Map.of("152", "Asset", "156", "Asset", "1111", "Asset", "1381", "Asset", "3381", "Liability", "632", "Expense", "642", "Expense")
+            Map.of("152", "Asset", "156", "Asset", "1111", "Asset", "1381", "Asset", "3381", "Liability", "632", "Expense", "642", "Expense",
+                    "511", "Income", "33311", "Liability")
                     .forEach((number, type) -> store.insert("Account", Map.of("account_number", number, "account_name", number, "root_type", type), "fixture"));
             for (String n : List.of("1", "2")) {
                 store.insert("Warehouse", Map.of("code", "W" + n, "title", "Warehouse " + n), "fixture");
@@ -103,6 +104,8 @@ class PosSaleTest {
             }
             store.insert("InventoryAccounts", Map.of("inventory_account", "152", "cost_of_goods_sold", "632", "receipt_counterpart", "1111", "issue_expense", "642",
                     "count_shortage", "1381", "count_surplus", "3381", "warehouses", List.of(Map.of("warehouse", "W2", "inventory_account", "156"))), "fixture");
+            store.insert("PosAccounts", Map.of("cash", "1111", "bank", "1111", "revenue", "511", "vat_payable", "33311", "cash_shortage", "1381",
+                    "cash_surplus", "3381", "difference_limit", 0), "fixture");
             register("K1", "S1", "W1");
             register("K2", "S1", "W1");
             register("K3", "S2", "W2");
@@ -145,19 +148,10 @@ class PosSaleTest {
         return TenantContext.call(tenant, () -> store.insert("PosShift", opening(register), cashier).name());
     }
 
-    /**
-     * What closing will leave behind: the shift held alone, and then submitted. Nothing in the app can do that yet, and
-     * the kernel's own submit asks the app.
-     */
+    /** Counts nothing in the drawer and closes the shift, without a request, so whatever is missing is accepted. */
     private void close(String shift) {
-        store.lock("PosShift", shift, LockMode.EXCLUSIVE);
-        tx.inTenantTx(conn -> {
-            try (var ps = conn.prepareStatement("UPDATE astra_doc SET docstatus = 1 WHERE doctype = 'PosShift' AND name = ?")) {
-                ps.setString(1, shift);
-                assertEquals(1, ps.executeUpdate());
-            }
-            return null;
-        });
+        store.update("PosShift", shift, Map.of("counted_cash", 0)).orElseThrow();
+        store.submit("PosShift", shift).orElseThrow();
     }
 
     // --- What a device sends ---
@@ -367,8 +361,7 @@ class PosSaleTest {
                 .body("data.business_date", equalTo(today)).body("data.store", equalTo("S1")).body("data.warehouse", equalTo("W1"))
                 .body("data.takes_vietqr", equalTo(true)).body("data.opened_at", notNullValue()).extract().path("name");
         in("sale-open").body(text(opening("K1"))).post(url).then().statusCode(422).body("details.code", contains("pos.shift.already-open"));
-        // Closing would be final, and nothing counts the cash or posts the shift yet
-        in("sale-open").post(url + "/" + name + "/submit").then().statusCode(422).body("details.code", contains("pos.shift.closing-unavailable"));
+        in("sale-open").post(url + "/" + name + "/submit").then().statusCode(422).body("details.code", contains("pos.shift.not-counted"));
         in("sale-open").body("{\"opening_cash\":1}").put(url + "/" + name).then().statusCode(403);
         in("sale-open").post(url + "/" + name + "/cancel").then().statusCode(403);
         TenantContext.run("sale-open", () -> {
@@ -387,8 +380,8 @@ class PosSaleTest {
             store.insert("Warehouse", Map.of("code", "W1", "title", "x"), "fixture");
             store.insert("Store", Map.of("code", "S1", "title", "x", "address", "x"), "fixture");
             register("K1", "S1", "W1");
-            assertEquals("pos.shift.accounts-missing", assertThrows(DocValidationException.class,
-                    () -> store.insert("PosShift", opening("K1"), AN)).messages().getFirst().code());
+            assertEquals(List.of("pos.shift.accounts-missing", "pos.shift.pos-accounts-missing"), assertThrows(DocValidationException.class,
+                    () -> store.insert("PosShift", opening("K1"), AN)).messages().stream().map(m -> m.code()).toList());
         });
     }
 

@@ -59,6 +59,8 @@ class SaleStock {
         private final List<Map<String, Object>> rows = new ArrayList<>();
         private final List<Map<String, Object>> gaps = new ArrayList<>();
         private String refusal;
+        private String account;   // of the warehouse at that moment; null as long as nothing moved
+        private BigDecimal value = BigDecimal.ZERO;
 
         void gap(String line, String item, String reason, BigDecimal quantity, String unit) {
             Map<String, Object> gap = new LinkedHashMap<>(Map.of("line", line, "item", item, "reason", reason));
@@ -73,8 +75,13 @@ class SaleStock {
     /** @param line the receipt's line that a movement belongs to */
     private record Move(String line, Movement movement) { }
 
-    /** Takes from stock what was sold. */
-    void take(Document sale, Document shift, Optional<PriceBook> book) {
+    /**
+     * Takes from stock what was sold.
+     *
+     * @param date of the movements: the one that the accounting of the sale will have
+     * @return what the stock lost and on which account, or null when nothing moved
+     */
+    ShiftTotals.Cost take(Document sale, Document shift, Optional<PriceBook> book, LocalDate date) {
         Outcome outcome = new Outcome();
         List<Consumption.Line> lines = sale.rows("lines").stream().map(l -> sold(SaleForm.cartLine(l), book, outcome)).toList();
         Consumption.Result result = consumption.of(lines);
@@ -84,8 +91,9 @@ class SaleStock {
             outcome.gap(use.line(), use.item(), "TooManyRows", use.qty(), use.unit());
         }
         String warehouse = shift.getString("warehouse");
-        post(sale, shift, uses.stream().limit(Pos.MAX_ROWS).map(u -> new Move(u.line(), u.issuedFrom(warehouse))).toList(), outcome);
+        post(sale, shift, uses.stream().limit(Pos.MAX_ROWS).map(u -> new Move(u.line(), u.issuedFrom(warehouse))).toList(), date, outcome);
         write(sale, outcome);
+        return outcome.account == null ? null : new ShiftTotals.Cost(outcome.account, outcome.value);
     }
 
     /** Brings goods back into the warehouse of the shift at the cost they left with. */
@@ -117,7 +125,7 @@ class SaleStock {
                         qty == null ? null : Pos.part(qty, p.before(), p.upTo(), p.sold(), QUANTITY_DECIMALS), gap.getString("unit"));
             }
         }
-        post(sale, shift, moves, outcome);
+        post(sale, shift, moves, LocalDate.parse(shift.getString("business_date")), outcome);
         if (outcome.rows.size() > Pos.MAX_ROWS) throw DocValidationException.of("pos.return.too-large", "field", "lines");
         write(sale, outcome);
     }
@@ -143,17 +151,16 @@ class SaleStock {
     }
 
     /**
-     * Posts the movements on the shift's business date, which is the date its accounting will have. When the ledger
-     * refuses for a reason that another attempt cannot solve, the receipt is kept, because the sale has happened, and all
-     * that did not move is written down.
+     * Posts the movements. When the ledger refuses for a reason that another attempt cannot solve, the receipt is kept,
+     * because the sale has happened, and all that did not move is written down.
      */
-    private void post(Document sale, Document shift, List<Move> moves, Outcome outcome) {
+    private void post(Document sale, Document shift, List<Move> moves, LocalDate date, Outcome outcome) {
         if (moves.isEmpty()) return;
         Map<String, Move> byRow = new HashMap<>();
         for (Move m : moves) byRow.put(m.movement().row(), m);
         List<Posted> posted;
         try {
-            posted = ledger.post(Pos.SALE, sale.name(), LocalDate.parse(shift.getString("business_date")), moves.stream().map(Move::movement).toList());
+            posted = ledger.post(Pos.SALE, sale.name(), date, moves.stream().map(Move::movement).toList());
         } catch (DocValidationException refused) {
             if (refused.messages().stream().allMatch(m -> CHANGED_MEANWHILE.contains(m.code()))) throw later();
             outcome.refusal = refused.messages().stream().map(m -> messages.text(m, tenant.defaultLocale())).collect(Collectors.joining("\n"));
@@ -162,6 +169,7 @@ class SaleStock {
         }
         int decimals = tenant.baseCurrency().getDefaultFractionDigits();
         String account = inventoryAccount(shift.getString("warehouse"));
+        outcome.account = account;
         for (Posted p : posted) {
             Move move = byRow.get(p.row());
             Map<String, Object> row = new LinkedHashMap<>();
@@ -172,6 +180,7 @@ class SaleStock {
             row.put("quantity", exact(p.qty()));
             row.put("unit", move.movement().unit());
             row.put("value", p.value().setScale(decimals, RoundingMode.UNNECESSARY));
+            outcome.value = outcome.value.add(p.value());
             row.put("account", account);
             outcome.rows.add(row);
         }
@@ -194,6 +203,10 @@ class SaleStock {
         cost.put("shift", sale.getString("shift"));
         cost.put("stock_check", outcome.check());
         if (outcome.refusal != null) cost.put("refusal", outcome.refusal);
+        if (outcome.account != null) {
+            cost.put("value", outcome.value.setScale(tenant.baseCurrency().getDefaultFractionDigits(), RoundingMode.UNNECESSARY));
+            cost.put("account", outcome.account);
+        }
         cost.put("rows", outcome.rows);
         cost.put("gaps", outcome.gaps.stream().limit(Pos.MAX_ROWS).toList());
         try {

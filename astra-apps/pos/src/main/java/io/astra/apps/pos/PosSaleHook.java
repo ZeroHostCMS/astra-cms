@@ -14,6 +14,7 @@ import jakarta.inject.Inject;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -27,10 +28,11 @@ import java.util.Optional;
  * when it is malformed, and whatever else is wrong with it (its prices, its promotion, the stock) is written down for
  * the manager instead.
  *
- * <p><b>Order of locks.</b> InventoryAccounts shared, the shift shared, the receipt itself exclusively, for a return the
- * original sale exclusively, the stock ledger, and last the receipt number, which the name of PosSaleCost claims. Documents that move stock take the
- * accounts and then the ledger, and so fit in. Whoever closes a shift must take InventoryAccounts first as well, then
- * the shift exclusively, then the ledgers. Before it has its locks, a sale holds nothing that any of them waits for:
+ * <p><b>Order of locks.</b> InventoryAccounts shared; the shift, shared for a receipt and exclusively to close it or for a
+ * late sale; for a late sale the register; the receipt itself, and for a return the original sale; the stock ledger; the
+ * receipt number, which the name of PosSaleCost claims; and for a late sale or a closing the general ledger. Documents
+ * that move stock take the accounts and then the two ledgers, and so fit in. Whoever opens a shift holds the register and
+ * waits for none of the others. Before it has its locks, a sale holds nothing that any of them waits for:
  * only its idempotency key and its own new row, which a repeat of the same sale waits for with empty hands.
  */
 @ApplicationScoped
@@ -39,7 +41,6 @@ public class PosSaleHook implements DocLifecycleHook {
     static final String RETURN = "Return";
 
     private static final Duration CLOCKS_MAY_DIFFER = Duration.ofMinutes(10);
-    private static final List<String> MAY_RETURN = List.of("store-manager", "admin");
 
     @Inject DocumentService docs;
     @Inject Caller caller;
@@ -47,6 +48,7 @@ public class PosSaleHook implements DocLifecycleHook {
     @Inject PriceCheck prices;
     @Inject Returns returns;
     @Inject SaleStock stock;
+    @Inject ShiftPosting posting;
 
     @Override
     public String doctype() { return Pos.SALE; }
@@ -62,8 +64,14 @@ public class PosSaleHook implements DocLifecycleHook {
     @Override
     public void onSubmit(Document sale) {
         docs.lock(Pos.ACCOUNTS, Pos.ACCOUNTS_NAME, LockMode.SHARED);
-        // From here until the sale is committed the shift cannot be closed: a sale is in the totals or refused, never missed.
-        if (!Pos.blank(sale.get("shift"))) docs.lock(Pos.SHIFT, sale.getString("shift"), LockMode.SHARED);
+        boolean late = Pos.yes(sale.get("late"));   // set when it was saved, and a closed shift never opens again
+        if (!Pos.blank(sale.get("shift"))) {
+            // From here until the sale is committed the shift cannot be closed: a sale is in the totals or refused, never
+            // missed. A late sale is counted on the shift, so it needs it alone.
+            docs.lock(Pos.SHIFT, sale.getString("shift"), late ? LockMode.EXCLUSIVE : LockMode.SHARED);
+        }
+        // Late sales of two shifts of one register and day can have one number, and must not claim the same new one.
+        if (late) docs.lock(Pos.REGISTER, sale.getString("register"), LockMode.EXCLUSIVE);
         requireStillDraft(sale);
         Document shift = openShift(sale);
         SaleForm.check(sale, shift, user(sale));
@@ -77,8 +85,19 @@ public class PosSaleHook implements DocLifecycleHook {
             stamp(sale, shift);
             Optional<PriceBook> book = prices.book(sale.getString("price_book"));
             prices.check(sale, book);
-            stock.take(sale, shift, book);
+            if (late) {
+                sale.set("receipt_number", lateNumber(sale.getString("receipt_number")));
+                posting.late(sale, shift, stock.take(sale, shift, book, clock.today()));
+            } else {
+                stock.take(sale, shift, book, LocalDate.parse(shift.getString("business_date")));
+            }
         }
+    }
+
+    private String lateNumber(String printed) {
+        int attempt = 1;
+        while (docs.get(Pos.COST, ReceiptNumber.late(printed, attempt)).isPresent()) attempt++;
+        return ReceiptNumber.late(printed, attempt);
     }
 
     /** Of two submits of one draft at once the second waits here for the first, and finds the receipt submitted. */
@@ -99,16 +118,17 @@ public class PosSaleHook implements DocLifecycleHook {
     /**
      * The shift, which must be open. A cashier sells only in a shift they opened, and is not told whether another one
      * exists. A return is made by a manager in whatever shift is open at the till, because its cash drawer pays for it.
+     * Only a sale that says it is late may name a shift that was closed.
      */
     private Document openShift(Document sale) {
-        if (isReturn(sale) && caller.userId() != null && MAY_RETURN.stream().noneMatch(caller.roles()::contains)) {
+        if (isReturn(sale) && !Pos.manages(caller)) {
             throw new LocalizedException(403, Message.of("pos.return.not-allowed"));
         }
         if (Pos.blank(sale.get("shift"))) throw DocValidationException.of("doctype.field.required", "field", "shift");
         String name = sale.getString("shift");
         Document shift = docs.get(Pos.SHIFT, name).filter(s -> isReturn(sale) || Objects.equals(s.owner(), user(sale)))
                 .orElseThrow(() -> DocValidationException.of("pos.sale.not-your-shift", "field", "shift", "shift", name));
-        if (shift.docstatus() != 0) throw DocValidationException.of("pos.shift.closed", "field", "shift", "shift", name);
+        if (shift.docstatus() != 0 && (isReturn(sale) || !Pos.yes(sale.get("late")))) throw DocValidationException.of("pos.shift.closed", "field", "shift", "shift", name);
         return shift;
     }
 
@@ -119,6 +139,7 @@ public class PosSaleHook implements DocLifecycleHook {
             ZonedDateTime now = clock.now().truncatedTo(ChronoUnit.SECONDS);
             sale.set("received_at", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(now));
         }
+        sale.set("late", shift.docstatus() != 0);   // said of an open shift it means nothing
         sale.set("time_differs", clockIsWrong(sale));
     }
 

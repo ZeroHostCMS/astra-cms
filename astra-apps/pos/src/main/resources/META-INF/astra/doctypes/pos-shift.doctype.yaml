@@ -23,12 +23,34 @@ fields:
   - { name: warehouse,     type: Link,     options: Warehouse, read-only: true, label: Sells from warehouse }
   - { name: takes_cash,    type: Check,    read-only: true, label: Takes cash }
   - { name: takes_vietqr,  type: Check,    read-only: true, label: Takes VietQR }
+  # Counted before anybody says what should be there; the first count stays when it is corrected.
+  - { name: counted_cash,    type: Currency, label: Counted cash }
+  - { name: first_count,     type: Currency, read-only: true, label: First count }
+  # Written when the shift is closed, and never changed afterwards. The cashier reads them, so none tells a cost or an
+  # account.
+  - { name: expected_cash,   type: Currency, read-only: true, label: Expected cash }              # opening cash, and cash taken less given back
+  - { name: cash_difference, type: Currency, read-only: true, in-list: true, label: Cash difference }   # below zero when cash is missing
+  - { name: sales_count,     type: Int,      read-only: true, label: Sales }
+  - { name: sales_total,     type: Currency, read-only: true, in-list: true, label: Sold (VAT included) }
+  - { name: returns_count,   type: Int,      read-only: true, label: Returns }
+  - { name: returns_total,   type: Currency, read-only: true, label: Given back (VAT included) }
+  - { name: cash_total,      type: Currency, read-only: true, label: Cash taken less given back }
+  - { name: vietqr_total,    type: Currency, read-only: true, label: VietQR received less sent back }
+  - { name: stock_open,      type: Int,      read-only: true, label: Receipts whose stock is not complete }   # to be corrected with a StockCount or a StockEntry
+  - { name: drafts,          type: Int,      read-only: true, label: Receipts never submitted }
+  - { name: closed_by,       type: Data,     read-only: true, label: Closed by }
+  - { name: closed_at,       type: Datetime, read-only: true, label: Closed at }
+  # Sales that arrived after closing. Each has a voucher of its own; their cash was probably booked as a surplus above.
+  - { name: late_sales,      type: Int,      read-only: true, label: Late sales }
+  - { name: late_total,      type: Currency, read-only: true, label: Late sales (VAT included) }
+  - { name: late_cash,       type: Currency, read-only: true, label: Cash of late sales }
+  - { name: needs_review,    type: Check,    read-only: true, in-list: true, projected: true, label: To be reviewed }   # late sales, open stock or drafts
 
 permissions:
   - { role: admin,         read: true, create: true, write: true, submit: true }
   - { role: store-manager, read: true, create: true, write: true, submit: true }
   - { role: accountant,    read: true }
-  - { role: cashier,       read: own,  create: true, submit: true }
+  - { role: cashier,       read: own,  create: true, write: true, if-owner: true, submit: true }   # writes the count only: PosShiftHook
 
 translations:
   vi:
@@ -45,3 +67,21 @@ translations:
       warehouse: Kho xuất bán
       takes_cash: Nhận tiền mặt
       takes_vietqr: Nhận VietQR
+      counted_cash: Tiền đếm được
+      first_count: Lần đếm đầu tiên
+      expected_cash: Tiền phải có
+      cash_difference: Chênh lệch tiền
+      sales_count: Số phiếu bán
+      sales_total: Tiền bán (đã gồm VAT)
+      returns_count: Số phiếu trả
+      returns_total: Tiền trả lại (đã gồm VAT)
+      cash_total: Tiền mặt thu trừ chi trả
+      vietqr_total: VietQR nhận trừ chuyển trả
+      stock_open: Số phiếu chưa trừ đủ kho
+      drafts: Số phiếu chưa duyệt
+      closed_by: Người đóng ca
+      closed_at: Đóng ca lúc
+      late_sales: Số phiếu gửi trễ
+      late_total: Tiền phiếu gửi trễ (đã gồm VAT)
+      late_cash: Tiền mặt của phiếu gửi trễ
+      needs_review: Cần xem lại
