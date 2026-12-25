@@ -3,8 +3,6 @@ package io.astra.doctype.api;
 import io.astra.doctype.permission.DocPermissions;
 import io.astra.doctype.permission.DocPermissions.Action;
 import io.astra.doctype.store.DocumentStore;
-import io.astra.doctype.store.KeyBusyException;
-import io.astra.kernel.i18n.ErrorBody;
 import io.astra.kernel.tenant.TenantRequest;
 import io.astra.kernel.tenant.TenantScope;
 import io.astra.spi.doc.DocValidationException;
@@ -53,7 +51,6 @@ public class DocResource {
     @Inject DocPermissions permissions;
     @Inject TenantScope scope;
     @Inject DocView view;
-    @Inject ErrorBody errors;
 
     /** Value of the query parameter {@code locale} that asks for every language. */
     private static final String ALL = "all";
@@ -121,12 +118,7 @@ public class DocResource {
             }
             String key = idempotencyKey(headers);
             if (key != null) permissions.requireReadOwner(doctype, tenant.roles(), tenant.userId());
-            DocumentStore.Created result;
-            try {
-                result = store.create(doctype, body, tenant.userId(), language, submitted, key, d -> !hidden(d));
-            } catch (KeyBusyException e) {
-                return Response.fromResponse(errors.response(e)).header(HttpHeaders.RETRY_AFTER, KeyBusyException.RETRY_AFTER_SECONDS).build();
-            }
+            DocumentStore.Created result = store.create(doctype, body, tenant.userId(), language, submitted, key, d -> !hidden(d));
             if (!result.replay()) return created(result.document());
             return Response.ok(toJson(result.document())).header(IDEMPOTENT_REPLAY, true).build();
         });

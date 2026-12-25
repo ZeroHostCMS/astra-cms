@@ -1,0 +1,135 @@
+package io.astra.apps.pos;
+
+import io.astra.spi.doc.DocValidationException;
+import io.astra.spi.doc.Document;
+import io.astra.spi.doc.DocumentService;
+import io.astra.spi.doc.DocumentService.LockMode;
+import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.LocalizedException;
+import io.astra.spi.i18n.Message;
+import io.astra.spi.security.Caller;
+import io.astra.spi.time.BusinessClock;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * Takes in receipts. A sale has already happened when it arrives: the customer has paid and left. So it is refused only
+ * when it is malformed, and whatever else is wrong with it (its prices, its promotion, the stock) is written down for
+ * the manager instead.
+ *
+ * <p><b>Order of locks.</b> InventoryAccounts shared, the shift shared, the receipt itself exclusively, for a return the
+ * original sale exclusively, the stock ledger, and last the receipt number, which the name of PosSaleCost claims. Documents that move stock take the
+ * accounts and then the ledger, and so fit in. Whoever closes a shift must take InventoryAccounts first as well, then
+ * the shift exclusively, then the ledgers. Before it has its locks, a sale holds nothing that any of them waits for:
+ * only its idempotency key and its own new row, which a repeat of the same sale waits for with empty hands.
+ */
+@ApplicationScoped
+public class PosSaleHook implements DocLifecycleHook {
+
+    static final String RETURN = "Return";
+
+    private static final Duration CLOCKS_MAY_DIFFER = Duration.ofMinutes(10);
+    private static final List<String> MAY_RETURN = List.of("store-manager", "admin");
+
+    @Inject DocumentService docs;
+    @Inject Caller caller;
+    @Inject BusinessClock clock;
+    @Inject PriceCheck prices;
+    @Inject Returns returns;
+    @Inject SaleStock stock;
+
+    @Override
+    public String doctype() { return Pos.SALE; }
+
+    @Override
+    public void beforeSave(Document sale) {
+        Document shift = openShift(sale);
+        SaleForm.check(sale, shift, user(sale));
+        if (isReturn(sale)) returns.fill(sale, false);
+        stamp(sale, shift);
+    }
+
+    @Override
+    public void onSubmit(Document sale) {
+        docs.lock(Pos.ACCOUNTS, Pos.ACCOUNTS_NAME, LockMode.SHARED);
+        // From here until the sale is committed the shift cannot be closed: a sale is in the totals or refused, never missed.
+        if (!Pos.blank(sale.get("shift"))) docs.lock(Pos.SHIFT, sale.getString("shift"), LockMode.SHARED);
+        requireStillDraft(sale);
+        Document shift = openShift(sale);
+        SaleForm.check(sale, shift, user(sale));
+        if (isReturn(sale)) {
+            Returns.Filled filled = returns.fill(sale, true);
+            SaleForm.requirePaid(sale);
+            stamp(sale, shift);
+            stock.bringBack(sale, shift, filled);
+        } else {
+            SaleForm.requirePaid(sale);
+            stamp(sale, shift);
+            Optional<PriceBook> book = prices.book(sale.getString("price_book"));
+            prices.check(sale, book);
+            stock.take(sale, shift, book);
+        }
+    }
+
+    /** Of two submits of one draft at once the second waits here for the first, and finds the receipt submitted. */
+    private void requireStillDraft(Document sale) {
+        docs.lock(Pos.SALE, sale.name(), LockMode.EXCLUSIVE);
+        if (docs.get(Pos.SALE, sale.name()).orElseThrow().docstatus() != 0) throw DocValidationException.of("pos.sale.already-submitted");
+    }
+
+    /** The goods and the money have changed hands; only another receipt can say that they went back. */
+    @Override
+    public void onCancel(Document sale) { throw DocValidationException.of("pos.sale.no-cancel"); }
+
+    static boolean isReturn(Document sale) { return RETURN.equals(sale.getString("kind")); }
+
+    /** Who is doing this: the caller, or outside a request whoever the document belongs to. */
+    private String user(Document sale) { return caller.userId() == null ? sale.owner() : caller.userId(); }
+
+    /**
+     * The shift, which must be open. A cashier sells only in a shift they opened, and is not told whether another one
+     * exists. A return is made by a manager in whatever shift is open at the till, because its cash drawer pays for it.
+     */
+    private Document openShift(Document sale) {
+        if (isReturn(sale) && caller.userId() != null && MAY_RETURN.stream().noneMatch(caller.roles()::contains)) {
+            throw new LocalizedException(403, Message.of("pos.return.not-allowed"));
+        }
+        if (Pos.blank(sale.get("shift"))) throw DocValidationException.of("doctype.field.required", "field", "shift");
+        String name = sale.getString("shift");
+        Document shift = docs.get(Pos.SHIFT, name).filter(s -> isReturn(sale) || Objects.equals(s.owner(), user(sale)))
+                .orElseThrow(() -> DocValidationException.of("pos.sale.not-your-shift", "field", "shift", "shift", name));
+        if (shift.docstatus() != 0) throw DocValidationException.of("pos.shift.closed", "field", "shift", "shift", name);
+        return shift;
+    }
+
+    /** What the server knows better than the device: where and on which business day it was sold, and when it arrived. */
+    private void stamp(Document sale, Document shift) {
+        for (String field : List.of("register", "store", "business_date")) sale.set(field, shift.getString(field));
+        if (Pos.blank(sale.get("received_at"))) {
+            ZonedDateTime now = clock.now().truncatedTo(ChronoUnit.SECONDS);
+            sale.set("received_at", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(now));
+        }
+        sale.set("time_differs", clockIsWrong(sale));
+    }
+
+    /**
+     * The device says how far off its clock was when it last reached the server. A sale that only arrives late, because
+     * the shop had no internet, says nothing about the clock; one that arrives before it was made does.
+     */
+    private static boolean clockIsWrong(Document sale) {
+        BigDecimal offset = Pos.number(sale.get("clock_offset"));
+        if (offset != null && offset.abs().compareTo(BigDecimal.valueOf(CLOCKS_MAY_DIFFER.toSeconds())) > 0) return true;
+        OffsetDateTime received = OffsetDateTime.parse(sale.getString("received_at"));
+        return OffsetDateTime.parse(sale.getString("device_time")).isAfter(received.plus(CLOCKS_MAY_DIFFER));
+    }
+}

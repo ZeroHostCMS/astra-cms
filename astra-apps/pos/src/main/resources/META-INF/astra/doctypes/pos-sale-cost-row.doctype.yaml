@@ -1,0 +1,27 @@
+name: PosSaleCostRow
+module: pos
+kind: child
+
+# One row as the stock ledger returned it: above zero when stock grew, below when it shrank.
+fields:
+  - { name: line,      type: Data,     required: true, label: Line of the sale }   # its row_id
+  - { name: kind,      type: Select,   options: [Movement, Revaluation], required: true, label: Kind }
+  - { name: item,      type: Link,     options: Item, required: true, label: Item }
+  - { name: warehouse, type: Link,     options: Warehouse, required: true, label: Warehouse }
+  - { name: quantity,  type: Float,    required: true, label: Quantity }
+  - { name: unit,      type: Data,     required: true, label: Unit }
+  - { name: value,     type: Currency, required: true, label: Value }
+  - { name: account,   type: Link,     options: Account, required: true, label: Inventory account }   # of the warehouse at that moment
+
+translations:
+  vi:
+    label: Dòng giá vốn
+    fields:
+      line: Dòng phiếu
+      kind: { label: Loại, options: { Movement: Nhập xuất, Revaluation: Điều chỉnh giá trị } }
+      item: Mặt hàng
+      warehouse: Kho
+      quantity: Số lượng
+      unit: Đơn vị
+      value: Giá trị
+      account: Tài khoản hàng tồn kho

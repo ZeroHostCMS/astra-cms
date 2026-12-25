@@ -4,9 +4,11 @@ import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
 import io.astra.spi.i18n.Messages;
+import io.astra.spi.i18n.RetryLaterException;
 import io.astra.spi.money.Money;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
@@ -30,6 +32,9 @@ public class ErrorBody {
     }
 
     public Response response(LocalizedException e) {
+        if (e instanceof RetryLaterException later) {
+            return Response.fromResponse(response(e.status(), e.localized())).header(HttpHeaders.RETRY_AFTER, later.afterSeconds()).build();
+        }
         if (!(e instanceof DocValidationException invalid)) return response(e.status(), e.localized());
         return Response.status(e.status()).type(MediaType.APPLICATION_JSON_TYPE).entity(validation(invalid.messages())).build();
     }

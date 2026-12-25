@@ -136,6 +136,7 @@ curl -X POST "$BASE/api/doc/Attendance?submit=true" -H "Idempotency-Key: 0194f1c
 | 404 `doc.not-found`, naming the key | The key was used for a document that this user may not read. |
 | 403 `permission.read` | A user who may not read the DocType cannot send a key, used or not. |
 | 503 `doc.idempotency.busy` with `Retry-After` | An earlier request with this key is still running. Send the same request again. |
+| 503 with another code and `Retry-After` | A hook met something that changes at this moment (`RetryLaterException`). Nothing was saved. Send the same request again. |
 | 422 `doc.idempotency.key-invalid`, `doc.idempotency.key-repeated` | A key is 1 to 200 visible ASCII characters without spaces or commas, and a request has one. |
 
 A repeat that arrives while the first request is still running waits for it, for at most about ten seconds. A request that failed leaves its key free. A key belongs to one tenant and one DocType, and is deleted after 90 days; after that the same request creates a new document, unless the DocType is named by a field whose value is taken.

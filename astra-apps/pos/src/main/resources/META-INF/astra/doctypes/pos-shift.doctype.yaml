@@ -1,0 +1,46 @@
+name: PosShift
+module: pos
+kind: transaction
+submittable: true                   # a draft is an open shift, a submitted one is closed
+naming: { series: "SHF-.YYMM.-.#####" }
+
+# One cashier at one register, from counting the opening cash to closing. A register has at most one open shift.
+fields:
+  - { name: register,      type: Link,     options: PosRegister, required: true, in-list: true, projected: true, label: Register }
+  - { name: device,        type: Data,     required: true, label: Device }        # the one the register is bound to
+  - { name: opening_cash,  type: Currency, required: true, label: Opening cash }
+  - { name: cashier,       type: Data,     read-only: true, in-list: true, label: Cashier }   # who opened it, the only one who can sell in it
+  - { name: business_date, type: Date,     read-only: true, in-list: true, projected: true, label: Business date }   # the day it was opened, also after midnight
+  - { name: opened_at,     type: Datetime, read-only: true, in-list: true, label: Opened at }
+  # One above the highest counter submitted for this register and business date. A device counts on from the highest of
+  # this less one, the counters of its own sales of the shift, which it asks for when it has lost its data, and what it
+  # still remembers. It does not see a return that a manager made in the shift: after losing its data it sends its first
+  # sale before it goes offline, and on pos.sale.receipt-number-taken, which saves nothing, tries the next number.
+  - { name: first_counter, type: Int,      read-only: true, label: First receipt counter }
+  # As the register said when the shift was opened: changing the register does not change an open shift.
+  - { name: store,         type: Link,     options: Store, read-only: true, in-list: true, projected: true, label: Store }
+  - { name: warehouse,     type: Link,     options: Warehouse, read-only: true, label: Sells from warehouse }
+  - { name: takes_cash,    type: Check,    read-only: true, label: Takes cash }
+  - { name: takes_vietqr,  type: Check,    read-only: true, label: Takes VietQR }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true, submit: true }
+  - { role: store-manager, read: true, create: true, write: true, submit: true }
+  - { role: accountant,    read: true }
+  - { role: cashier,       read: own,  create: true, submit: true }
+
+translations:
+  vi:
+    label: Ca bán hàng
+    fields:
+      register: Quầy
+      device: Thiết bị
+      opening_cash: Tiền đầu ca
+      cashier: Thu ngân
+      business_date: Ngày kinh doanh
+      opened_at: Mở ca lúc
+      first_counter: Số đếm phiếu đầu tiên
+      store: Cửa hàng
+      warehouse: Kho xuất bán
+      takes_cash: Nhận tiền mặt
+      takes_vietqr: Nhận VietQR
