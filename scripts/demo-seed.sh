@@ -240,7 +240,9 @@ pos_cafe() {
     IFS='|' read -r code title fractions <<<"$a"
     call "$1" POST /api/doc/UoM "{\"code\":\"$code\",\"title\":\"$title\",\"allow_fractions\":$fractions}" >/dev/null
   done
-  call "$1" POST /api/doc/TaxCategory '{"code":"VAT8","receipt_label":"VAT 8%","rate_percent":8}' >/dev/null
+  # Proposal, to be confirmed by an accountant: the reduced rate of 8% runs until 31 December 2026 (National Assembly
+  # Office, consolidated text of the VAT law, footnote 5), and 10% applies again from the next day unless a new text appears.
+  call "$1" POST /api/doc/TaxCategory '{"code":"VAT8","receipt_label":"VAT","rate_percent":8,"later_rates":[{"first_day":"2027-01-01","rate_percent":10}]}' >/dev/null
   for a in 'CAPHE|Cà phê|1' 'KHAC|Đồ uống khác|2' 'NGUYENLIEU|Nguyên liệu|3'; do
     IFS='|' read -r code title order <<<"$a"
     call "$1" POST /api/doc/ItemGroup "{\"code\":\"$code\",\"title\":\"$title\",\"sort_order\":$order}" >/dev/null
