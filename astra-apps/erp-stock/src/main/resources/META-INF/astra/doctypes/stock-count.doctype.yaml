@@ -1,0 +1,33 @@
+name: StockCount
+module: stock
+kind: transaction
+submittable: true
+naming: { series: "STC-.YYMM.-.#####" }
+
+# What was counted in one warehouse. Submitting brings the stock to it: the difference is taken from the balance at that
+# moment, so submit a count before the goods move again. It is dated that day for the same reason.
+# One item may be counted in several units, a row for each; they are added up.
+fields:
+  - { name: posting_date,      type: Date,  read-only: true, in-list: true, label: Posting date }   # the day it was submitted
+  - { name: warehouse,         type: Link,  options: Warehouse, required: true, in-list: true, projected: true, label: Warehouse }
+  - { name: items,             type: Table, options: StockCountLine, required: true, label: Items }   # items left out are not touched
+  # The accounts posted to. A cancellation needs them: InventoryAccounts may name others by then.
+  - { name: inventory_account, type: Link,  options: Account, read-only: true, label: Inventory account }
+  - { name: shortage_account,  type: Link,  options: Account, read-only: true, label: Account for goods missing }
+  - { name: surplus_account,   type: Link,  options: Account, read-only: true, label: Account for goods found }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true, submit: true, cancel: true }
+  - { role: store-manager, read: true, create: true, write: true, submit: true, cancel: true }
+  - { role: accountant,    read: true }
+
+translations:
+  vi:
+    label: Phiếu kiểm kho
+    fields:
+      posting_date: Ngày hạch toán
+      warehouse: Kho
+      items: Mặt hàng
+      inventory_account: Tài khoản hàng tồn kho
+      shortage_account: Tài khoản hàng thiếu
+      surplus_account: Tài khoản hàng thừa

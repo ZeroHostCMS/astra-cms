@@ -1,0 +1,48 @@
+name: StockEntry
+module: stock
+kind: transaction
+submittable: true
+naming: { series: "STE-.YYMM.-.#####" }
+
+# Goods received, issued (waste, staff meals) or moved to another warehouse. Submitting posts the stock ledger and then
+# the general ledger, cancelling takes both back. A field of another purpose than the document's is refused.
+fields:
+  - { name: purpose,             type: Select, options: [Receipt, Issue, Transfer], required: true, in-list: true, label: Purpose }
+  - { name: posting_date,        type: Date,   in-list: true, label: Posting date }                                      # empty: the day it is submitted
+  - { name: warehouse,           type: Link,   options: Warehouse, required: true, in-list: true, projected: true, label: Warehouse }
+  - { name: target_warehouse,    type: Link,   options: Warehouse, in-list: true, label: To warehouse (transfer) }
+  - { name: supplier_name,       type: Data,   in-list: true, label: Supplier (receipt) }
+  - { name: reference_number,    type: Data,   label: Supplier's document number (receipt) }
+  - { name: reason,              type: Link,   options: StockReason, in-list: true, label: Reason (receipt or issue) }   # empty: the usual account of InventoryAccounts
+  - { name: note,                type: Text,   label: Note }
+  - { name: items,               type: Table,  options: StockEntryLine, required: true, label: Items }
+  # The accounts posted to. A cancellation needs them: InventoryAccounts may name others by then.
+  - { name: counterpart_account,      type: Link, options: Account, read-only: true, label: Paid from or owed to }
+  - { name: expense_account,          type: Link, options: Account, read-only: true, label: Expense account }
+  - { name: revaluation_account,      type: Link, options: Account, read-only: true, label: Account of the revaluation }   # only when there was one
+  - { name: inventory_account,        type: Link, options: Account, read-only: true, label: Inventory account }
+  - { name: target_inventory_account, type: Link, options: Account, read-only: true, label: Inventory account of the other warehouse }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true, submit: true, cancel: true }
+  - { role: store-manager, read: true, create: true, write: true, submit: true, cancel: true }
+  - { role: accountant,    read: true }
+
+translations:
+  vi:
+    label: Phiếu nhập xuất kho
+    fields:
+      purpose: { label: Loại phiếu, options: { Receipt: Nhập kho, Issue: Xuất kho, Transfer: Chuyển kho } }
+      posting_date: Ngày hạch toán
+      warehouse: Kho
+      target_warehouse: Chuyển đến kho
+      supplier_name: Nhà cung cấp (nhập kho)
+      reference_number: Số chứng từ của nhà cung cấp (nhập kho)
+      reason: Lý do (nhập hoặc xuất kho)
+      note: Ghi chú
+      items: Mặt hàng
+      counterpart_account: Tài khoản đối ứng
+      expense_account: Tài khoản chi phí
+      revaluation_account: Tài khoản điều chỉnh giá vốn
+      inventory_account: Tài khoản hàng tồn kho
+      target_inventory_account: Tài khoản hàng tồn kho của kho nhận

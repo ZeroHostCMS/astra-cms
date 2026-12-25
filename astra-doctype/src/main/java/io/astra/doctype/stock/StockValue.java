@@ -66,6 +66,17 @@ final class StockValue {
     }
 
     /**
+     * What {@code counted} units are worth, when more are counted than there should be. Goods found are like the goods they
+     * are found with, unless those are worth nothing and so tell no average. What a shortage is worth is an estimate of
+     * goods that are gone, so after one only the goods counted have a value.
+     */
+    BigDecimal worthOf(BigDecimal counted) {
+        if (qty.signum() <= 0) return atLastRate(counted);
+        BigDecimal found = counted.subtract(qty);
+        return value.add(value.signum() > 0 ? share(value, found, qty) : atLastRate(found));
+    }
+
+    /**
      * What must be added for the value to fit the quantity again after rows were taken back; zero when it does. Goods left
      * at an average far from the last known rate are corrected as well, unless they had such an average before and the
      * reversal is not what caused it: cancelling one sale must not revalue stock bought long ago at another price.

@@ -1,0 +1,26 @@
+name: StockReason
+module: stock
+kind: master
+naming: { field: title }
+
+# Why goods come in or go out, in words a shop uses ("Paid in cash", "Waste"), and the account an accountant chose for it.
+# Whoever enters a StockEntry picks a reason and never an account.
+fields:
+  - { name: title,   type: Data,   required: true, in-list: true, label: Reason }
+  - { name: purpose, type: Select, options: [Receipt, Issue], required: true, in-list: true, projected: true, label: Used for }
+  # Receipt: an Asset, Liability or Equity account the goods are paid from, owed to or contributed by.
+  # Issue: an Expense account, or Equity when the owner takes goods. Never an inventory account.
+  - { name: account, type: Link,   options: Account, required: true, in-list: true, projected: true, label: Account }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: accountant,    read: true, create: true, write: true }
+  - { role: store-manager, read: true }
+
+translations:
+  vi:
+    label: Lý do nhập xuất kho
+    fields:
+      title: Lý do
+      purpose: { label: Dùng cho, options: { Receipt: Nhập kho, Issue: Xuất kho } }
+      account: Tài khoản

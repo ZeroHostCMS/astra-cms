@@ -1,6 +1,7 @@
 package io.astra.server;
 
 import io.astra.doctype.store.DocumentStore;
+import io.astra.doctype.store.TenantTransactions;
 import io.astra.spi.tenant.TenantContext;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.security.TestSecurity;
@@ -12,6 +13,9 @@ import java.util.Map;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Submit and cancel through the app SPI: hooks of the documents a hook submits still run, and the signed-in
@@ -21,6 +25,7 @@ import static org.hamcrest.Matchers.equalTo;
 class DocumentServiceLifecycleTest {
 
     @Inject DocumentStore store;
+    @Inject TenantTransactions tx;
 
     private static RequestSpecification in(String tenant) {
         return given().header("X-Astra-Tenant", tenant).contentType("application/json");
@@ -63,5 +68,18 @@ class DocumentServiceLifecycleTest {
         in("cascade-c").post("/api/doc/TestBatch/B3/cancel").then().statusCode(403)
                 .body("error", equalTo("not permitted: cancel TestBatchItem"));
         in("cascade-c").get("/api/doc/TestBatchItem/B3-1").then().body("docstatus", equalTo(1));
+    }
+
+    @Test
+    void anErrorHalfwayKeepsNothing() {
+        TenantContext.run("cascade-d", () -> {
+            Error overflow = new StackOverflowError();
+            Error thrown = assertThrows(StackOverflowError.class, () -> tx.inTenantTx(conn -> {
+                store.insert("TestBatch", Map.of("code", "B4"), "fixture");
+                throw overflow;
+            }));
+            assertSame(overflow, thrown);
+            assertTrue(store.get("TestBatch", "B4").isEmpty(), "what was written before the error is taken back");
+        });
     }
 }
