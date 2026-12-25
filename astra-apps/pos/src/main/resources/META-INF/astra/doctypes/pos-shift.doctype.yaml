@@ -7,6 +7,9 @@ naming: { series: "SHF-.YYMM.-.#####" }
 # One cashier at one register, from counting the opening cash to closing. A register has at most one open shift.
 fields:
   - { name: register,      type: Link,     options: PosRegister, required: true, in-list: true, projected: true, label: Register }
+  # The register again, until the shift is closed: the index of this field holds the open shifts and no others, so the one of
+  # a register, or that there is none, is found without reading the closed ones.
+  - { name: open_register, type: Data,     read-only: true, projected: true, label: Open at register }
   - { name: device,        type: Data,     required: true, label: Device }        # the one the register is bound to
   - { name: opening_cash,  type: Currency, required: true, label: Opening cash }
   - { name: cashier,       type: Data,     read-only: true, in-list: true, label: Cashier }   # who opened it, the only one who can sell in it
@@ -66,6 +69,7 @@ translations:
     label: Ca bán hàng
     fields:
       register: Quầy
+      open_register: Đang mở tại quầy
       device: Thiết bị
       opening_cash: Tiền đầu ca
       cashier: Thu ngân
