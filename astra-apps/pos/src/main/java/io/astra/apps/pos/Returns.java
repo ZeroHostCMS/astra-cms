@@ -76,7 +76,7 @@ class Returns {
             int quantity = SaleForm.quantity(row);
             int all = SaleForm.quantity(of);
             int before = returned.getOrDefault(line, 0);
-            if (before + quantity > all) {
+            if (quantity > all - before) {   // not before + quantity, which can be too large for an int
                 errors.add(Message.of("pos.return.too-many-pieces", "field", at + "quantity", "left", all - before, "item", row.getString("item")));
                 continue;
             }

@@ -134,7 +134,7 @@ class SaleStock {
         if (book.isPresent()) {
             try {
                 return book.get().consumption(line);
-            } catch (PriceBookException notInTheBook) {
+            } catch (PriceBookException refused) {
                 // taken as if there were no book
             }
         }

@@ -13,8 +13,9 @@ fields:
   - { name: business_date, type: Date,     read-only: true, in-list: true, projected: true, label: Business date }   # the day it was opened, also after midnight
   - { name: opened_at,     type: Datetime, read-only: true, in-list: true, label: Opened at }
   # One above the highest counter submitted for this register and business date. A device counts on from the highest of
-  # this less one, the counters of its own sales of the shift, which it asks for when it has lost its data, and what it
-  # still remembers. It does not see a return that a manager made in the shift: after losing its data it sends its first
+  # this less one, the counters of its own sales of the shift, which it asks for when it has lost its data, and the
+  # highest it still remembers for this register and business date. The counter starts again with each of them: one that
+  # ran on for the life of the device would reach the limit of a shift, and every sale would be refused. It does not see a return that a manager made in the shift: after losing its data it sends its first
   # sale before it goes offline, and on pos.sale.receipt-number-taken, which saves nothing, tries the next number.
   - { name: first_counter, type: Int,      read-only: true, label: First receipt counter }
   # As the register said when the shift was opened: changing the register does not change an open shift.
