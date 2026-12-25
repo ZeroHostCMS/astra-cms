@@ -105,6 +105,14 @@ class IamAccessTest {
 
     /** The till is in the jar of the pos app, not in the server's own resources. Its files are public, its data is not. */
     @Test
+    void theTillMayTalkOnlyToThisServerAndKeycloak() {
+        String issuer = given().when().get("/api/iam/config").then().extract().path("issuer");
+        given().when().get("/pos/index.html").then().statusCode(200)
+                .header("Content-Security-Policy", containsString("connect-src 'self' " + issuer + "/;"))
+                .header("Content-Security-Policy", containsString("script-src 'self';"));
+    }
+
+    @Test
     void theFilesOfTheTillAreServedWithoutSigningIn() {
         given().when().get("/pos/till.js").then().statusCode(200).contentType(containsString("javascript")).body(containsString("createTill"));
         given().when().get("/pos/sw.js").then().statusCode(200).contentType(containsString("javascript"));
