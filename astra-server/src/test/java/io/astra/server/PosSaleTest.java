@@ -442,6 +442,56 @@ class PosSaleTest {
     }
 
     @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-shot/cashier")
+    void aLatteWithAnExtraShotTakesExactlyItsMilkAndCoffee() {
+        cafe("sale-shot");
+        String shift = shift("sale-shot", "K1", AN);
+        Map<String, Object> sale = sale("sale-shot", shift, "LATTE 1 50000 EXTRA:SHOT");
+        sold("sale-shot", sale);
+        // 200 ml of milk, 18 g of coffee and 9 g more, 10 g of sugar
+        assertEquals(List.of("Movement COFFEE -0.027 -6750", "Movement MILK -0.2 -6000", "Movement SUGAR -0.01 -200"), ledger("sale-shot", sale));
+        assertEquals("99.8 2994000", inStock("sale-shot", "MILK", "W1"));
+        assertEquals("9.973 2493250", inStock("sale-shot", "COFFEE", "W1"));
+        assertEquals("100 433333", inStock("sale-shot", "WATER", "W1"));
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/sale-recipe/store-manager")
+    void aNewRecipeLeavesEarlierSalesAndTheirReturnsAsTheyWere() {
+        cafe("sale-recipe");
+        String shift = shift("sale-recipe", "K1", AN);
+        Map<String, Object> earlier = sale("sale-recipe", shift, "LATTE 2 45000");
+        Document original = sold("sale-recipe", earlier);
+        List<String> posted = ledger("sale-recipe", earlier);
+        Map<String, Object> written = cost("sale-recipe", earlier).data();
+        assertEquals(List.of("Movement COFFEE -0.036 -9000", "Movement MILK -0.4 -12000", "Movement SUGAR -0.02 -400"), posted);
+
+        TenantContext.run("sale-recipe", () -> {
+            recipe("", 500, 30, 5);
+            stock.post("Test", "DEARER", clock.today(), List.of(received("MILK", "W1", "100", "L", "50000"), received("COFFEE", "W1", "10", "KG", "400000")));
+        });
+        Map<String, Object> later = sale("sale-recipe", shift, "LATTE 2 45000");
+        sold("sale-recipe", later);
+        assertEquals(List.of("COFFEE -0.06", "MILK -1", "SUGAR -0.01"),
+                cost("sale-recipe", later).rows("rows").stream().map(r -> r.getString("item") + " " + r.getString("quantity")).toList());
+        assertEquals(posted, ledger("sale-recipe", earlier));
+        assertEquals(written, cost("sale-recipe", earlier).data());
+
+        Map<String, Object> r = giveBack("sale-recipe", shift, original, 0, 2, 90_000, true);
+        sold("sale-recipe", r);
+        assertEquals(List.of("Movement COFFEE 0.036 9000", "Movement MILK 0.4 12000", "Movement SUGAR 0.02 400"), ledger("sale-recipe", r));
+        assertEquals(List.of("COFFEE 0.036 9000 152", "MILK 0.4 12000 152", "SUGAR 0.02 400 152"), rows(cost("sale-recipe", r)));
+        assertEquals(posted, ledger("sale-recipe", earlier));
+        assertEquals(written, cost("sale-recipe", earlier).data());
+    }
+
+    /** {@code kind item quantity value} of every row that a receipt has in the stock ledger itself, by item. */
+    private List<String> ledger(String tenant, Map<String, Object> sale) {
+        return TenantContext.call(tenant, () -> stock.entries((String) sale.get("receipt_id"), null, null, 100)).stream()
+                .map(e -> e.get("kind") + " " + e.get("item") + " " + plain(e.get("qty")) + " " + plain(e.get("value"))).sorted().toList();
+    }
+
+    @Test
     @TestSecurity(user = AN, roles = "/tenants/sale-bad/cashier")
     void aMalformedSaleIsRefused() {
         cafe("sale-bad");
