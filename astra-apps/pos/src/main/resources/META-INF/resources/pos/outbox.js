@@ -29,6 +29,8 @@ const ONLY_NOW = ['doc.concurrent-modification', 'doc.idempotency.busy', 'pos.sa
  * @property {?string} lateBody   what is sent instead since the server said that the shift is closed
  * @property {boolean} guessed    the number may be taken, because the device had lost its data in this shift
  * @property {'waiting'|'attention'} state
+ * @property {null|'asked'|'denied'} unsigned   made while nobody was signed in: the cashier has not said yet whether it is theirs, or has
+ *                                said that it is not. Until they say yes, only a manager sends it for them
  * @property {?{code: string, params: Object, message: ?string}} error
  * @property {Object} receipt     as the screen shows it
  */
@@ -68,13 +70,14 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
   /**
    * Sends what waits, in order; one that fails does not hold up the others.
    * @param {string} cashier
-   * @param {{now?: boolean, only?: string}} [how]   now: also what is pausing, and after another tab instead of not at all
+   * @param {{now?: boolean, only?: string, vouched?: boolean}} [how]   now: also what is pausing, and after another tab instead of not at all;
+   *     vouched: a manager sends, also what the cashier has not confirmed
    * @returns {Promise<{sends: boolean, reached: boolean}>} sends: false when another tab is sending
    */
   async function flush(cashier, how = {}) {
     const result = await exclusively(cashier, how.now, async () => {
       const records = await store.read((tx) => tx.all('outbox'));
-      const wanted = records.filter((r) => r.cashier === cashier && (!how.only || r.id === how.only) && r.state === 'waiting')
+      const wanted = records.filter((r) => r.cashier === cashier && (!how.only || r.id === how.only) && r.state === 'waiting' && (how.vouched || !r.unsigned))
         .sort((a, b) => a.seq - b.seq);
       for (const { id } of wanted) {
         if (!how.now && (pauses.get(id)?.until ?? 0) > elapsed()) continue;
@@ -176,7 +179,7 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
     async add(tx, record) {
       const seq = ((await tx.get('meta', 'seq')) ?? 0) + 1;
       await tx.put('meta', 'seq', seq);
-      const waiting = { lateBody: null, state: 'waiting', error: null, ...record, seq };
+      const waiting = { lateBody: null, state: 'waiting', error: null, unsigned: null, ...record, seq };
       await tx.put('outbox', record.id, waiting);
       return waiting;
     },
@@ -184,6 +187,14 @@ export function createOutbox({ store, now, elapsed, chance, locks }, ask, rules,
     /** Tries receipts again that the server refused, now that something may have changed. */
     revive: (which) => store.write(async (tx) => {
       for (const r of await tx.all('outbox')) if (r.state === 'attention' && which(r)) await tx.put('outbox', r.id, { ...r, state: 'waiting', error: null });
+    }),
+
+    /** What a cashier says about receipts that were made in their name while nobody was signed in. */
+    answer: (cashier, ids, theirs) => store.write(async (tx) => {
+      for (const id of ids) {
+        const r = await tx.get('outbox', id);
+        if (r?.unsigned && r.cashier === cashier) await tx.put('outbox', id, { ...r, unsigned: theirs ? null : 'denied' });
+      }
     }),
 
     /** Drops a return that the server refused: it saved nothing, and nobody was given money for it. Never a sale. */

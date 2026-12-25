@@ -72,6 +72,10 @@ async function day(seed) {
     },
     openShift: async (tab) => { if (tab.till.state.phase === 'no-shift') await Promise.race([tab.till.openShift({ openingCash: 0 }).catch(() => { }), tab.died]); },
     count: async (tab) => { await Promise.race([tab.till.startCounting().catch(() => { }), tab.died]); },
+    answer: async (tab) => {
+      const { unconfirmed } = tab.till.state.outbox;
+      if (unconfirmed) await Promise.race([tab.till[pick(['confirmReceipts', 'denyReceipts'])](unconfirmed.ids).catch(() => { }), tab.died]);
+    },
     goOn: async (tab) => { await Promise.race([tab.till.stopCounting().catch(() => { }), tab.died]); },
   };
   const often = ['sell', 'sell', 'sell', 'sell', 'weather', 'wait', 'wait', 'goOn', 'openShift', 'signIn', ...Object.keys(events)];
@@ -91,6 +95,11 @@ async function day(seed) {
   for (const t of [...device.tabs]) t.kill();
   await world.settle();
   const last = await (await device.open()).signIn('an', 'shop');
+  for (let i = 0; i < 5; i++) await world.advance(400_000);
+  const asked = device.records('outbox');
+  assert.ok(asked.every((r) => r.unsigned && !server.get('shop', 'PosSale', r.id)), `only what the cashier has not confirmed is left, and is nowhere else; seed ${seed}`);
+  const { unconfirmed, denied } = last.till.state.outbox;
+  await last.till.confirmReceipts([...unconfirmed?.ids ?? [], ...denied?.ids ?? []]);
   for (let i = 0; i < 5; i++) await world.advance(400_000);
 
   const say = `seed ${seed}: ${story.join(' ')}`;

@@ -34,7 +34,8 @@
  * @property {'Sale'|'Return'} kind
  * @property {string} time        ISO 8601 with offset
  * @property {string} cashier
- * @property {'waiting'|'sent'|'attention'|'blocked'} sync   blocked: waits until its cashier signs in again
+ * @property {'waiting'|'sent'|'attention'|'blocked'} sync   blocked: waits until its cashier signs in
+ *   again and, when it was made while nobody was signed in, confirms it
  * @property {?TillError} error   why it needs attention
  * @property {boolean} late       reached the server after its shift was closed
  * @property {?{id: string, printedNumber: ?string}} original   of a return: what it gives back. In receipts() the number is null when this
@@ -45,6 +46,13 @@
  * @property {number} tax
  * @property {(Payment & {change: number})[]} payments
  * @property {?{status: string, number: ?string, lookup: ?string}} invoice   only from receipt(), once the server has told about it
+ *
+ * @typedef {Object} Unsigned     receipts in the name of the user, made while nobody was signed in. They are not sent, and count among
+ *   `waiting`. Null when there are none and while nobody is signed in. unconfirmed: the user has not said yet whether they are
+ *   theirs; denied: the user said no, and a manager sends them with sendFor()
+ * @property {string[]} ids
+ * @property {number} count
+ * @property {number} total
  *
  * @typedef {Object} TillState    a frozen snapshot; a new one is made for every change
  * @property {'starting'|'signed-out'|'no-register'|'no-shift'|'selling'|'counting'} phase   `no-register` also while a user of
@@ -62,7 +70,7 @@
  *   manager, who can take back, count and close in it but not sell, `selling` or `counting`
  * @property {?{version: string, fetchedAt: string, old: boolean, currency: string, groups: {code: string, title: string}[],
  *   items: Object[], modifiers: Object[], promotions: Object[]}} book   as in the price book; old: fetched more than 24 hours ago
- * @property {{waiting: number, attention: number, others: {cashier: string, name: string, count: number}[]}} outbox
+ * @property {{waiting: number, attention: number, others: {cashier: string, name: string, count: number}[], unconfirmed: ?Unsigned, denied: ?Unsigned}} outbox
  *   waiting and attention: of the user; others: receipts of other cashiers on this device, `cashier` being what sendFor() takes
  * @property {boolean} storageSafe   the browser promised not to clear our data
  * @property {boolean} sends         this tab is the one that sends
@@ -94,8 +102,8 @@
  *   may still have to take another one, when the server refuses it
  * @property {(key: string) => Promise<void>} releaseNumber       a cart is given up without a sale: another receipt may have its number
  * @property {(key: string) => Promise<?Receipt>} sold            the receipt that a cart became, for a screen that comes back with it after a crash
- * @property {(query?: {text?: string, sync?: string, limit?: number}) => Promise<Receipt[]>} receipts   newest first: of this device, and of the server when it can be reached; text is searched in the printed number;
- *   sync: only receipts in that state
+ * @property {(query?: {text?: string, sync?: string, ids?: string[], limit?: number}) => Promise<Receipt[]>} receipts   newest first: of this device, and of the server when it can be reached; text is searched in the printed number;
+ *   sync: only receipts in that state; ids: only these, of this device
  * @property {(id: string) => Promise<Receipt>} receipt
  * @property {(back: {original: string, lines: {row: string, qty: number, restock?: boolean}[]}) => Promise<Receipt>} previewReturn   what the server would give back; saves nothing that counts
  * @property {(back: {original: string, lines: {row: string, qty: number, restock?: boolean}[], payments: Payment[], key?: string}) => Promise<Receipt>} giveBack   a manager, online. With
@@ -109,6 +117,9 @@
  *   cash: number, vietqr: number, late: number, drafts: number}>} closeShift   sales and returns: how many; the others are money but for late and drafts
  * @property {() => Promise<void>} sync                           tries at once instead of at the next turn
  * @property {(id: string) => Promise<void>} retry                a receipt that needs attention
+ * @property {(ids: string[]) => Promise<void>} confirmReceipts   of `unconfirmed` or `denied`: they are the user's, and are sent. With the ids that
+ *   were shown, because another tab may have added one meanwhile
+ * @property {(ids: string[]) => Promise<void>} denyReceipts      they are not the user's. They stay on the device
  * @property {(cashier: string) => Promise<{sent: number, left: number}>} sendFor   a manager sends the unsent sales of a cashier who does not come back
  */
 
@@ -302,10 +313,17 @@ export async function createTill(env = browser()) {
 
   function outboxFor(user) {
     const others = new Map();
-    const own = { waiting: 0, attention: 0 };
+    const own = { waiting: 0, attention: 0, unconfirmed: null, denied: null };
     for (const r of unsentRecords) {
-      if (r.cashier === user?.id) own[r.state]++;
-      else others.set(r.cashier, { cashier: r.cashier, name: r.cashierName, count: (others.get(r.cashier)?.count ?? 0) + 1 });
+      if (r.cashier === user?.id) {
+        own[r.state]++;
+        if (r.unsigned && r.tenant === user.tenant && isLive()) {
+          const list = own[r.unsigned === 'denied' ? 'denied' : 'unconfirmed'] ??= { ids: [], count: 0, total: 0 };
+          list.ids.push(r.id);
+          list.count++;
+          list.total += r.receipt.total;
+        }
+      } else others.set(r.cashier, { cashier: r.cashier, name: r.cashierName, count: (others.get(r.cashier)?.count ?? 0) + 1 });
     }
     return { ...own, others: [...others.values()] };
   }
@@ -668,6 +686,7 @@ export async function createTill(env = browser()) {
     // Copies, because the screen may go on with its own while this waits for the store.
     const { lines, payments, buyer, key } = structuredClone(sale);
     const user = who();
+    const unsigned = isLive() ? null : 'asked';   // anybody could be standing here
     const mine = shift;
     const used = book;
     if (!user || !mine || !shop?.register) throw fail('till.wrong-phase');
@@ -689,7 +708,7 @@ export async function createTill(env = browser()) {
       const { body, receipt } = saleOf({ id, number: receiptNumber(open.register, open.businessDate, counter), shift: open, at, offset,
         book: { ...used.content, version: used.version }, lines, priced: amounts, payments, buyer });
       await remember(tx, key, id);
-      return outbox.add(tx, { ...recordOf(open, open.cashier, id, counter), body: JSON.stringify(body), receipt });
+      return outbox.add(tx, { ...recordOf(open, open.cashier, id, counter), unsigned, body: JSON.stringify(body), receipt });
     });
     // From here on the sale is there, whatever happens to this tab.
     if (!mine.guessed) {
@@ -739,7 +758,7 @@ export async function createTill(env = browser()) {
 
   /** A record of the outbox or of what was sent, as a receipt. */
   function shownReceipt(record) {
-    const sync = record.sentAt !== undefined ? 'sent' : record.state === 'attention' ? 'attention' : isLive() && record.cashier === session.user().id ? 'waiting' : 'blocked';
+    const sync = record.sentAt !== undefined ? 'sent' : record.state === 'attention' ? 'attention' : isLive() && record.cashier === session.user().id && !record.unsigned ? 'waiting' : 'blocked';
     const e = record.error;
     return frozen({ ...structuredClone(record.receipt), late: record.receipt.late || Boolean(record.lateBody), sync,
       error: e ? new TillError(e.code ?? 'till.unexpected', e.params, language, e.message) : null });
@@ -750,11 +769,11 @@ export async function createTill(env = browser()) {
   /** Whether to try the server at all: without a connection the screen should not have to wait for a timeout. */
   const reachable = () => online && isLive() && book !== null && shop !== null;
 
-  offer('receipts', async ({ text = '', sync, limit = 50 } = {}) => {
+  offer('receipts', async ({ text = '', sync, ids, limit = 50 } = {}) => {
     const typed = text.trim().toUpperCase();
     const stored = await store.read(async (tx) => [...await tx.all('outbox'), ...await tx.all('sent')]);
-    const found = new Map(stored.filter((r) => r.tenant === tenant && r.receipt.printedNumber.includes(typed)).map((r) => [r.id, shownReceipt(r)]));
-    if (reachable() && (!sync || sync === 'sent')) {
+    const found = new Map(stored.filter((r) => r.tenant === tenant && r.receipt.printedNumber.includes(typed) && (!ids || ids.includes(r.id))).map((r) => [r.id, shownReceipt(r)]));
+    if (reachable() && !ids && (!sync || sync === 'sent')) {
       const filters = { docstatus: 1, limit: Math.min(limit, 200) };
       // The server finds whole numbers only: the last digits of a paper are completed for the open shift.
       if (typed) filters.printed_number = shift && /^\d{1,9}$/.test(typed) ? receiptNumber(shift.register, shift.businessDate, Number(typed)) : typed;
@@ -948,9 +967,18 @@ export async function createTill(env = browser()) {
     if (!left) return;
     if (left.cashier !== user.id && !user.manager) throw new SignInNeeded();
     await outbox.revive((r) => r.id === id);
-    await flush(left.cashier, { now: true, only: id });
+    await flush(left.cashier, { now: true, only: id, vouched: left.cashier !== user.id });
     await changed();
   });
+
+  const answer = (theirs) => async (ids) => {
+    const user = requireUser();
+    await outbox.answer(user.id, ids, theirs);
+    await changed();
+    if (theirs) work();
+  };
+  offer('confirmReceipts', answer(true));
+  offer('denyReceipts', answer(false));
 
   offer('sendFor', async (cashier) => {
     const user = requireUser();
@@ -958,7 +986,7 @@ export async function createTill(env = browser()) {
     const theirs = async () => (await store.read((tx) => tx.all('outbox'))).filter((r) => r.cashier === cashier).length;
     const before = await theirs();
     await outbox.revive((r) => r.cashier === cashier);
-    await flush(cashier, { now: true });
+    await flush(cashier, { now: true, vouched: cashier !== user.id });
     await changed();
     const left = await theirs();
     return { sent: Math.max(0, before - left), left };

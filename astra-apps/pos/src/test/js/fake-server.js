@@ -30,6 +30,7 @@ export class FakeServer {
   codes = new Map();
   clock;                      // () => ms, right
   sequence = 0;
+  typedAgo = 5;               // seconds since the password was given
   sessionsEnd = false;        // the identity provider accepts no refresh token any more
   book = { version: VERSION, content: BOOK };
 
@@ -65,7 +66,9 @@ export class FakeServer {
     const n = ++this.sequence;
     this.accepted.set(`access-${n}`, { who, until: this.clock() + 300_000 });
     this.refreshable.set(`refresh-${n}`, who);
-    return { status: 200, body: { access_token: `access-${n}`, refresh_token: `refresh-${n}`, id_token: `id-${n}`, expires_in: 300 } };
+    const iat = Math.floor(this.clock() / 1000);
+    const claims = Buffer.from(JSON.stringify({ sub: who, iat, auth_time: iat - this.typedAgo })).toString('base64url');
+    return { status: 200, body: { access_token: `access-${n}`, refresh_token: `refresh-${n}`, id_token: `id.${claims}.${n}`, expires_in: 300 } };
   }
 
   closeShift(name, tenant = 'shop') {

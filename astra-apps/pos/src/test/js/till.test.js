@@ -117,7 +117,7 @@ test('one refused sale needs attention and does not hold up the others', async (
     : { status: 422, body: { code: 'validation.failed', error: 'validation', errors: [], details: [{ code: 'pos.sale.line-differs', field: 'lines[0].net', message: 'câu của máy chủ' }] } });
   await world.advance(120_000);
   assert.equal(server.receipts().length, 1);
-  assert.deepEqual(tab.till.state.outbox, { waiting: 0, attention: 1, others: [] });
+  assert.deepEqual(tab.till.state.outbox, { waiting: 0, attention: 1, others: [], unconfirmed: null, denied: null });
   const shown = await tab.till.receipt(bad.id);
   assert.deepEqual([shown.sync, shown.error.code, shown.error.message], ['attention', 'pos.sale.line-differs', 'câu của máy chủ']);
   await assert.rejects(tab.till.startCounting(), code('till.outbox-not-empty'));
@@ -421,8 +421,104 @@ test('selling goes on when the session has ended, and sending waits for the cash
   await next.till.sell(oneLatte());
   server.sessionsEnd = false;
   next = await next.signIn('an');
-  assert.equal(server.receipts().length, 2);
   assert.equal(next.till.state.signInNeeded, false);
+  await next.till.confirmReceipts(next.till.state.outbox.unconfirmed.ids);
+  await world.settle();
+  assert.equal(server.receipts().length, 2);
+});
+
+/** One sale that An made and two that somebody made in An's name after the browser was closed. */
+async function madeInTheirName() {
+  const { world, tab, server, device } = await sellingWorld();
+  server.fault = () => 'down';
+  const own = await tab.till.sell(oneLatte());
+  tab.kill();
+  const nobody = await device.open();
+  const ids = [];
+  for (const qty of [1, 2]) ids.push((await nobody.till.sell({ lines: latte(qty), payments: cash(55_000 * qty) })).id);
+  await world.settle();
+  assert.deepEqual([nobody.till.state.outbox.unconfirmed, nobody.till.state.outbox.waiting], [null, 3], 'nobody is there to ask');
+  server.fault = () => null;
+  await world.advance(400_000);
+  assert.equal(server.receipts().length, 0);
+  return { world, server, device, own, ids, nobody };
+}
+const onServer = (server) => server.receipts().map((r) => r.name).sort();
+
+test('a sale made while nobody was signed in is sent only when the cashier says that it is theirs', async () => {
+  const { world, server, device, own, ids, nobody } = await madeInTheirName();
+  let tab = await nobody.signIn('an');
+  await world.advance(400_000);
+  assert.deepEqual(onServer(server), [own.id], 'what the cashier sold needs no question');
+  assert.deepEqual(tab.till.state.outbox.unconfirmed, { ids, count: 2, total: 165_000 });
+  assert.deepEqual((await tab.till.receipts({ ids })).map((r) => [r.id, r.sync]).sort(), [...ids].sort().map((id) => [id, 'blocked']));
+  await tab.till.sync();
+  await tab.till.retry(ids[0]);
+  await assert.rejects(tab.till.startCounting(), code('till.outbox-not-empty'));
+  tab = await tab.reload();   // the question is not answered by looking away
+  await world.advance(400_000);
+  assert.equal(server.receipts().length, 1);
+  // A tab without a session sells one more while the question is on the screen: it was not asked about.
+  const unseen = await (await device.open()).till.sell(oneLatte());
+  await tab.till.confirmReceipts(ids);
+  await world.settle();
+  assert.deepEqual(onServer(server), [own.id, ...ids].sort());
+  assert.deepEqual(tab.till.state.outbox.unconfirmed, { ids: [unseen.id], count: 1, total: 55_000 });
+});
+
+test('what the cashier denies stays, until a manager sends it or the cashier changes their mind', async () => {
+  const { world, server, device, own, ids, nobody } = await madeInTheirName();
+  let tab = await nobody.signIn('an');
+  await tab.till.denyReceipts(ids);
+  assert.deepEqual([tab.till.state.outbox.unconfirmed, tab.till.state.outbox.denied], [null, { ids, count: 2, total: 165_000 }]);
+  tab = await tab.reload();
+  await world.advance(8 * 24 * 3600_000);
+  assert.equal(device.records('outbox').length, 2);
+  tab = await tab.signIn('an');
+  await tab.till.confirmReceipts([ids[0]]);
+  await world.settle();
+  assert.deepEqual(onServer(server), [own.id, ids[0]].sort());
+  // Somebody else cannot answer for them.
+  tab = await tab.signIn('binh');
+  await tab.till.confirmReceipts(ids);
+  assert.equal(device.data.outbox.get(ids[1]).unsigned, 'denied');
+  await world.advance(400_000);
+  assert.equal(server.receipts().length, 2);
+  tab = await tab.signIn('mai');
+  await world.advance(400_000);
+  assert.equal(server.receipts().length, 2, 'nor does a manager by signing in');
+  assert.deepEqual(await tab.till.sendFor('u-an'), { sent: 1, left: 0 });
+  assert.deepEqual(onServer(server), [own.id, ...ids].sort());
+});
+
+test('a receipt that a manager could not send still needs the word of the cashier', async () => {
+  const { world, server, own, ids, nobody } = await madeInTheirName();
+  let tab = await nobody.signIn('an');
+  await world.settle();
+  await tab.till.denyReceipts(ids);
+  tab = await tab.signIn('mai');
+  server.fault = (r) => (r.method === 'POST' && r.path === '/api/doc/PosSale' ? 'down' : null);
+  assert.deepEqual(await tab.till.sendFor('u-an'), { sent: 0, left: 2 });
+  server.fault = () => null;
+  tab = await tab.signIn('an');
+  await world.advance(400_000);
+  assert.deepEqual(onServer(server), [own.id]);
+});
+
+test('every sign-in asks for the password, and a reload asks for nothing', async () => {
+  const { world, tab, server } = await sellingWorld();
+  await tab.till.signIn();
+  assert.equal(new URL(tab.assigned).searchParams.get('prompt'), 'login');
+  tab.assigned = null;
+  const next = await tab.reload();
+  await world.advance(120_000);
+  assert.deepEqual([next.till.state.signInNeeded, next.assigned], [false, null]);
+  // Somebody took the question out of the address, and the last cashier's session answered.
+  server.typedAgo = 3600;
+  next.session.clear();
+  const other = await (await next.reload()).signIn('an');
+  assert.equal(other.till.state.signInNeeded, true);
+  assert.equal(other.till.state.problem.code, 'till.sign-in-failed');
 });
 
 test('a token that the server refuses early is renewed, and the sale is sent', async () => {
@@ -442,7 +538,7 @@ test('another user never sends the sales of the cashier; a manager does when ask
   let next = await (await tab.reload()).signIn('binh');
   await world.advance(120_000);
   assert.equal(server.receipts().length, 0);
-  assert.deepEqual(next.till.state.outbox, { waiting: 0, attention: 0, others: [{ cashier: 'u-an', name: 'An', count: 3 }] });
+  assert.deepEqual(next.till.state.outbox, { waiting: 0, attention: 0, others: [{ cashier: 'u-an', name: 'An', count: 3 }], unconfirmed: null, denied: null });
   assert.equal(next.till.state.phase, 'no-shift');
   assert.deepEqual([next.till.state.shift.cashier, next.till.state.shift.mine], ['An', false]);
   await assert.rejects(next.till.sell(oneLatte()), code('pos.sale.not-your-shift'));

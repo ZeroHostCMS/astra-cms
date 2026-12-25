@@ -43,6 +43,7 @@ const selling = (page) => page.waitForSelector('.tile');
 
 async function signIn(page, user) {
   await page.waitForURL((url) => url.href.startsWith(ISSUER));
+  await page.waitForSelector('#password');   // whoever Keycloak still knows
   await page.fill('#username', user);
   await page.fill('#password', PASSWORD);
   await page.locator('#kc-login').click();
@@ -157,10 +158,9 @@ async function day(browser) {
     sales.push(await sell(page));
     done('four sales without a connection, with a reload in between');
 
-    // The browser is closed: the tokens go with the tab, Keycloak's session with its cookie, and there is no connection to
-    // sign in again. (Closing a tab alone leaves the cookie, and the next sign-in then asks for no password.)
+    // The tokens go with the tab, and there is no connection to sign in again. Keycloak still knows the cashier by its cookie,
+    // which must not let the next person in as the cashier.
     await page.close();
-    await context.clearCookies();
     page = await context.newPage();
     await page.goto(`${BASE}/pos/`);
     await selling(page);
@@ -168,7 +168,7 @@ async function day(browser) {
     assert.ok(await page.locator('#banner .banner').isVisible(), 'and asks for the sign-in');
     sales.push(await sell(page));
     assert.equal((await stored(page)).outbox.length, sales.length);
-    done('the browser is closed without a connection: selling goes on in the open shift');
+    done('the tab is closed without a connection: selling goes on in the open shift');
 
     await context.setOffline(false);
     await page.waitForTimeout(8_000);
@@ -178,14 +178,41 @@ async function day(browser) {
     await selling(page);
     await page.waitForTimeout(8_000);
     assert.equal((await onServer()).length, 0);
-    done('nothing is sent while nobody is signed in, nor when somebody else signs in');
+    done('nothing is sent while nobody is signed in, nor when somebody else signs in, who is asked for a password');
+    await signOut(page);
+    await page.locator('.screen-signIn .btn.primary').click();
+    await signIn(page, 'yen');
+    const unsigned = sales.at(-1);
+    const signedOnes = () => sales.filter((s) => s !== unsigned).map((s) => s.id).sort();
+    await page.waitForSelector('[data-focus="unsigned-no"]');
+    for (let i = 0; i < 60 && (await onServer()).length < signedOnes().length; i++) await page.waitForTimeout(500);
+    assert.deepEqual((await onServer()).map((d) => d.name).sort(), signedOnes());
+    done('the cashier signs in: their own four sales are sent, and they are asked about the one that nobody signed for');
+    await tap(page, 'unsigned-no');
+    await page.waitForTimeout(8_000);
+    await page.reload();   // which asks for no password
+    await selling(page);
+    await page.waitForTimeout(8_000);
+    assert.deepEqual((await onServer()).map((d) => d.name).sort(), signedOnes());
+    await signOut(page);
+    await page.locator('.screen-signIn .btn.primary').click();
+    await signIn(page, 'phuc');
+    await selling(page);
+    await tap(page, 'status');
+    await page.waitForTimeout(LOOK);
+    await page.locator('[data-focus^="for-"]').click();
+    await page.waitForTimeout(LOOK);
+    await page.locator('dialog[open] .dialog-footer .btn.primary').click();
+    for (let i = 0; i < 60 && (await onServer()).length < sales.length; i++) await page.waitForTimeout(500);
+    const all = await onServer();
+    assert.deepEqual(all.map((d) => d.name).sort(), sales.map((s) => s.id).sort());
+    const [vouched, plain] = [all.find((d) => d.name === unsigned.id), all.find((d) => d.name === sales[0].id)];
+    assert.ok(vouched.data.sent_by && vouched.data.sent_by !== vouched.data.cashier && vouched.data.cashier === plain.data.cashier && !plain.data.sent_by);
+    done('they say it is not theirs: it stays on the device until the manager sends it, who is named in it');
     await signOut(page);
     await page.locator('.screen-signIn .btn.primary').click();
     await signIn(page, 'yen');
     await selling(page);
-    await sentAll(page);
-    assert.deepEqual((await onServer()).map((d) => d.name).sort(), sales.map((s) => s.id).sort());
-    done('the cashier signs in: exactly the five sales are on the server');
 
     // A number that a customer has seen in a transfer stays that of the cart.
     await context.setOffline(true);
