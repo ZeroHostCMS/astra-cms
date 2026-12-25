@@ -104,26 +104,10 @@ const app = {
     }
   },
 
-  signIn() {
-    known.set(null);
-    return this.run('sign-in', () => this.till.signIn());
-  },
+  signIn() { return this.run('sign-in', () => this.till.signIn()); },
 
   /** The person said that the name on the screen is theirs. */
-  itIsMe() {
-    known.set(this.state.user.id);
-    show();
-  },
-};
-
-// Who has seen their name since signing in. In the tab, like the sign-in itself, so that a reload does not ask again.
-const known = {
-  id: null,
-  get() { try { return sessionStorage.getItem('astra-pos.known') ?? this.id; } catch { return this.id; } },
-  set(id) {
-    this.id = id;
-    try { if (id) sessionStorage.setItem('astra-pos.known', id); else sessionStorage.removeItem('astra-pos.known'); } catch { /* asked again after a reload */ }
-  },
+  itIsMe() { return this.run('confirm-user', () => this.till.confirmUser()); },
 };
 
 const running = new Set();
@@ -143,7 +127,7 @@ function wanted() {
   const { state } = app;
   const { phase, user } = state;
   if (phase === 'starting') return { name: 'starting' };
-  if (user && !state.signInNeeded && phase !== 'signed-out' && known.get() !== user.id) return { name: 'who' };
+  if (phase === 'confirm-user') return { name: 'who' };
   if (name === 'status') return { name: 'status' };
   if (phase === 'signed-out') return { name: 'signIn' };
   if (user && !user.tenant && user.tenants.length > 1) return { name: 'tenant' };
@@ -311,7 +295,6 @@ function changed() {
   // Also at the start: a till without a price book still writes amounts and times in the chosen language.
   if (!before || state.book?.currency !== before.book?.currency) setFormat(app.language, state.book?.currency);
   if (state.shift?.mine) app.closed = null;
-  if (state.phase === 'signed-out') known.set(null);
   if (state.user?.tenant && app.draft.tenant && app.draft.tenant !== state.user.tenant) app.clearDraft();
   if (restored && state.phase === 'selling' && app.sellsHere) {
     if (app.draft.lines.length) toast(app.t.cartRestored(pieces(app.draft.lines), time(restored)));

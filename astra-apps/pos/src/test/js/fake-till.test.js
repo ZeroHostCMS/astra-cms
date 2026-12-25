@@ -68,3 +68,11 @@ test('receipts that nobody signed for wait for an answer, and none of them is dr
   assert.deepEqual([till.state.outbox.unconfirmed, till.state.outbox.denied.ids], [null, [ids[0]]]);
   assert.equal((await till.receipts({ ids })).length, 2);
 });
+
+test('after signing in the till waits until the user has said that the name is theirs', async () => {
+  const till = new FakeTill({ signInNeeded: true });
+  await till.signIn();
+  assert.equal(till.state.phase, 'confirm-user');
+  await till.confirmUser();
+  assert.equal(till.state.phase, 'selling');
+});
