@@ -50,9 +50,9 @@ export function receiptScreen(app, { param: id }) {
   function showUnsure() {
     const r = receipt;
     const transferred = r.payments.some((p) => p.method === 'VietQR');
-    // Refused by the server is not the same as not saved: an earlier request, whose answer was lost, may have saved it.
-    const stuck = !refused && r.sync === 'attention';
-    const [title, cash, transfer] = refused ? [t.returnRefused, t.returnRefusedText, t.returnRefusedTransfer]
+    // In need of attention is not the same as not saved: an earlier request, whose answer was lost, may have saved it.
+    const stuck = r.sync === 'attention';
+    const [title, cash, transfer] = refused || r.refused ? [t.returnRefused, t.returnRefusedText, t.returnRefusedTransfer]
       : stuck ? [t.returnStuck, t.returnStuckText, t.returnStuckTransfer] : [t.returnUnsure, t.returnHold, t.returnHoldTransfer];
     fill(root,
       h('section', { class: 'receipt-main' },
