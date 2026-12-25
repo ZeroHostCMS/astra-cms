@@ -54,15 +54,15 @@ const app = {
   change(changes) {
     this.draft = { ...this.draft, ...changes, tenant: this.state.user?.tenant ?? this.draft.tenant };
     this.draftSafe = this.saveDraft(this.draft);
-    // An empty cart is not kept, so nobody could give its number back later. What was shown to its customer is no matter of the next.
+    // An empty cart is not kept, so nobody could give up its number later. What was shown to its customer is no matter of the next.
     if (!this.draft.lines.length && !this.draft.paid.length) {
       this.releaseNumber(this.draft.key);
       if (this.draft.coded?.length) this.change({ coded: [] });
     }
   },
 
-  /** Another receipt may have the number of a cart that is given up. After a sale this does nothing. */
-  releaseNumber(key) { this.till.releaseNumber(key).catch(() => { /* a gap in the numbers harms nobody */ }); },
+  /** The number of a cart that is given up is left out: a customer may have it in a transfer. After a sale this does nothing. */
+  releaseNumber(key) { this.till.releaseNumber(key).catch(() => { /* the next cart has another key, and so another number */ }); },
 
   clearDraft() {
     this.releaseNumber(this.draft.key);
@@ -274,7 +274,8 @@ function renderBanner() {
       button(t.bannerDetails, { 'data-focus': 'unsigned-show', onclick: () => app.go('status') }), ...answerButtons(app, outbox.unconfirmed.ids)] },
     outbox.attention && { id: 'attention', kind: 'bad', text: t.bannerAttention(outbox.attention), action: t.bannerDetails, run: () => app.go('status') },
     signInNeeded && { id: 'sign-in', kind: 'warn', text: t.bannerSignIn, action: t.signIn, run: () => app.signIn() },
-    state.clockOff && { id: 'clock', kind: 'warn', text: clockText(t, state.clockOff), hide: true },
+    state.outdated === 'ready' && { id: 'outdated', kind: 'warn', text: t.outdatedReady, action: t.reload, run: () => location.reload() },
+    state.clockAhead && { id: 'clock', kind: 'warn', text: clockText(t, state.clockAhead), hide: true },
     book?.old && { id: 'prices', kind: 'warn', text: t.bannerOldPrices(dateTime(book.fetchedAt)), hide: true },
     !storageSafe && { id: 'storage', kind: 'warn', text: t.bannerStorage, action: t.bannerDetails, run: () => app.go('status'), hide: true },
   ])].filter((b) => b && !hidden.has(b.id));
@@ -286,6 +287,21 @@ function renderBanner() {
 }
 
 /* ---------- start ---------- */
+
+/**
+ * Opens the page again with its newer files when nobody is in the middle of something. Once: if that did not help, the
+ * banner asks, because a till that reloads for ever sells nothing.
+ */
+function renew() {
+  if (app.draft.lines.length || app.draft.paid.length || running.size || document.querySelector('dialog[open]')) return false;
+  if (current && !['sell', 'open', 'signIn'].includes(current.name)) return false;
+  try {
+    if (Date.now() - Number(sessionStorage.getItem('astra-pos.renewed') ?? 0) < 3600_000) return false;
+    sessionStorage.setItem('astra-pos.renewed', Date.now());
+  } catch { return false; }
+  location.reload();
+  return true;
+}
 
 let before = null;
 let bannerKey = '';
@@ -303,10 +319,11 @@ function changed() {
   }
   if (before && before.online !== state.online) announce(state.online ? app.t.statusOnline : app.t.statusOffline);
   before = state;
+  if (state.outdated === 'ready' && renew()) return;
   show();
   renderHeader();
   // An unchanged banner stays as it is, or a screen reader would say it again with every sale.
-  const key = JSON.stringify([state.problem?.code, state.outbox.attention, state.outbox.unconfirmed?.ids, state.signInNeeded, state.storageSafe, state.clockOff, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
+  const key = JSON.stringify([state.problem?.code, state.outbox.attention, state.outbox.unconfirmed?.ids, state.signInNeeded, state.storageSafe, Boolean(state.clockAhead), state.outdated, state.book?.old, state.book?.fetchedAt, state.phase, current.name]);
   if (key !== bannerKey) renderBanner();
   bannerKey = key;
 }

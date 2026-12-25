@@ -35,13 +35,13 @@ export class FakeTill extends EventTarget {
 
   constructor(options = {}) {
     super();
-    this.#options = { phase: 'selling', online: true, manager: false, mine: true, storageSafe: true, sends: true, signInNeeded: false, old: false, empty: false, noBook: false, items: 0, waiting: 0, attention: 0, others: 0, unsigned: 0, denied: 0, differs: 0, clockOff: 0,
+    this.#options = { phase: 'selling', online: true, manager: false, mine: true, storageSafe: true, sends: true, signInNeeded: false, old: false, empty: false, noBook: false, items: 0, waiting: 0, attention: 0, others: 0, unsigned: 0, denied: 0, differs: 0, clockAhead: 0, outdated: null,
       cash: true, vietqr: true, bank: true, tenants: 1, currency: 'VND', delay: 0, sendAfter: 700, history: 0, counts: 0, fail: null, ...options };
     const o = this.#options;
     const book = o.noBook ? null : fakeBook({ items: o.items, currency: o.currency, empty: o.empty, old: o.old, fetchedAt: new Date(Date.now() - (o.old ? 30 : 0.2) * 3600e3).toISOString() });
     const opened = new Date(Date.now() - 3 * 3600e3).toISOString();
     this.state = Object.freeze({
-      phase: o.phase, online: o.online, signInNeeded: o.signInNeeded, storageSafe: o.storageSafe, sends: o.sends, clockOff: o.clockOff || null, book, problem: null,
+      phase: o.phase, online: o.online, signInNeeded: o.signInNeeded, storageSafe: o.storageSafe, sends: o.sends, clockAhead: o.clockAhead || null, outdated: o.outdated, book, problem: null,
       user: o.phase === 'signed-out' || o.phase === 'starting' ? null : { id: 'u1', name: o.manager ? 'Trần Minh Quân' : 'Nguyễn Thị Lan', tenant: o.tenants > 1 && o.noTenant ? null : 'pho-nho', tenants: ['pho-nho', 'tiem-banh-moc', 'quan-goc-pho'].slice(0, o.tenants), roles: [], manager: o.manager },
       register: ['signed-out', 'starting', 'no-register'].includes(o.phase) ? null : { name: 'K1', title: 'Quầy 1', takesCash: o.cash, takesVietqr: o.vietqr },
       store: { name: 'S1', title: 'Phố Nhỏ Nguyễn Huệ', address: '12 Nguyễn Huệ, Phường Sài Gòn, TP. Hồ Chí Minh' },
@@ -116,17 +116,21 @@ export class FakeTill extends EventTarget {
   }
 
   #numbers = new Map();   // key of a cart -> the number promised to it
+  #given = new Set();     // every number that was ever promised
 
   nextNumber() {
     for (let n = this.#counter + 1; ; n++) {
       const number = `K1-261225-${String(n).padStart(4, '0')}`;
-      if (![...this.#numbers.values()].includes(number) && !this.#receipts.some((r) => r.printedNumber === number)) return number;
+      if (!this.#given.has(number) && !this.#receipts.some((r) => r.printedNumber === number)) return number;
     }
   }
 
   async reserveNumber(key) {
     await this.#work('reserveNumber');
-    if (!this.#numbers.has(key)) this.#numbers.set(key, this.nextNumber());
+    if (!this.#numbers.has(key)) {
+      this.#numbers.set(key, this.nextNumber());
+      this.#given.add(this.#numbers.get(key));
+    }
     return this.#numbers.get(key);
   }
 
