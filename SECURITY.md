@@ -35,5 +35,8 @@ We aim to acknowledge a report within 5 working days and to agree on a disclosur
 - Releases (`AppRelease`): only the tenant role `admin` approves (submits) a release. The `release-bot` role, meant for
   AI agents' tokens, can propose and read but not approve; the MCP server has no approve tool. A path that lets
   `release-bot` change what runs in production is a vulnerability.
+- Promotions (`PosPromotion`) and reviews of shifts (`PosShiftReview`): an account with the role `release-bot` cannot submit
+  them, even with a manager's role beside it. This holds only for agents that have an account of their own. An agent that
+  was given a person's token can do over REST what that person can, so register agents with a `release-bot` account.
 - Authentication and authorisation: OIDC tokens, tenant roles, DocType permissions, SCIM.
 - The MCP server: tool permissions and PII masking.

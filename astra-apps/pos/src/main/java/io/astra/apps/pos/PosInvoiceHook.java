@@ -44,7 +44,6 @@ public class PosInvoiceHook implements DocLifecycleHook {
 
     /** Who answers for the books. */
     private static final List<String> ACCOUNTANTS = List.of("accountant", "admin");
-    private static final String AI = "release-bot";
 
     /** A sale has at most 1000 returns; see {@link Returns}. */
     static final int MOST_CORRECTIONS = 1001;
@@ -121,7 +120,7 @@ public class PosInvoiceHook implements DocLifecycleHook {
 
     /** Not even the system itself: there has to be a person who said so. */
     private void requireAccountant() {
-        if (caller.userId() == null || caller.roles().contains(AI) || ACCOUNTANTS.stream().noneMatch(caller.roles()::contains)) {
+        if (caller.userId() == null || Pos.isAgent(caller) || ACCOUNTANTS.stream().noneMatch(caller.roles()::contains)) {
             throw new LocalizedException(403, Message.of("pos.invoice.accountant-only"));
         }
     }

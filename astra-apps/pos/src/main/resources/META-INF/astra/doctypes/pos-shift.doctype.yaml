@@ -59,6 +59,7 @@ permissions:
   - { role: store-manager, read: true, create: true, write: true, submit: true }
   - { role: accountant,    read: true }
   - { role: cashier,       read: own,  create: true, write: true, if-owner: true, submit: true }   # writes the count only: PosShiftHook
+  - { role: release-bot,   read: true }   # the AI's token: explains a shift, never counts or closes one; the expected cash is empty until it is closed
 
 translations:
   vi:

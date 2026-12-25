@@ -29,6 +29,10 @@ fields:
   - { name: friday,      type: Check,    default: false, label: Friday }
   - { name: saturday,    type: Check,    default: false, label: Saturday }
   - { name: sunday,      type: Check,    default: false, label: Sunday }
+  # Written by the server when an agent drafts it, so that whoever approves sees where it came from and on what evidence.
+  - { name: proposed_by_agent, type: Check, read-only: true, in-list: true, label: Drafted by an AI agent }
+  - { name: backtest,          type: JSON,  read-only: true, label: Effect on past sales (no forecast) }
+  - { name: backtest_outdated, type: Check, read-only: true, label: Changed since the backtest }   # the figures belong to another offer
 
 # Whoever may submit may also submit their own draft: a shop run by one person approves what an agent drafted for them.
 permissions:
@@ -63,3 +67,6 @@ translations:
       friday: Thứ sáu
       saturday: Thứ bảy
       sunday: Chủ nhật
+      proposed_by_agent: Do agent AI soạn
+      backtest: Tác động trên các phiếu đã bán (không phải dự báo)
+      backtest_outdated: Đã sửa sau khi thử trên phiếu cũ
