@@ -63,8 +63,15 @@ async function day(seed) {
       await Promise.race([tab.till.signIn('shop').catch(() => { }), tab.died]);
       if (tab.dead || !tab.assigned) return;
       tab.kill();
-      tabs.push(await device.open(server.authorize(tab.assigned, 'an'), tab.session));
+      const form = await device.open(server.leave(tab.assigned), tab.session);
+      if (!form.assigned || chance() < 0.1) { form.assigned = null; tabs.push(form); return; }   // or the cashier goes back from the form
+      form.kill();
+      const back = await device.open(server.authorize(form.assigned, 'an'), form.session);
+      tabs.push(back);
+      await world.settle();
+      if (chance() < 0.8) await Promise.race([back.till.confirmUser().catch(() => { }), back.died]);
     },
+    itIsMe: async (tab) => { await Promise.race([tab.till.confirmUser().catch(() => { }), tab.died]); },
     clock: async () => { device.skew = Math.floor((chance() - 0.5) * 7 * 24 * 3600_000); },
     closedByManager: async () => {
       const open = server.all('shop', 'PosShift').find((s) => s.docstatus === 0);

@@ -109,7 +109,7 @@ class IamAccessTest {
         String issuer = given().when().get("/api/iam/config").then().extract().path("issuer");
         given().when().get("/pos/index.html").then().statusCode(200)
                 .header("Content-Security-Policy", containsString("connect-src 'self' " + issuer + "/;"))
-                .header("Content-Security-Policy", containsString("script-src 'self';"));
+                .header("Content-Security-Policy", containsString("script-src 'self' 'sha256-"));
     }
 
     @Test

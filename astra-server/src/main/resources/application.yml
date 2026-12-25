@@ -11,7 +11,7 @@ quarkus:
       pos:
         matches: /pos/.*
         header:
-          Content-Security-Policy: "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' ${astra.iam.issuer}/; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+          Content-Security-Policy: "default-src 'none'; script-src 'self' 'sha256-svwEHD+R46CJOxDbnYuSVIq49M8dQKQr4IRVtMrlAdM='; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' ${astra.iam.issuer}/; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     auth:
       permission:
         public:

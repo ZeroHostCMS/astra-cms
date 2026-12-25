@@ -41,14 +41,19 @@ async function tap(page, name) {
 
 const selling = (page) => page.waitForSelector('.tile');
 
-async function signIn(page, user) {
+/** After a closed tab Keycloak still knows somebody, and asks first whether to sign them out. */
+async function signIn(page, user, { afterClosedTab = false } = {}) {
   await page.waitForURL((url) => url.href.startsWith(ISSUER));
-  await page.waitForSelector('#password');   // whoever Keycloak still knows
+  await page.waitForSelector('#kc-logout, #username');
+  assert.equal(await page.locator('#kc-logout').count(), afterClosedTab ? 1 : 0, 'whether Keycloak asks about the last session');
+  if (afterClosedTab) await page.locator('#kc-logout').click();
+  await page.waitForSelector('#username');   // which is missing on a form that is tied to the last user
   await page.fill('#username', user);
   await page.fill('#password', PASSWORD);
   await page.locator('#kc-login').click();
   await page.waitForURL((url) => url.href.startsWith(`${BASE}/pos/`));
   await page.waitForFunction(() => !location.search);
+  await tap(page, 'me-yes');
 }
 
 async function signOut(page) {
@@ -176,7 +181,7 @@ async function day(browser) {
     await page.waitForTimeout(8_000);
     assert.equal((await onServer()).length, 0);
     await tap(page, 'banner');
-    await signIn(page, 'phuc');
+    await signIn(page, 'phuc', { afterClosedTab: true });
     await selling(page);
     await page.waitForTimeout(8_000);
     assert.equal((await onServer()).length, 0);
@@ -215,6 +220,15 @@ async function day(browser) {
     await page.locator('.screen-signIn .btn.primary').click();
     await signIn(page, 'yen');
     await selling(page);
+    await page.close();
+    page = await context.newPage();
+    await page.goto(`${BASE}/pos/`);
+    await selling(page);
+    await tap(page, 'banner');
+    await signIn(page, 'yen', { afterClosedTab: true });
+    await selling(page);
+    assert.ok(await page.evaluate(() => sessionStorage.getItem('astra-pos.session')));
+    done('the cashier closes the tab and signs in again');
 
     // A number that a customer has seen in a transfer stays that of the cart.
     await context.setOffline(true);
