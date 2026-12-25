@@ -44,7 +44,8 @@ public class PosPromotionProposeTool implements McpTool {
     @Override public Object call(Map<String, Object> args) {
         int days = PromotionBacktest.days(args.get("days"));
         Document offer = drafts.of(args.get("draft"));
-        Map<String, Object> effect = backtest.run(offer, days);
+        // Whoever made it: the draft is read by agents too, so what is kept with it tells no cost.
+        Map<String, Object> effect = backtest.run(offer, days, false);
         Document saved = ScopedValue.where(PosPromotionHook.PROPOSED_WITH, effect).call(() -> docs.insert(PosPromotionHook.DOCTYPE, offer.data(), caller.userId()));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("promotion", saved.name());

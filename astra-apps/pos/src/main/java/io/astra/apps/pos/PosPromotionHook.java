@@ -50,6 +50,7 @@ public class PosPromotionHook implements DocLifecycleHook {
 
     private static final String BY_AGENT = "proposed_by_agent";
     private static final String BACKTEST = "backtest";
+    private static final String OUTDATED = "backtest_outdated";
 
     @Inject DocumentService docs;
     @Inject Caller caller;
@@ -60,12 +61,14 @@ public class PosPromotionHook implements DocLifecycleHook {
     @Override
     public void beforeSave(Document promotion) {
         check(promotion);
-        if (promotion.get(BY_AGENT) == null) {   // new: both fields are read-only, so no request can send or empty them
+        // Always set when new, whatever is there: a tenant may give any field a default, and it is filled in before this.
+        if (promotion.name() == null || docs.get(DOCTYPE, promotion.name()).isEmpty()) {
             promotion.set(BY_AGENT, PROPOSED_WITH.isBound() || Pos.isAgent(caller) || revisesOneOfAnAgent(promotion));
-            if (PROPOSED_WITH.isBound()) promotion.set(BACKTEST, PROPOSED_WITH.get());
+            promotion.set(BACKTEST, PROPOSED_WITH.isBound() ? PROPOSED_WITH.get() : null);
+            promotion.set(OUTDATED, false);
         }
         if (promotion.get(BACKTEST) instanceof Map<?, ?> backtest) {
-            promotion.set("backtest_outdated", !PromotionBacktest.digest(promotion).equals(backtest.get(PromotionBacktest.DIGEST)));
+            promotion.set(OUTDATED, !PromotionBacktest.digest(promotion).equals(backtest.get(PromotionBacktest.DIGEST)));
         }
     }
 

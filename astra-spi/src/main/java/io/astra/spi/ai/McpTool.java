@@ -22,7 +22,8 @@ public interface McpTool {
     /**
      * DocTypes the tool reads; the caller needs full read permission on all of them, reading only their own is not enough.
      * A role with {@code read: tools} may call the tool too, but may not read the documents: a tool that returns their
-     * content, and not only what it calculated from them, has to leave it out for such a caller.
+     * content, and not only what it calculated from them, has to leave it out for such a caller. A figure over a set that the caller chooses
+     * can give away a single document just as well: ask for a set of one, or compare two sets.
      */
     List<String> reads();
 

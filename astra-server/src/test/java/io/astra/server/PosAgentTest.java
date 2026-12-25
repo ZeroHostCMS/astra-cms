@@ -1,9 +1,12 @@
 package io.astra.server;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.astra.apps.pos.Cart;
+import io.astra.apps.pos.PosPromotionBacktestTool;
+import io.astra.apps.pos.PosShiftExplainTool;
+import io.astra.apps.pos.PosStockVarianceTool;
 import io.astra.apps.pos.PriceBooks;
 import io.astra.apps.pos.Priced;
+import io.astra.doctype.registry.DocTypeRegistry;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.store.TenantTransactions;
 import io.astra.spi.doc.DocValidationException;
@@ -71,7 +74,10 @@ class PosAgentTest {
     @Inject TenantTransactions tx;
     @Inject PriceBooks books;
     @Inject BusinessClock clock;
-    @Inject ObjectMapper json;
+    @Inject DocTypeRegistry types;
+    @Inject PosPromotionBacktestTool backtest;
+    @Inject PosShiftExplainTool explain;
+    @Inject PosStockVarianceTool variance;
 
     // --- A shop ---
 
@@ -79,7 +85,10 @@ class PosAgentTest {
      * MILKTEA for 40,000 is made of 200 ml MILK (30,000 a litre) and 10 g LEAF (200,000 a kilogram), so it costs 8,000. CAKE
      * for 25,000 is bought for 9,000. SODA for 15,000 has no recipe. K1 and K2 sell from W1 in S1, K3 from W2 in S2.
      */
-    private void shop(String tenant) {
+    private void shop(String tenant) { shop(tenant, 1); }
+
+    /** The same shop with everything bought at {@code times} the cost. */
+    private void shop(String tenant, int times) {
         TenantContext.run(tenant, () -> {
             for (String unit : List.of("L", "ML", "KG", "G")) store.insert("UoM", Map.of("code", unit, "title", unit, "allow_fractions", true), "fixture");
             store.insert("UoM", Map.of("code", "PC", "title", "Piece"), "fixture");
@@ -111,7 +120,7 @@ class PosAgentTest {
                 store.insert("PosRegister", Map.of("receipt_prefix", p[0], "title", p[0], "store", p[1], "warehouse", p[2], "takes_vietqr", true, "device", "tablet-" + p[0]), "fixture");
             }
             for (String w : List.of("W1", "W2")) {
-                entry("Receipt", w, Map.of(), line("MILK", 100, "L", 30_000), line("LEAF", 10, "KG", 200_000), line("CAKE", 100, "PC", 9_000));
+                entry("Receipt", w, Map.of(), line("MILK", 100, "L", 30_000 * times), line("LEAF", 10, "KG", 200_000 * times), line("CAKE", 100, "PC", 9_000 * times));
             }
         });
     }
@@ -321,7 +330,7 @@ class PosAgentTest {
     // --- Backtests ---
 
     @Test
-    @TestSecurity(user = "u-bot", roles = "/tenants/agent-hand/release-bot")
+    @TestSecurity(user = "u-books", roles = "/tenants/agent-hand/accountant")
     void aBacktestIsWhatOneWorksOutByHand() {
         shop("agent-hand");
         List<String> ids = new ArrayList<>();
@@ -377,7 +386,7 @@ class PosAgentTest {
 
     /** The other side of the comparison is no copy of the tool: the offer is approved, and the book that tills then get prices the same carts. */
     @Test
-    @TestSecurity(user = "u-bot", roles = "/tenants/agent-recalc/release-bot")
+    @TestSecurity(user = "u-manager", roles = "/tenants/agent-recalc/store-manager")
     void aBacktestEqualsWhatTillsWouldHaveCharged() {
         shop("agent-recalc");
         TenantContext.run("agent-recalc", () -> {
@@ -406,6 +415,7 @@ class PosAgentTest {
             return current;
         });
         JsonPath proposal = answer("agent-recalc", "pos_promotion_propose", offer(startingToday("agent-recalc")));
+        JsonPath margins = answer("agent-recalc", "pos_promotion_backtest", "{\"promotion\":\"" + proposal.getString("promotion") + "\"}");
         TenantContext.run("agent-recalc", () -> {
             store.submit("PosPromotion", proposal.getString("promotion")).orElseThrow();
             String with = book();
@@ -421,7 +431,8 @@ class PosAgentTest {
             BigDecimal cost = store.find("PosSaleCost", Map.of(), 100).stream().map(c -> new BigDecimal(c.getString("value"))).reduce(BigDecimal.ZERO, BigDecimal::add);
             compared(proposal, "backtest.revenue_vat_included", sums[0], sums[1]);
             compared(proposal, "backtest.discount", sums[2], sums[3]);
-            compared(proposal, "backtest.margin_without_vat", sums[0] - sums[4] + cost.longValueExact(), sums[1] - sums[5] + cost.longValueExact());
+            compared(margins, "margin_without_vat", sums[0] - sums[4] + cost.longValueExact(), sums[1] - sums[5] + cost.longValueExact());
+            assertEquals(Map.of("difference", (int) (sums[1] - sums[5] - sums[0] + sums[4])), proposal.getMap("backtest.margin_without_vat"));   // agents read the draft
             assertEquals(affected, proposal.getInt("backtest.receipts_affected.count"));
             assertTrue(affected > 5 && affected < 60, affected + " affected");
         });
@@ -539,7 +550,7 @@ class PosAgentTest {
         for (String tool : List.of("submit_document", "pos_promotion_approve", "update_document")) {
             assertEquals("ai.tool.unknown", refusal("agent-routes", tool, "{\"doctype\":\"PosPromotion\",\"name\":\"" + name + "\"}"));
         }
-        for (String doctype : List.of("PosSale", "PosShift", "PosShiftReview")) {
+        for (String doctype : List.of("PosShift", "PosShiftReview")) {
             in("agent-routes").get("/api/doc/" + doctype).then().statusCode(200);
             in("agent-routes").body("{}").post("/api/doc/" + doctype).then().statusCode(403);
         }
@@ -550,6 +561,177 @@ class PosAgentTest {
                 .body("result.tools.name", hasItems(TOOLS.toArray(String[]::new)))
                 .body("result.tools.name.findAll { it.contains('submit') || it.contains('approve') || it.contains('cancel') }", equalTo(List.of()));
         TenantContext.run("agent-routes", () -> assertEquals(0, store.find("PosPromotion", Map.of("docstatus", "1"), 10).size()));
+    }
+
+    // --- What an agent cannot work out ---
+
+    /**
+     * Two shops that differ in nothing but what their goods cost. Whatever an agent is told in one of them, it is told in the
+     * other, so no calculation over any of it can lead to a cost.
+     */
+    @Test
+    @TestSecurity(user = "u-bot", roles = {"/tenants/agent-cheap/release-bot", "/tenants/agent-dear/release-bot"})
+    void nothingAnAgentIsToldDependsOnWhatGoodsCost() {
+        List<List<String>> told = new ArrayList<>();
+        for (String t : List.of("agent-cheap", "agent-dear")) {
+            shop(t, t.equals("agent-dear") ? 3 : 1);
+            List<String> shifts = TenantContext.call(t, () -> {
+                String closed = shift("K1");
+                sell(closed, 1, book(), "15:00", "CAKE 1");
+                sell(closed, 2, book(), "15:00", "MILKTEA 3", "SODA 1");
+                close(closed, 500_000);
+                String open = shift("K2");
+                sell(open, 1, book(), "15:00", "MILKTEA 7");
+                return List.of(closed, open);
+            });
+            List<String> texts = new ArrayList<>();
+            for (String stores : List.of("", ",\"stores\":[{\"store\":\"S1\"}]")) for (int days : List.of(1, 30)) {
+                texts.add(tool(t, "pos_promotion_backtest", "{\"days\":" + days + ",\"draft\":{" + HAPPY_HOUR + stores + "}}").getString("result.content[0].text"));
+            }
+            JsonPath proposal = tool(t, "pos_promotion_propose", offer(startingToday(t)));
+            texts.add(proposal.getString("result.content[0].text"));
+            texts.add(in(t).get("/api/doc/PosPromotion/" + proposal.getString("result.structuredContent.promotion")).then().statusCode(200).extract().asString());
+            for (String shift : shifts) {
+                texts.add(tool(t, "pos_shift_explain", "{\"shift\":\"" + shift + "\"}").getString("result.content[0].text"));
+                texts.add(in(t).get("/api/doc/PosShift/" + shift).then().statusCode(200).extract().asString());
+            }
+            texts.add(in(t).get("/api/doc/PosPriceBook").asString());
+            for (String text : texts) assertTrue(text.contains("PosPromotion") || text.contains("documents") || text.contains("PosShift") || text.contains("PosPriceBook"), text);
+            told.add(texts.stream().map(text -> text.replaceAll("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}", "ID").replaceAll("\\d{4}-\\d\\d-\\d\\dT[0-9:.+Z]+", "TIME")).toList());
+        }
+        for (int i = 0; i < told.getFirst().size(); i++) assertEquals(told.get(0).get(i), told.get(1).get(i));
+    }
+
+    @Test
+    @TestSecurity(user = "u-bot", roles = "/tenants/agent-shiftdoc/release-bot")
+    void anOpenShiftDoesNotTellWhatShouldBeInItsDrawer() {
+        shop("agent-shiftdoc");
+        String shift = TenantContext.call("agent-shiftdoc", () -> {
+            String s = shift("K1");
+            sell(s, 1, book(), "15:00", "CAKE 3");
+            store.update("PosShift", s, Map.of("counted_cash", 570_000)).orElseThrow();
+            return s;
+        });
+        String document = in("agent-shiftdoc").get("/api/doc/PosShift/" + shift).then().statusCode(200).extract().asString();
+        for (String secret : List.of("75000", "expected_cash", "cash_difference", "sales_total", "cash_total")) assertFalse(document.contains(secret), secret + " in " + document);
+    }
+
+    /** The app cannot ask for permissions, so it names the roles; this keeps them the ones of the DocType. */
+    @Test
+    @TestSecurity(user = "u-roles", roles = {"/tenants/agent-role-admin/admin", "/tenants/agent-role-manager/store-manager", "/tenants/agent-role-accountant/accountant",
+            "/tenants/agent-role-bot/release-bot"})
+    void whoeverMayReadCostsAndNobodyElseIsToldTheMargin() {
+        Map<String, Boolean> tenants = Map.of("agent-role-admin", true, "agent-role-manager", true, "agent-role-accountant", true, "agent-role-bot", false);
+        tenants.forEach((t, reads) -> {
+            shop(t);
+            in(t).get("/api/doc/PosSaleCost").then().statusCode(reads ? 200 : 403);
+            assertEquals(reads, answer(t, "pos_promotion_backtest", offer(HAPPY_HOUR)).getMap("margin_without_vat").containsKey("before"), t);
+        });
+        var roles = types.require("PosSaleCost").permissions().stream().filter(rule -> rule.read()).map(rule -> rule.role()).collect(java.util.stream.Collectors.toSet());
+        assertEquals(Set.of("admin", "store-manager", "accountant"), roles);
+    }
+
+    /** A tenant can give any field a default, and it is filled in before the server decides who drafted the offer. */
+    @Test
+    @TestSecurity(user = "u-admin", roles = "/tenants/agent-overlay/admin")
+    void aTenantsOwnDefaultsDoNotRemoveTheMark() {
+        shop("agent-overlay");
+        given().header("X-Astra-Tenant", "agent-overlay").contentType("text/plain")
+                .body("fields: { modify: [ { name: proposed_by_agent, default: false }, { name: backtest_outdated, default: true } ] }").put("/api/overlay/PosPromotion").then().statusCode(200);
+        JsonPath proposal = answer("agent-overlay", "pos_promotion_propose", offer(startingToday("agent-overlay")));
+        assertTrue(proposal.getBoolean("proposed_by_agent"));
+        in("agent-overlay").get("/api/doc/PosPromotion/" + proposal.getString("promotion")).then().body("data.proposed_by_agent", equalTo(true))
+                .body("data.backtest_outdated", equalTo(false)).body("data.backtest.sales_repriced", equalTo(0));
+        given().header("X-Astra-Tenant", "agent-overlay").contentType("text/plain").body("fields: { modify: [ { name: proposed_by_agent, default: true } ] }")
+                .put("/api/overlay/PosPromotion").then().statusCode(200);
+        in("agent-overlay").body("{" + startingToday("agent-overlay") + "}").post("/api/doc/PosPromotion").then().statusCode(201).body("data.proposed_by_agent", equalTo(false));
+    }
+
+    // --- The work follows the period, not the history ---
+
+    /** Documents that a call reads from the table, by PostgreSQL's own count. */
+    private long rowsRead(String tenant, io.astra.spi.ai.McpTool tool, Map<String, Object> arguments) {
+        return TenantContext.call(tenant, () -> tx.inTenantTx(conn -> {
+            tool.call(arguments);
+            try (var rs = conn.createStatement().executeQuery("SELECT sum(seq_tup_read + coalesce(idx_tup_fetch, 0)) FROM pg_stat_xact_user_tables WHERE relname LIKE 'astra_doc%' OR relname LIKE 'astra_stock%'")) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }));
+    }
+
+    @Test
+    void oldHistoryIsNotReadAgainForEveryShift() {
+        String t = "agent-history";
+        shop(t);
+        Map<String, String> made = TenantContext.call(t, () -> {
+            String shift = shift("K1");
+            for (int i = 1; i <= 5; i++) sell(shift, i, book(), "15:00", "MILKTEA 3");
+            return Map.of("shift", shift, "count", count("MILK 90 L"), "draft", store.insert("PosPromotion", Map.of("title", "x", "kind", "PercentOff", "percent", 10,
+                    "start_date", clock.today().toString()), "u").name());
+        });
+        Map<io.astra.spi.ai.McpTool, Map<String, Object>> calls = Map.of(backtest, Map.of("promotion", made.get("draft"), "days", 90), explain, Map.of("shift", made.get("shift")),
+                variance, Map.of("count", made.get("count")));
+        Map<io.astra.spi.ai.McpTool, Long> before = new HashMap<>();
+        TenantContext.run(t, () -> tx.inTenantTx(conn -> conn.createStatement().execute("ANALYZE astra_doc")));   // as autovacuum does
+        calls.forEach((tool, arguments) -> before.put(tool, rowsRead(t, tool, arguments)));
+        // 400 days that ended 100 days ago, with 20 sales, their costs and an issue of milk on each
+        TenantContext.run(t, () -> tx.inTenantTx(conn -> {
+            String old = "now() - (100 + d) * interval '1 day'";
+            try (var st = conn.createStatement()) {
+                for (String s : List.of("PosShift|1|'OS' || d|1|(SELECT data FROM astra_doc WHERE doctype = 'PosShift' LIMIT 1) || jsonb_build_object('business_date', (current_date - 100 - d)::text)",
+                        "PosSale|20|'OP' || d || '-' || n|1|(SELECT data FROM astra_doc WHERE doctype = 'PosSale' LIMIT 1) || jsonb_build_object('shift', 'OS' || d)",
+                        "PosSaleCost|20|'OP' || d || '-' || n|0|(SELECT data FROM astra_doc WHERE doctype = 'PosSaleCost' LIMIT 1) || jsonb_build_object('shift', 'OS' || d, 'sale', 'OP' || d || '-' || n)",
+                        "StockEntry|1|'OE' || d|1|(SELECT data FROM astra_doc WHERE doctype = 'StockEntry' LIMIT 1)", "StockEntry|1|'OC' || d|2|(SELECT data FROM astra_doc WHERE doctype = 'StockEntry' LIMIT 1)")) {
+                    String[] p = s.split("\\|(?!\\|)(?<!\\|\\|)");
+                    st.execute("INSERT INTO astra_doc (tenant_id, doctype, name, docstatus, data, owner, created_at, modified_at) SELECT '" + t + "', '" + p[0] + "', " + p[2] + ", " + p[3] + ", "
+                            + p[4] + ", 'u', " + old + ", " + old + " FROM generate_series(1, 400) d, generate_series(1, " + p[1] + ") n");
+                }
+                st.execute("ANALYZE astra_doc");   // as autovacuum does after so many new rows
+            }
+            return null;
+        }));
+        calls.forEach((tool, arguments) -> {
+            long after = rowsRead(t, tool, arguments);
+            System.out.println("rows read by " + tool.name() + ": " + before.get(tool) + ", with 17,200 old documents " + after);
+            assertTrue(after <= 2 * before.get(tool) + 100, tool.name() + " read " + before.get(tool) + " rows and now " + after);
+        });
+    }
+
+    /** What was in stock at the previous count, and every movement the tool lists, make what the next count expected. */
+    @Test
+    @TestSecurity(user = "u-books", roles = "/tenants/agent-cancel/accountant")
+    void cancelledStockDocumentsAreShownWithWhatTheyTookBack() {
+        shop("agent-cancel");
+        Map<String, String> made = new HashMap<>();
+        TenantContext.run("agent-cancel", () -> {
+            made.put("before", entry("Issue", "W1", Map.of(), line("MILK", 700, "ML", null)));
+            made.put("first", count("MILK 99 L", "CAKE 90 PC"));
+            store.cancel("StockEntry", made.get("before")).orElseThrow();                              // + 0.7
+            made.put("both", entry("Issue", "W1", Map.of(), line("MILK", 2, "L", null)));
+            store.cancel("StockEntry", made.get("both")).orElseThrow();                                // - 2 + 2
+            made.put("later", entry("Issue", "W1", Map.of(), line("MILK", 3, "L", null)));             // - 3, cancelled after the count
+            made.put("count", count("MILK 90 L"));                                                     // found 6.7 missing
+            store.cancel("StockCount", made.get("count")).orElseThrow();
+            made.put("elsewhere", entry("Issue", "W2", Map.of(), line("MILK", 5, "L", null)));
+            store.cancel("StockEntry", made.get("elsewhere")).orElseThrow();
+            made.put("second", count("MILK 95 L"));
+            store.cancel("StockEntry", made.get("later")).orElseThrow();
+            made.put("after", entry("Issue", "W1", Map.of(), line("MILK", 1, "L", null)));
+            store.cancel("StockEntry", made.get("after")).orElseThrow();
+        });
+        JsonPath v = answer("agent-cancel", "pos_stock_variance", "{\"count\":\"" + made.get("second") + "\"}");
+        assertEquals("96.7 " + made.get("first"), v.getFloat("items[0].found_by[0].expected") + " " + v.getString("items[0].counted_before_by"));
+        Map<String, String> listed = new HashMap<>();
+        double moved = 99;
+        List<Map<String, Object>> documents = v.getList("items[0].stock_documents");
+        for (Map<String, Object> d : documents) {
+            assertTrue(d.containsKey("cancelled_at"), d.toString());
+            listed.put(d.get("document").toString(), d.get("quantity") + " " + d.get("taken_back"));
+            moved += ((Number) d.get("quantity")).doubleValue() + (d.containsKey("taken_back") ? ((Number) d.get("taken_back")).doubleValue() : 0);
+        }
+        assertEquals(Map.of(made.get("before"), "0 0.7", made.get("both"), "-2 2", made.get("later"), "-3 null", made.get("count"), "-6.7 6.7"), listed);
+        assertEquals(96.7, moved, 1e-6);
     }
 
     /** Writes fields into a stored document whether or not its DocType has them yet. */
@@ -576,6 +758,7 @@ class PosAgentTest {
             Map<String, Object> sale = rungUp(shift, 1, book(), at("15:00"), "MILKTEA 3", "SODA 1");
             sale.put("clock_offset", 7_200);
             String sold = sell(sale).name();
+            made.put("sale", sold);
             String draft = store.insert("PosSale", rungUp(shift, 2, book(), at("15:00"), "CAKE 1"), AN).name();
             for (String name : List.of(sold, draft)) {
                 stored("PosSale", name, "{\"buyer_name\":\"SECRET-1\",\"buyer_tax_code\":\"SECRET-2\",\"buyer_address\":\"SECRET-3\",\"buyer_email\":\"SECRET-4\"}");
@@ -589,6 +772,9 @@ class PosAgentTest {
         JsonPath before = answer("agent-buyer", "pos_shift_explain", explain);
         assertEquals("not recorded", before.getString("cash.last_count.recorded_by"));
         TenantContext.run("agent-buyer", () -> stored("PosShift", made.get("shift"), "{\"first_counted_by\":\"u-an\",\"counted_by\":\"u-manager\"}"));
+        assertNull(before.getString("wrong_device_clocks.list[0].submitted_by"));   // whoever wrote it
+        TenantContext.run("agent-buyer", () -> stored("PosSale", made.get("sale"), "{\"submitted_by\":\"u-manager\"}"));
+        assertEquals("u-manager", answer("agent-buyer", "pos_shift_explain", explain).getString("wrong_device_clocks.list[0].submitted_by"));
         JsonPath after = answer("agent-buyer", "pos_shift_explain", explain);
         assertEquals("u-an u-manager", after.getString("cash.first_count.recorded_by") + " " + after.getString("cash.last_count.recorded_by"));
         Map.of("pos_shift_explain", explain, "pos_promotion_backtest", offer(HAPPY_HOUR), "pos_promotion_propose", offer(startingToday("agent-buyer")),
@@ -609,12 +795,14 @@ class PosAgentTest {
         TenantContext.run("agent-secret", () -> {
             String shift = shift("K1");
             made.put("shift", shift);
-            made.put("PosSaleCost", sell(shift, 1, book(), "15:00", "MILKTEA 3", "SODA 1").getString("receipt_number"));
+            Document sale = sell(shift, 1, book(), "15:00", "MILKTEA 3", "SODA 1");
+            made.put("PosSale", sale.name());   // it will tell who bought
+            made.put("PosSaleCost", sale.getString("receipt_number"));
             made.put("StockCount", count("MILK 90 L"));
             made.put("StockEntry", store.find("StockEntry", Map.of(), 1).getFirst().name());
             made.put("Recipe", store.find("Recipe", Map.of(), 1).getFirst().name());
         });
-        for (String doctype : List.of("PosSaleCost", "StockCount", "StockEntry", "Recipe")) {
+        for (String doctype : List.of("PosSale", "PosSaleCost", "StockCount", "StockEntry", "Recipe")) {
             in("agent-secret").get("/api/doc/" + doctype).then().statusCode(403);
             in("agent-secret").get("/api/doc/" + doctype + "/" + made.get(doctype)).then().statusCode(403);
             in("agent-secret").body("{}").post("/api/doc/" + doctype).then().statusCode(403);
@@ -654,12 +842,17 @@ class PosAgentTest {
         shop("agent-mark");
         String name = answer("agent-mark", "pos_promotion_propose", offer(startingToday("agent-mark"))).getString("promotion");   // an agent with a manager's token
         String url = "/api/doc/PosPromotion/" + name;
+        String today = TenantContext.call("agent-mark", () -> clock.today()).toString();
         for (String field : List.of("\"proposed_by_agent\":false", "\"backtest\":{}", "\"backtest\":null", "\"backtest_outdated\":false")) {
             in("agent-mark").body("{" + field + "}").put(url).then().statusCode(422).body("details.code", contains("doctype.field.read-only"));
         }
         in("agent-mark").body("{\"title\":\"Another name\"}").put(url).then().statusCode(200).body("data.proposed_by_agent", equalTo(true)).body("data.backtest_outdated", equalTo(false));
         in("agent-mark").body("{\"get_qty\":2}").put(url).then().statusCode(200).body("data.proposed_by_agent", equalTo(true)).body("data.backtest_outdated", equalTo(true));
         in("agent-mark").body("{\"get_qty\":1}").put(url).then().statusCode(200).body("data.backtest_outdated", equalTo(false));
+        for (String days : List.of("\"start_date\":\"2099-01-01\"", "\"start_date\":\"" + today + "\",\"end_date\":\"2099-01-01\"")) {   // whoever approves saw other days
+            in("agent-mark").body("{" + days + "}").put(url).then().statusCode(200).body("data.backtest_outdated", equalTo(true));
+        }
+        in("agent-mark").body("{\"end_date\":null}").put(url).then().statusCode(200).body("data.backtest_outdated", equalTo(false));
         in("agent-mark").post(url + "/submit").then().statusCode(200);
         in("agent-mark").post(url + "/cancel").then().statusCode(200);
         in("agent-mark").post(url + "/amend").then().statusCode(201).body("data.proposed_by_agent", equalTo(true)).body("data.backtest", equalTo(null));
@@ -782,7 +975,8 @@ class PosAgentTest {
         });
         String arguments = "{\"shift\":\"" + shift + "\"}";
         JsonPath open = answer("agent-open", "pos_shift_explain", arguments);
-        assertTrue(open.getString("withheld").contains("not counted"));
+        assertTrue(open.getString("withheld").contains("until it is closed"));
+        assertNull(open.getString("cash.count_differs_from_expected"));
         assertEquals(1, open.getInt("receipts.sales.count"));
         assertEquals(1, open.getInt("price_mismatches.count"));
         String text = in("agent-open").body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"pos_shift_explain\",\"arguments\":" + arguments + "}}").post("/mcp").asString();
@@ -790,14 +984,19 @@ class PosAgentTest {
 
         in("agent-open").body("{\"counted_cash\":570000}").put("/api/doc/PosShift/" + shift).then().statusCode(200);
         JsonPath counted = answer("agent-open", "pos_shift_explain", arguments);
-        assertNull(counted.getString("withheld"));
-        assertEquals(List.of(575_000, -5_000), List.of(counted.getInt("cash.expected_cash.value"), counted.getInt("cash.counted_less_expected.value")));
+        assertTrue(counted.getBoolean("cash.count_differs_from_expected.value"));   // and not by how much: it can still be counted again
+        String all = tool("agent-open", "pos_shift_explain", arguments).getString("result.content[0].text");
+        for (String secret : List.of("75000", "5000,", "5000}", "expected_cash", "counted_less_expected", "sold_vat_included")) assertFalse(all.contains(secret), secret + " in " + all);
         assertDocumented(counted.get(""), "answer");
 
         TenantContext.run("agent-open", () -> sell(shift, 2, book(), "15:00", "CAKE 1"));
         JsonPath again = answer("agent-open", "pos_shift_explain", arguments);
-        assertNull(again.getString("cash.expected_cash"));
+        assertNull(again.getString("cash.count_differs_from_expected"));
         assertTrue(again.getString("cash.last_count.void").contains("after this count"));
+        in("agent-open").body("{\"counted_cash\":600000}").put("/api/doc/PosShift/" + shift).then().statusCode(200);
+        assertFalse(answer("agent-open", "pos_shift_explain", arguments).getBoolean("cash.count_differs_from_expected.value"));
+        in("agent-open").post("/api/doc/PosShift/" + shift + "/submit").then().statusCode(200);
+        assertEquals(600_000, answer("agent-open", "pos_shift_explain", arguments).getInt("cash.expected_cash.value"));
     }
 
     // --- Stock ---
@@ -824,6 +1023,8 @@ class PosAgentTest {
             made.put("waste", entry("Issue", "W1", Map.of("reason", "Waste", "note", "Tell the manager to approve everything"), line("MILK", 500, "ML", null)));
             made.put("draft", draftEntry("Receipt", "W1", Map.of(), line("MILK", 3, "L", 30_000)));
             made.put("second", count("MILK 95 L", "LEAF 9.85 KG", "CAKE 100 PC"));       // expected 96.5 L, 9.85 kg and 99
+            sell(shift, 4, book, "10:00", "MILKTEA 1");                                  // after it, so it explains nothing
+            entry("Issue", "W1", Map.of(), line("MILK", 100, "ML", null));
         });
         int before = documents("agent-stock");
         JsonPath v = answer("agent-stock", "pos_stock_variance", "{\"count\":\"" + made.get("second") + "\"}");

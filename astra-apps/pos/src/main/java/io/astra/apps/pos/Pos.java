@@ -5,6 +5,7 @@ import io.astra.spi.security.Caller;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
+import java.util.Set;
 
 /** Names and values that the documents of the point of sale share. */
 final class Pos {
@@ -31,6 +32,15 @@ final class Pos {
     private static final String AGENT = "release-bot";
 
     private Pos() { }
+
+    /** The roles that may read PosSaleCost: the DocType's own permissions, which an app cannot ask for. */
+    private static final Set<String> COST_READERS = Set.of("admin", "store-manager", "accountant");
+
+    /**
+     * Whether the caller may read what goods cost. {@code read: tools} lets others call a tool that calculates with costs, but
+     * a figure over sales that they choose themselves tells them the cost of each item, so the tool has to hold it back.
+     */
+    static boolean readsCosts(Caller caller) { return caller.roles().stream().anyMatch(COST_READERS::contains); }
 
     static boolean isAgent(Caller caller) { return caller.roles().contains(AGENT); }
 

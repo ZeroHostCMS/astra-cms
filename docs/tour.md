@@ -76,13 +76,15 @@ scripts/mcp-claude.sh ha saigon-express   # connect your own Claude Code as cust
 
 At the point of sale, an agent can backtest a promotion on past receipts and propose it as a draft, and explain a shift. Managers and accountants who connect with their own account can also ask what lies behind a gap in the stock; an agent's account cannot, because that needs recipes and stock documents.
 
-**Register an agent with an account of its own that has the role `release-bot` and no other**, not with the owner's token. The server cannot tell an agent with the owner's token from the owner: the MCP server has no approve tool, but the same token can approve a promotion over the REST API. The account in the demo is `aibot`:
+A person who approves a proposal can run `pos_promotion_backtest` on the draft with their own account to see the margins, and so whether the offer sells below cost.
+
+**Register an agent with an account of its own that has the role `release-bot` and no other**, not with the owner's token. The server cannot tell an agent with the owner's token from the owner: the MCP server has no approve tool, but the same token can approve a promotion over the REST API, and a draft it creates with `create_document` does not carry the mark of an agent. The account in the demo is `aibot`:
 
 ```bash
 scripts/mcp-claude.sh aibot saigon-express
 ```
 
-For the point of sale, `release-bot` reads items and their groups, price books, promotions, sales, shifts and their reviews. The tools also tell it the margin of the sales in a backtest, but not the cost documents behind it, so give the account only to an agent that may know your margins. It does not read recipes, stock documents, accounts, registers, stores, warehouses or the stock balances. The only documents of the point of sale it can create are drafts of promotions, and it can change, submit or cancel none.
+For the point of sale, `release-bot` reads items and their groups, price books, promotions, shifts and their reviews. It cannot open a sale, because a sale can tell who bought; the tools calculate with sales and name them. It learns revenue and by how much an offer would change the margin, but no margin and no cost. It does not read recipes, stock documents, costs, accounts, registers, stores, warehouses or the stock balances. The only documents of the point of sale it can create are drafts of promotions, and it can change, submit or cancel none.
 
 Read next: [AGENTS.md](../AGENTS.md), [plugin tiers guide](plugin-tiers.md).
 

@@ -23,8 +23,9 @@ import java.util.function.Predicate;
  * MCP tool: the facts about one shift, each with the documents that show it. What they mean is for the model to say and
  * for a person to decide.
  *
- * <p>A cashier counts the drawer without being told what should be in it. As long as nobody has counted, the answer
- * therefore holds no amount from which that could be worked out, whoever asks: they may be standing beside the cashier.
+ * <p>A cashier counts the drawer without being told what should be in it, and it can be counted again until the shift is
+ * closed. Until then the answer therefore holds no amount from which that could be worked out, whoever asks: they may be
+ * standing beside the cashier. Once somebody has counted, it says whether the count is right, and nothing of how much.
  */
 @ApplicationScoped
 public class PosShiftExplainTool implements McpTool {
@@ -41,8 +42,8 @@ public class PosShiftExplainTool implements McpTool {
     @Override public String description() {
         return "Facts about one point-of-sale shift for whoever looks into it: receipts and totals, expected and counted cash with the difference, how often a count was recorded, returns, "
                 + "sales whose price differs from the price book, late sales and sales made after closing, wrong device clocks, receipts never submitted, and stock that was not taken. "
-                + "Every figure names the documents behind it; name them when you report it. While the shift is open and not counted, amounts that would give away the expected cash "
-                + "are left out. The tool states facts and no causes: say what is a guess of yours, and do not accuse anybody. recorded_by is the account that saved a count, which does not prove that this person counted the cash.";
+                + "Every figure names the documents behind it; name them when you report it. While the shift is open, amounts that would give away the expected cash "
+                + "are left out; once it is counted, the answer says only whether there is a difference. The tool states facts and no causes: say what is a guess of yours, and do not accuse anybody. recorded_by is the account that saved a count, which does not prove that this person counted the cash.";
     }
 
     @Override public Map<String, Object> inputSchema() {
@@ -57,8 +58,8 @@ public class PosShiftExplainTool implements McpTool {
         Document shift = docs.get(Pos.SHIFT, name).orElseThrow(() -> new InvalidArgumentException(Message.of("doc.not-found", "doctype", Pos.SHIFT, "name", name)));
         List<List<Document>> found = docs.findTogether(List.of(
                 new Selection(Pos.SALE, Map.of("shift", name, "docstatus", "1"), List.of("receipt_number", "printed_number", "kind", "original", "total", "tax", "payments", "device_time",
-                        "clock_offset", "received_at", "time_differs", "late", "after_closing", "price_check", "book_total", "price_book"), Pos.MOST_RECEIPTS + 1),
-                new Selection(Pos.SALE, Map.of("shift", name, "docstatus", "0"), List.of("receipt_number", "kind", "device_time", "total", "payments"), Pos.MOST_RECEIPTS),
+                        "clock_offset", "received_at", "time_differs", "late", "after_closing", "price_check", "book_total", "price_book", "submitted_by"), Pos.MOST_RECEIPTS + 1),
+                new Selection(Pos.SALE, Map.of("shift", name, "docstatus", "0"), List.of("receipt_number", "kind", "device_time", "total", "payments", "submitted_by"), Pos.MOST_RECEIPTS),
                 new Selection(Pos.COST, Map.of("shift", name), List.of("sale", "stock_check", "refusal", "gaps"), Pos.MOST_RECEIPTS + 1),
                 new Selection(Pos.SHIFT_REVIEW, Map.of("shift", name, "docstatus", "1"), List.of("note", "reviewer", "reviewed_at"), MOST_REVIEWS)));
         List<Document> receipts = found.get(0);
@@ -71,23 +72,21 @@ public class PosShiftExplainTool implements McpTool {
         out.put("about_texts", Evidence.ABOUT_TEXTS);
         out.put("shift", shift(shift, closed));
         if (cut) out.put("cut_short", "The shift has more than " + Pos.MOST_RECEIPTS + " receipts; the figures cover the newest of them only.");
-        if (!counted) {
-            out.put("withheld", "The shift is open and its cash was not counted since the last receipt. Expected cash, the difference and every amount that would tell them are left out until it is.");
-        }
+        if (!closed) out.put("withheld", "The shift is open. Expected cash, the difference and every amount that would tell them are left out until it is closed.");
         List<Document> inTime = receipts.stream().filter(r -> !Pos.yes(r.get("late"))).toList();
-        out.put("receipts", receipts(inTime, counted));
+        out.put("receipts", receipts(inTime, closed));
         out.put("cash", cash(shift, inTime, closed, counted));
-        out.put("returns", listed(receipts, PosSaleHook::isReturn, r -> with(receipt(r, counted), "original", r.getString("original"), "made_by", r.owner())));
-        out.put("price_mismatches", listed(receipts, r -> !Pos.blank(r.get("price_check")) && !"OK".equals(r.getString("price_check")), r -> mismatch(r, counted)));
-        out.put("late_sales", listed(receipts, r -> Pos.yes(r.get("late")) && !Pos.yes(r.get("after_closing")), r -> receipt(r, counted)));
-        out.put("sales_made_after_closing", listed(receipts, r -> Pos.yes(r.get("after_closing")), r -> receipt(r, counted)));
+        out.put("returns", listed(receipts, PosSaleHook::isReturn, r -> with(receipt(r, closed), "original", r.getString("original"), "made_by", r.owner())));
+        out.put("price_mismatches", listed(receipts, r -> !Pos.blank(r.get("price_check")) && !"OK".equals(r.getString("price_check")), r -> mismatch(r, closed)));
+        out.put("late_sales", listed(receipts, r -> Pos.yes(r.get("late")) && !Pos.yes(r.get("after_closing")), r -> receipt(r, closed)));
+        out.put("sales_made_after_closing", listed(receipts, r -> Pos.yes(r.get("after_closing")), r -> receipt(r, closed)));
         out.put("wrong_device_clocks", listed(receipts, r -> Pos.yes(r.get("time_differs")),
                 r -> with(receipt(r, false), "received_at", r.getString("received_at"), "device_clock_ahead_seconds", r.get("clock_offset"))));
         // A return without a payment was only looked at.
-        out.put("never_submitted", listed(found.get(1), r -> !PosSaleHook.isReturn(r) || !r.rows("payments").isEmpty(), r -> receipt(r, counted)));
+        out.put("never_submitted", listed(found.get(1), r -> !PosSaleHook.isReturn(r) || !r.rows("payments").isEmpty(), r -> receipt(r, closed)));
         List<Document> notTaken = found.get(2).stream().filter(c -> !"Complete".equals(c.getString("stock_check"))).toList();
-        // An agent's token may not read what a sale took: that is what a drink is made of.
-        out.put("stock_not_taken", Pos.isAgent(caller) ? receiptsOnly(notTaken) : listed(notTaken, c -> true, PosShiftExplainTool::gaps));
+        // What a sale should have taken tells what a drink is made of.
+        out.put("stock_not_taken", Pos.readsCosts(caller) ? listed(notTaken, c -> true, PosShiftExplainTool::gaps) : receiptsOnly(notTaken));
         out.put("reviews", found.get(3).stream().map(r -> with(new LinkedHashMap<>(Map.of("review", r.name())), "reviewer", r.getString("reviewer"),
                 "reviewed_at", r.getString("reviewed_at"), "note", Evidence.quoted(r.get("note")))).toList());
         return out;
@@ -136,19 +135,15 @@ public class PosShiftExplainTool implements McpTool {
             out.put("last_count", last);
         }
         if (!counted) return out;
-        BigDecimal expected;
-        BigDecimal difference;
-        if (closed) {   // as they were compared and posted; nothing changes them any more
-            expected = Pos.number(shift.get("expected_cash"));
-            difference = Pos.number(shift.get("cash_difference"));
-        } else {
-            expected = ShiftTotals.of(inTime.stream().map(ShiftPosting::receipt).toList(), List.of()).expectedCash(Pos.number(shift.get("opening_cash")));
-            difference = Pos.number(shift.get("counted_cash")).subtract(expected);
+        if (!closed) {
+            BigDecimal expected = ShiftTotals.of(inTime.stream().map(ShiftPosting::receipt).toList(), List.of()).expectedCash(Pos.number(shift.get("opening_cash")));
+            out.put("count_differs_from_expected", itself.figure(expected.compareTo(Pos.number(shift.get("counted_cash"))) != 0));
+            return out;
         }
         Evidence basis = Evidence.of(shift.name());
         inTime.stream().filter(r -> ShiftPosting.receipt(r).cash().signum() != 0).forEach(r -> basis.add(r.name()));
-        out.put("expected_cash", basis.figure(expected));
-        out.put("counted_less_expected", itself.figure(difference));
+        out.put("expected_cash", basis.figure(Pos.number(shift.get("expected_cash"))));
+        out.put("counted_less_expected", itself.figure(Pos.number(shift.get("cash_difference"))));
         for (String field : List.of("late_cash", "after_cash")) {   // not in what was expected, and perhaps what explains a surplus
             if (!Pos.blank(shift.get(field))) out.put(field.equals("late_cash") ? "cash_of_late_sales" : "cash_of_sales_after_closing", itself.figure(Pos.number(shift.get(field))));
         }
@@ -162,7 +157,7 @@ public class PosShiftExplainTool implements McpTool {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("receipt", r.name());
         out.put("receipt_number", r.getString("receipt_number"));
-        with(out, "device_time", r.getString("device_time"));
+        with(out, "device_time", r.getString("device_time"), "submitted_by", r.getString("submitted_by"));   // only when it was not who wrote it
         if (amount && !Pos.blank(r.get("total"))) out.put("total", Evidence.number(Pos.number(r.get("total"))));
         return out;
     }

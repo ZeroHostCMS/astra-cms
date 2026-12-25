@@ -23,6 +23,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
@@ -41,6 +42,7 @@ class PromotionBacktest {
 
     static final int MOST_DAYS = 90;
     static final int USUAL_DAYS = 30;
+    /** Sales and returns read for one backtest; returns are not priced. */
     static final int MOST_SALES = 10_000;
 
     /** Names the offer that the figures belong to, by all that a till would calculate with. */
@@ -100,10 +102,11 @@ class PromotionBacktest {
         return days.intValueExact();
     }
 
-    /** What a till would calculate with; not the name, the title or the days, which change no figure here. */
+    /** All that a till would calculate with, also the days: they change no figure here, but whoever approves has seen the offer with them. */
     static String digest(Document promotion) {
-        Map<String, Object> offer = offer(promotion);
-        offer.remove("name");
+        Map<String, Object> offer = PriceBookContent.promotion(promotion);
+        offer.keySet().removeAll(Set.of("name", "title"));
+        offer.values().removeIf(Objects::isNull);   // an offer that is only described may have no first day yet
         return PosPriceBookHook.digest(offer);
     }
 
@@ -115,7 +118,11 @@ class PromotionBacktest {
         return offer;
     }
 
-    Map<String, Object> run(Document promotion, int days) {
+    /**
+     * @param withCosts whether to tell the margins themselves. Their difference is that of the revenue less that of the VAT and
+     *                  contains no cost; one margin does, and over few sales it is the cost of an item.
+     */
+    Map<String, Object> run(Document promotion, int days, boolean withCosts) {
         Map<String, Object> offer = offer(promotion);
         List<String> stores = MenuTargets.named(promotion, "stores", "store");
         Currency currency = tenant.baseCurrency();
@@ -137,16 +144,18 @@ class PromotionBacktest {
                 if (!addShift(shift.name(), offer, books, currency, tally)) break;
             }
         }
-        return answer(tally, digest(promotion), stores, from, to, currency);
+        return answer(tally, digest(promotion), stores, from, to, currency, withCosts);
     }
 
     /** False once there are more sales than one backtest prices. */
     private boolean addShift(String shift, Map<String, Object> offer, Map<String, Optional<Books>> books, Currency currency, Tally tally) {
         int left = MOST_SALES - tally.read;
+        // By nothing but the shift: with the kind as a second condition PostgreSQL may use that index instead, and read every sale
+        // the tenant ever made for each shift. Returns are few and sorted out below.
         // At one moment, so that no sale is without its cost; one sale more than there is room for tells that some are left out.
         List<List<Document>> found = docs.findTogether(List.of(
-                new Selection(Pos.SALE, Map.of("shift", shift, "docstatus", "1", "kind", "Sale"),
-                        List.of("receipt_number", "store", "device_time", "price_book", "lines", "total"), left + 1),
+                new Selection(Pos.SALE, Map.of("shift", shift, "docstatus", "1"),
+                        List.of("kind", "receipt_number", "store", "device_time", "price_book", "lines", "total"), left + 1),
                 new Selection(Pos.COST, Map.of("shift", shift), List.of("sale", "stock_check", "value"), Pos.MOST_RECEIPTS + 1)));
         Map<String, Document> costs = new HashMap<>();
         for (Document cost : found.get(1)) costs.put(cost.getString("sale"), cost);
@@ -157,7 +166,7 @@ class PromotionBacktest {
         }
         for (Document sale : sales) {
             tally.read++;
-            add(sale, costs.get(sale.name()), offer, books, currency, tally);
+            if (!PosSaleHook.isReturn(sale)) add(sale, costs.get(sale.name()), offer, books, currency, tally);
         }
         return !tally.cutShort;
     }
@@ -222,7 +231,7 @@ class PromotionBacktest {
         return byPriority > 0 || byPriority == 0 && offer.text("name").compareTo(other.text("name")) < 0;
     }
 
-    private static Map<String, Object> answer(Tally t, String digest, List<String> stores, LocalDate from, LocalDate to, Currency currency) {
+    private static Map<String, Object> answer(Tally t, String digest, List<String> stores, LocalDate from, LocalDate to, Currency currency, boolean withCosts) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("assumption", ASSUMPTION);
         out.put("from", from.toString());
@@ -233,7 +242,14 @@ class PromotionBacktest {
         out.put("receipts_affected", t.affected.counted());
         out.put("revenue_vat_included", compared(t.revenueBefore, t.revenueAfter));
         out.put("discount", compared(t.discountBefore, t.discountAfter));
-        out.put("margin_without_vat", compared(t.revenueBefore.subtract(t.taxBefore).subtract(t.cost), t.revenueAfter.subtract(t.taxAfter).subtract(t.cost)));
+        BigDecimal marginBefore = t.revenueBefore.subtract(t.taxBefore).subtract(t.cost);
+        BigDecimal marginAfter = t.revenueAfter.subtract(t.taxAfter).subtract(t.cost);
+        if (withCosts) {
+            out.put("margin_without_vat", compared(marginBefore, marginAfter));
+        } else {
+            out.put("margin_without_vat", Map.of("difference", Evidence.number(marginAfter.subtract(marginBefore))));
+            out.put("margin_note", "Only the difference. Somebody who may read costs gets the margins themselves, and sees whether goods are sold below cost, by running pos_promotion_backtest.");
+        }
         out.put("samples_with_most_saved", t.samples.stream().sorted(Comparator.comparing(Sample::saved).reversed().thenComparing(Sample::sale)).map(s -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("sale", s.sale());
@@ -245,14 +261,14 @@ class PromotionBacktest {
         Map<String, Object> notPriced = new LinkedHashMap<>();
         t.notPriced.forEach((reason, sales) -> notPriced.put(reason, sales.counted()));
         out.put("sales_not_repriced", notPriced);
-        if (t.costIncomplete.count() > 0) {
+        if (withCosts && t.costIncomplete.count() > 0) {
             out.put("margin_too_high_because_cost_is_incomplete", t.costIncomplete.counted());
         }
         if (t.soldAtAnotherPrice.count() > 0) out.put("sold_at_another_price_than_the_book", t.soldAtAnotherPrice.counted());
         out.put("left_out", "Returns, and sales that were never submitted.");
         out.put("cut_short", t.cutShort);
         if (t.cutShort) {
-            out.put("cut_short_note", "Only the newest " + t.read + " sales were read, back to a part of " + t.reached + ". Ask for fewer days or name stores to cover a period in full.");
+            out.put("cut_short_note", "Only the newest " + t.read + " receipts were read, back to a part of " + t.reached + ". Ask for fewer days or name stores to cover a period in full.");
         }
         out.put(DIGEST, digest);
         return out;
