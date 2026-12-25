@@ -3,6 +3,7 @@ package io.astra.apps.pos;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.doc.DocumentService.Selection;
 import io.astra.spi.hook.DocLifecycleHook;
 import io.astra.spi.i18n.Message;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -10,6 +11,7 @@ import jakarta.inject.Inject;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -29,6 +31,9 @@ public class ModifierGroupHook implements DocLifecycleHook {
     /** Without {@link MenuPriceBook#SEPARATOR}, spaces and commas, so that several options can be written one after the other. */
     private static final Pattern CODE = Pattern.compile("[A-Za-z0-9_-]{1,30}");
 
+    private static final int MAX_GROUPS = 1000;
+    private static final int MAX_ITEMS = 5000;
+
     @Inject DocumentService docs;
 
     @Override
@@ -47,6 +52,7 @@ public class ModifierGroupHook implements DocLifecycleHook {
         Set<String> options = checkOptions(group, errors);
         checkChoices(group, errors);
         checkEffects(group, options, errors);
+        checkSizes(group, errors);
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
     }
 
@@ -92,6 +98,36 @@ public class ModifierGroupHook implements DocLifecycleHook {
     static long min(Document group) { return MenuTargets.blank(group.get("min_choices")) ? 0 : MenuTargets.number(group.get("min_choices")).longValueExact(); }
 
     static long max(Document group) { return MenuTargets.blank(group.get("max_choices")) ? 1 : MenuTargets.number(group.get("max_choices")).longValueExact(); }
+
+    /**
+     * An item takes its size from one group. Two groups saved at the same moment, or an item moved to another item group
+     * later, can still give it two; a cart with a size from each is refused then.
+     */
+    private void checkSizes(Document group, List<Message> errors) {
+        if ("false".equals(group.getString("active")) || !sized(group)) return;
+        List<Document> others = docs.findTogether(List.of(new Selection(doctype(), Map.of("active", "true"), List.of("applies_to", "options"), MAX_GROUPS))).getFirst();
+        Set<String> covered = covered(group);
+        for (Document other : others) {
+            if (other.name().equals(group.name()) || !sized(other) || Collections.disjoint(covered, covered(other))) continue;
+            errors.add(Message.of("pos.modifier.size-twice", "field", "options", "group", other.name()));
+            return;
+        }
+    }
+
+    private static boolean sized(Document group) {
+        return group.rows("options").stream().anyMatch(row -> MenuTargets.active(row) && !MenuTargets.blank(row.get("size")));
+    }
+
+    /** The items that a group is for, those of its item groups included. */
+    private Set<String> covered(Document group) {
+        Set<String> items = new HashSet<>(MenuTargets.named(group, "applies_to", "item"));
+        List<Selection> groups = MenuTargets.named(group, "applies_to", "group").stream()
+                .map(code -> new Selection("Item", Map.of("group", code), List.of(), MAX_ITEMS)).toList();
+        docs.findTogether(groups).forEach(found -> found.forEach(item -> items.add(item.name())));
+        // An item group without items yet: two modifier groups for it will clash as soon as it has one.
+        MenuTargets.named(group, "applies_to", "group").forEach(code -> items.add("group " + code));
+        return items;
+    }
 
     private void checkEffects(Document group, Set<String> options, List<Message> errors) {
         Set<String> seen = new HashSet<>();

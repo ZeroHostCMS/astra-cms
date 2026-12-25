@@ -170,8 +170,6 @@ class PosPricingTest {
         cafe("pos-group");
         String m = "{\"code\":\"M\",\"title\":\"Medium\"}";
         String l = "{\"code\":\"L\",\"title\":\"Large\",\"price_change\":10000,\"size\":\"L\"}";
-        post("pos-group", "ModifierGroup", group("SIZE", "", m + "," + l)).statusCode(201)
-                .body("data.min_choices", equalTo(0)).body("data.max_choices", equalTo(1)).body("data.options[0].price_change", equalTo(0)).body("data.options[1].active", equalTo(true));
         refusedGroup(group("A:B", "", m), "pos.modifier.code-invalid", "code");
         refusedGroup(group("A", "", "{\"code\":\"Lớn\",\"title\":\"L\"}"), "pos.modifier.code-invalid", "options[0].code");
         refusedGroup(group("A", "", m + ",{\"code\":\"m\",\"title\":\"M\"}"), "pos.modifier.option-repeated", "options[1].code");
@@ -193,6 +191,8 @@ class PosPricingTest {
                 "{\"option\":\"M\",\"item\":\"MILK\",\"share\":-0.5}", List.of("pos.modifier.share-negative", "effects[0].share"),
                 "{\"option\":\"M\",\"item\":\"MILK\",\"share\":0},{\"option\":\"M\",\"item\":\"MILK\",\"share\":1}", List.of("pos.modifier.effect-repeated", "effects[1].item"));
         effects.forEach((effect, wrong) -> refusedGroup(group("A", ",\"effects\":[" + effect + "]", m), wrong.get(0), wrong.get(1)));
+        post("pos-group", "ModifierGroup", group("SIZE", "", m + "," + l)).statusCode(201)
+                .body("data.min_choices", equalTo(0)).body("data.max_choices", equalTo(1)).body("data.options[0].price_change", equalTo(0)).body("data.options[1].active", equalTo(true));
     }
 
     @Test
@@ -212,6 +212,29 @@ class PosPricingTest {
             assertEquals(55000, price(before, "SIZE:L").total());   // sold without a connection in the meantime
             Consumption.Line line = books.version(before).orElseThrow().consumption(new Cart.Line("r1", "LATTE", 1, List.of("SIZE:L")));
             assertEquals("L", line.size());
+        });
+    }
+
+    @Test
+    @TestSecurity(user = "u-manager", roles = "/tenants/pos-sizes/store-manager")
+    void anItemHasSizesFromOneGroupOnly() {
+        cafe("pos-sizes");
+        TenantContext.run("pos-sizes", this::modifiers);   // SIZE, for coffee
+        String tall = "{\"code\":\"TALL\",\"title\":\"Tall\",\"size\":\"T\"}";
+        for (String target : List.of("{\"group\":\"COFFEE\"}", "{\"item\":\"LATTE\"}")) {
+            post("pos-sizes", "ModifierGroup", group("GLASS", "", tall).replace("{\"group\":\"COFFEE\"}", target)).statusCode(422)
+                    .body("details.code", contains("pos.modifier.size-twice")).body("errors[0]", containsString("SIZE"));
+        }
+        post("pos-sizes", "ModifierGroup", group("GLASS", "", tall.replace(",\"size\":\"T\"", ""))).statusCode(201);
+        post("pos-sizes", "ModifierGroup", group("BOX", "", tall).replace("{\"group\":\"COFFEE\"}", "{\"item\":\"CROISSANT\"}")).statusCode(201);
+        in("pos-sizes").body("{\"title\":\"Sizes\"}").put("/api/doc/ModifierGroup/SIZE").then().statusCode(200);   // not in its own way
+
+        TenantContext.run("pos-sizes", () -> {   // moved later: no group was saved, so the cart is what is refused
+            store.update("Item", "CROISSANT", Map.of("group", "COFFEE"));
+            PriceBook book = books.version(make()).orElseThrow();
+            Cart.Line both = new Cart.Line("r1", "CROISSANT", 1, List.of("SIZE:L", "BOX:TALL"));
+            assertEquals("pos.cart.two-sizes", assertThrows(PriceBookException.class, () -> book.consumption(both)).reason().code());
+            assertEquals("L", book.consumption(new Cart.Line("r1", "CROISSANT", 1, List.of("SIZE:L"))).size());
         });
     }
 
@@ -381,6 +404,23 @@ class PosPricingTest {
     }
 
     @Test
+    void aBookForOtherRulesIsNeverPricedWithTheseOnes() {
+        cafe("pos-rules");
+        TenantContext.run("pos-rules", () -> {
+            String version = make();
+            Map<Object, Object> content = new HashMap<>((Map<?, ?>) store.get("PosPriceBook", version).orElseThrow().get("content"));
+            assertEquals(1, content.get("rules"));
+            for (Object rules : new Object[] {2, null}) {
+                content.put("rules", rules);
+                store.updateSystemFields("PosPriceBook", version, store.get("PosPriceBook", version).orElseThrow().version(), Map.of("content", content)).orElseThrow();
+                assertEquals("pos.price-book.rules-unknown", assertThrows(PriceBookException.class, () -> price(version)).reason().code());
+                assertEquals("pos.price-book.rules-unknown", assertThrows(PriceBookException.class,
+                        () -> books.version(version).orElseThrow().consumption(new Cart.Line("r1", "LATTE", 1, List.of()))).reason().code());
+            }
+        });
+    }
+
+    @Test
     void aBookHoldsWhatRunsNowOrLater() {
         cafe("pos-dates");
         TenantContext.run("pos-dates", () -> {
@@ -538,6 +578,27 @@ class PosPricingTest {
     }
 
     // --- Size and language ---
+
+    @Test
+    void imagesOfItemsAreNotLoadedForABook() {
+        cafe("pos-images");
+        TenantContext.run("pos-images", () -> {
+            byte[] image = new byte[500_000];
+            new java.util.Random(1).nextBytes(image);
+            String text = java.util.Base64.getEncoder().encodeToString(image);
+            for (int i = 0; i < 40; i++) {
+                store.insert("Item", Map.of("code", "PIC-" + i, "title", "Pic", "group", "COFFEE", "stock_unit", "CUP", "sellable", true, "sale_price", 30000, "tax_category", "VAT8", "image", text), "fixture");
+            }
+            String version = make();
+            var memory = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+            long before = memory.getCurrentThreadAllocatedBytes();
+            long start = System.nanoTime();
+            assertEquals(version, make());   // nothing changed, and all of it had to be compared
+            long used = memory.getCurrentThreadAllocatedBytes() - before;
+            System.out.printf("unchanged price book, 40 images of 500 KB: %d KB allocated, %d ms%n", used / 1024, (System.nanoTime() - start) / 1_000_000);
+            assertTrue(used < 10_000_000, used + " bytes for images of 20,000,000");
+        });
+    }
 
     @Test
     @TestSecurity(user = "u-cashier", roles = "/tenants/pos-size/cashier")

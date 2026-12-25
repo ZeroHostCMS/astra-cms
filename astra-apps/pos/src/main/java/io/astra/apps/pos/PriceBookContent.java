@@ -3,6 +3,7 @@ package io.astra.apps.pos;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.doc.DocumentService.Selection;
 import io.astra.spi.tenant.TenantProfile;
 import io.astra.spi.time.BusinessClock;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -35,34 +36,48 @@ public class PriceBookContent {
     @Inject TenantProfile profile;
     @Inject BusinessClock clock;
 
-    /** @param company how the tenant pays VAT */
-    Map<String, Object> compose(Document company) {
-        List<Document> groups = sorted(all("ItemGroup", Map.of("active", "true")));
+    /** Everything is read as it was at one moment: a new price never comes without the promotion that was saved with it. */
+    Map<String, Object> compose() {
+        List<Selection> selections = List.of(
+                new Selection("Company", Map.of(), List.of("tax_method"), 1),   // a tenant has one
+                all("ItemGroup", Map.of("active", "true"), "title", "sort_order"),
+                all("Item", Map.of("sellable", "true", "active", "true"), "title", "group", "sale_price", "tax_category"),   // not its image
+                all("TaxCategory", Map.of(), "receipt_label", "rate_percent"),
+                all("ModifierGroup", Map.of("active", "true"), "title", "min_choices", "max_choices", "sort_order", "applies_to", "options"),
+                all(PosPromotionHook.DOCTYPE, Map.of("docstatus", "1"), "title", "kind", "percent", "amount_off", "buy_qty", "get_qty", "combo_price", "combo",
+                        "applies_to", "priority", "stores", "start_date", "end_date", "start_time", "end_time",
+                        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"));
+        List<List<Document>> found = docs.findTogether(selections);
+        if (found.get(0).isEmpty()) throw DocValidationException.of("pos.price-book.no-company");
+        for (int i = 1; i < found.size(); i++) {
+            if (found.get(i).size() > MAX) throw DocValidationException.of("pos.price-book.too-large", "doctype", selections.get(i).doctype(), "max", MAX);
+        }
+        List<Document> groups = sorted(found.get(1));
         Set<String> shown = new HashSet<>();
         groups.forEach(g -> shown.add(g.name()));
-        List<Document> items = sorted(all("Item", Map.of("sellable", "true", "active", "true"))).stream().filter(i -> shown.contains(i.getString("group"))).toList();
+        List<Document> items = sorted(found.get(2)).stream().filter(i -> shown.contains(i.getString("group"))).toList();
         Set<String> taxes = new HashSet<>();
         items.forEach(i -> taxes.add(i.getString("tax_category")));
         Map<String, Object> book = new LinkedHashMap<>();
+        book.put("rules", MenuPriceBook.RULES);
         book.put("currency", profile.baseCurrency().getCurrencyCode());
-        book.put("tax_method", company.getString("tax_method"));
-        book.put("taxes", sorted(all("TaxCategory", Map.of())).stream().filter(t -> taxes.contains(t.name())).map(PriceBookContent::tax).toList());
+        book.put("tax_method", found.get(0).getFirst().getString("tax_method"));
+        book.put("taxes", sorted(found.get(3)).stream().filter(t -> taxes.contains(t.name())).map(PriceBookContent::tax).toList());
         book.put("groups", groups.stream().map(g -> named(g.name(), g.getString("title"))).toList());
         book.put("items", items.stream().map(PriceBookContent::item).toList());
-        book.put("modifiers", sorted(all("ModifierGroup", Map.of("active", "true"))).stream().map(PriceBookContent::modifier).filter(m -> m.containsKey("options")).toList());
+        book.put("modifiers", sorted(found.get(4)).stream().map(PriceBookContent::modifier).filter(m -> m.containsKey("options")).toList());
         // An offer of last night may still run after midnight, when its last day is over.
         LocalDate yesterday = clock.today().minusDays(1);
-        book.put("promotions", all(PosPromotionHook.DOCTYPE, Map.of("docstatus", "1")).stream()
+        book.put("promotions", found.get(5).stream()
                 .filter(p -> MenuTargets.blank(p.get("end_date")) || !LocalDate.parse(p.getString("end_date")).isBefore(yesterday))
                 .sorted(Comparator.comparingLong(PosPromotionHook::priority).reversed().thenComparing(d -> d.name()))
                 .map(PriceBookContent::promotion).toList());
         return book;
     }
 
-    private List<Document> all(String doctype, Map<String, String> filters) {
-        List<Document> found = docs.find(doctype, filters, MAX + 1);
-        if (found.size() > MAX) throw DocValidationException.of("pos.price-book.too-large", "doctype", doctype, "max", MAX);
-        return found;
+    /** One more than allowed, which tells that there are too many. */
+    private static Selection all(String doctype, Map<String, String> filters, String... fields) {
+        return new Selection(doctype, filters, List.of(fields), MAX + 1);
     }
 
     /** In the order of the menu, and by code where that says nothing. */
@@ -106,6 +121,7 @@ public class PriceBookContent {
             if (!MenuTargets.active(row)) continue;
             Map<String, Object> option = named(group.name() + MenuPriceBook.SEPARATOR + row.getString("code"), row.getString("title"));
             option.put("price", MenuTargets.blank(row.get("price_change")) ? 0 : row.money("price_change").minorUnits());
+            if (!MenuTargets.blank(row.get("size"))) option.put("sized", true);   // that it has one, and not which recipe it means
             options.add(option);
         }
         put(out, "options", options);

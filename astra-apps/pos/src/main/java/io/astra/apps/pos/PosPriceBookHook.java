@@ -41,16 +41,18 @@ public class PosPriceBookHook implements DocLifecycleHook {
     @Override
     public void beforeSave(Document book) {
         if (book.name() != null) throw DocValidationException.of("pos.price-book.fixed", "name", book.name());
-        if (docs.get("Company", COMPANY).isEmpty()) throw DocValidationException.of("pos.price-book.no-company");
-        // Tills that ask at the same moment take turns, so the second finds the book of the first.
-        docs.lock("Company", COMPANY, LockMode.EXCLUSIVE);
-        Map<String, Object> content = menu.compose(docs.get("Company", COMPANY).orElseThrow());
+        Map<String, Object> content = menu.compose();
         String version = digest(content);
-        if (docs.get(DOCTYPE, version).isPresent()) {
-            throw new LocalizedException(409, Message.of("pos.price-book.unchanged", "version", version));
-        }
+        refuseUnchanged(version);
+        // Tills that ask at the same moment take turns to store, so the second finds the book of the first.
+        docs.lock("Company", COMPANY, LockMode.EXCLUSIVE);
+        refuseUnchanged(version);
         book.data().clear();
         book.set("digest", version).set("content", content);
+    }
+
+    private void refuseUnchanged(String version) {
+        if (docs.get(DOCTYPE, version).isPresent()) throw new LocalizedException(409, Message.of("pos.price-book.unchanged", "version", version));
     }
 
     static String digest(Object content) {

@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.ToLongFunction;
 import java.util.stream.Collectors;
 
 /**
@@ -85,17 +85,21 @@ record Promotion(String name, int priority, Kind kind, BigDecimal percent, long 
         return kind == Kind.PercentOff ? Amounts.percentOf(line.gross(), percent) : Math.min(amount, line.unit()) * line.qty();
     }
 
-    /** For one that spans lines: what it takes off each of the {@code free} lines. */
-    long[] discounts(List<Goods> lines, boolean[] free) {
-        return kind == Kind.Combo ? combos(lines, free) : freePieces(lines, free);
+    /**
+     * For one that spans lines: what it takes off each of the {@code free} lines.
+     *
+     * @param own what each line would save without it; of two pieces with one price, the one that would save less is used first
+     */
+    long[] discounts(List<Goods> lines, boolean[] free, long[] own) {
+        return kind == Kind.Combo ? combos(lines, free, own) : freePieces(lines, free, own);
     }
 
     /**
-     * All pieces are put in a row, the dearest first and otherwise as in the cart, and cut into sets of {@code buy + get}
+     * All pieces are put in a row, the dearest first, and cut into sets of {@code buy + get}
      * pieces; the last {@code get} of each set are free. Pieces left over at the end have no part in it.
      */
-    private long[] freePieces(List<Goods> lines, boolean[] free) {
-        List<Integer> row = dearestFirst(lines, Goods::unit).stream().filter(i -> free[i] && covers(lines.get(i))).toList();
+    private long[] freePieces(List<Goods> lines, boolean[] free, long[] own) {
+        List<Integer> row = dearestFirst(lines, Goods::unit, own).stream().filter(i -> free[i] && covers(lines.get(i))).toList();
         long pieces = row.stream().mapToLong(i -> lines.get(i).qty()).sum();
         long inSets = pieces - pieces % (buy + get);
         long discount = 0;
@@ -120,8 +124,8 @@ record Promotion(String name, int priority, Kind kind, BigDecimal percent, long 
      * Sets are made one after the other, each out of the dearest pieces that are left, for as long as a set costs less
      * than its pieces. The combo price stands for the items themselves: what options add or take off stays.
      */
-    private long[] combos(List<Goods> lines, boolean[] free) {
-        List<Integer> row = dearestFirst(lines, Goods::base).stream().filter(i -> free[i]).toList();
+    private long[] combos(List<Goods> lines, boolean[] free, long[] own) {
+        List<Integer> row = dearestFirst(lines, Goods::base, own).stream().filter(i -> free[i]).toList();
         long[] left = new long[lines.size()];
         for (int i : row) left[i] = lines.get(i).qty();
         long[] taken = new long[lines.size()];
@@ -182,10 +186,13 @@ record Promotion(String name, int priority, Kind kind, BigDecimal percent, long 
         return items.isEmpty() && groups.isEmpty() || items.contains(line.item()) || groups.contains(line.group());
     }
 
-    private static List<Integer> dearestFirst(List<Goods> lines, Function<Goods, Long> price) {
+    private static List<Integer> dearestFirst(List<Goods> lines, ToLongFunction<Goods> price, long[] own) {
         List<Integer> row = new ArrayList<>();
         for (int i = 0; i < lines.size(); i++) row.add(i);
-        row.sort((a, b) -> Long.compare(price.apply(lines.get(b)), price.apply(lines.get(a))));   // stable: equal prices stay in cart order
+        row.sort((a, b) -> {   // stable: otherwise the order of the lines, which does not come from the cart
+            int byPrice = Long.compare(price.applyAsLong(lines.get(b)), price.applyAsLong(lines.get(a)));
+            return byPrice != 0 ? byPrice : Long.compare(own[a], own[b]);
+        });
         return row;
     }
 }

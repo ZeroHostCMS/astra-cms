@@ -11,7 +11,11 @@ public interface PriceBook {
     /** Identifies this exact content within the tenant. */
     String version();
 
-    /** @throws PriceBookException when the cart names something the book does not contain or a choice it does not allow */
+    /**
+     * @throws PriceBookException when the cart names something the book does not contain or a choice it does not allow, or
+     *                            holds more than a till may sell at once; with {@code pos.price-book.rules-unknown} when the
+     *                            book was made for price rules that this server does not have, whatever the cart holds
+     */
     Priced price(Cart cart);
 
     /**

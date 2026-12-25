@@ -38,7 +38,7 @@ class PriceBookTest {
                 Map.of("option", "SHOT", "item", "COFFEE", "quantity", 9.5, "unit", "G"),
                 Map.of("option", "LIGHT", "item", "MILK", "quantity", "-50", "unit", "ML"),
                 Map.of("option", "LIGHT", "item", "SYRUP", "share", "0.5"))));
-        return new MenuPriceBook("v1", Map.of("tax_method", "Direct", "items", List.of(Map.of("code", "LATTE", "group", "COFFEE", "price", 45000)), "modifiers", List.of(
+        return new MenuPriceBook("v1", Map.of("rules", 1, "tax_method", "Direct", "items", List.of(Map.of("code", "LATTE", "group", "COFFEE", "price", 45000)), "modifiers", List.of(
                 modifier("SIZE", 1, "SIZE:M", "SIZE:L"), modifier("SUGAR", 1, "SUGAR:NONE"), modifier("EXTRA", 2, "EXTRA:SHOT", "EXTRA:LIGHT"))), docs);
     }
 
