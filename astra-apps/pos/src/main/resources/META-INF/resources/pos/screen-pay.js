@@ -126,7 +126,8 @@ export function payScreen(app) {
     const sum = due();
     if (!sum) return null;
     // Kept while this part is open: the customer may have scanned it already.
-    transferNote ||= till.nextNumber?.() ?? '';
+    // The printed number is what a cashier can compare with the bank's message; without it, a reference of this cart.
+    transferNote ||= till.nextNumber?.() || app.draft.key.replaceAll('-', '').slice(0, 12).toUpperCase();
     let picture;
     try {
       picture = qrPath(qrMatrix(vietQr({ bin: bank.bin, account: bank.account, amount: sum, note: transferNote })));
