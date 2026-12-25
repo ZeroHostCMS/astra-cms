@@ -155,6 +155,8 @@ class StorageLayoutTest {
         as(t).body("{\"code\":\"X-1\"}").post("/api/doc/TestParcelCode").then().statusCode(422)
                 .body("errors", hasItem("TestParcelCode 'X-1' already exists"));
         as(t).body("{\"code\":\"X-2\"}").post("/api/doc/TestParcelCode").then().statusCode(201);
+        String location = as(t).body("{\"code\":\"Trả 50 %\"}").post("/api/doc/TestParcelCode").then().statusCode(201).extract().header("Location");
+        as(t).urlEncodingEnabled(false).get(location).then().statusCode(200).body("name", equalTo("Trả 50 %"));   // any name fits in a path
     }
 
     @Test

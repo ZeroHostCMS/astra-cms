@@ -1,0 +1,23 @@
+name: PosBankAccountChange
+module: pos
+kind: child
+
+# The account as it was after one change.
+fields:
+  - { name: changed_at,     type: Datetime, read-only: true, label: Changed at }
+  - { name: changed_by,     type: Data,     read-only: true, label: Changed by }
+  - { name: bank_bin,       type: Data,     read-only: true, label: Bank number (BIN) }
+  - { name: account_number, type: Data,     read-only: true, label: Account number }
+  - { name: holder,         type: Data,     read-only: true, label: Account holder }
+  - { name: active,         type: Check,    read-only: true, label: Active }
+
+translations:
+  vi:
+    label: Lần thay đổi tài khoản
+    fields:
+      changed_at: Thay đổi lúc
+      changed_by: Người thay đổi
+      bank_bin: Mã ngân hàng (BIN)
+      account_number: Số tài khoản
+      holder: Chủ tài khoản
+      active: Đang dùng

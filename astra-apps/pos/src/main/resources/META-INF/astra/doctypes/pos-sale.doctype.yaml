@@ -31,6 +31,10 @@ fields:
   - { name: payments,       type: Table,    options: PosSalePayment, label: Payments }
   - { name: discount,       type: Currency, read-only: true, label: Discount }
   - { name: tax,            type: Currency, read-only: true, label: VAT in the total }
+  - { name: cashier,        type: Data,     read-only: true, projected: true, label: Cashier of the shift }
+  # Set when somebody else than that cashier sent the sale or gave the money back: a manager who sends the sales of a
+  # cashier who does not come back. The server cannot know who stood at the till, so this says whose word it is.
+  - { name: sent_by,        type: Data,     read-only: true, projected: true, label: Sent by somebody else }
   - { name: register,       type: Link,     options: PosRegister, read-only: true, in-list: true, projected: true, label: Register }
   - { name: store,          type: Link,     options: Store, read-only: true, projected: true, label: Store }
   - { name: business_date,  type: Date,     read-only: true, in-list: true, projected: true, label: Business date }   # the shift's
@@ -65,6 +69,8 @@ translations:
       payments: Thanh toán
       discount: Giảm giá
       tax: VAT trong tổng tiền
+      cashier: Thu ngân của ca
+      sent_by: Người khác gửi
       register: Quầy
       store: Cửa hàng
       business_date: Ngày kinh doanh

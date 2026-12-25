@@ -1062,14 +1062,14 @@ class PosSaleTest {
         String shift = shift("sale-draft", "K1", BINH);   // the cashier's drawer pays, the manager decides
         Map<String, Object> sale = sale("sale-draft", shift, "WATER 2 10000");
         Document original = TenantContext.call("sale-draft", () -> store.submit("PosSale", store.insert("PosSale", sale, BINH).name())).orElseThrow();
-        refused("sale-draft", sale("sale-draft", shift, "WATER 1 10000"), "pos.sale.not-your-shift shift");   // selling there is not a manager's either
+        send("sale-draft", sale("sale-draft", shift, "WATER 1 10000")).then().statusCode(201).body("data.sent_by", equalTo(AN)).body("data.cashier", equalTo(BINH));   // a manager's sale says whose it is
         Map<String, Object> r = giveBack("sale-draft", shift, original, 0, 2, 0, null);
         String url = "/api/doc/PosSale";
         in("sale-draft").body(text(r)).post(url).then().statusCode(201).body("docstatus", equalTo(0)).body("data.total", equalTo(20_000)).body("data.lines[0].net", equalTo(20_000));
-        assertEquals("98 424666", inStock("sale-draft", "WATER", "W1"));
+        assertEquals("97 420333", inStock("sale-draft", "WATER", "W1"));
         in("sale-draft").body(text(Map.of("payments", List.of(cash(20_000))))).put(url + "/" + r.get("receipt_id")).then().statusCode(200);
         in("sale-draft").post(url + "/" + r.get("receipt_id") + "/submit").then().statusCode(200).body("docstatus", equalTo(1)).body("owner", equalTo(AN));
-        assertEquals("100 433333", inStock("sale-draft", "WATER", "W1"));
+        assertEquals("99 429000", inStock("sale-draft", "WATER", "W1"));
     }
 
     @Test

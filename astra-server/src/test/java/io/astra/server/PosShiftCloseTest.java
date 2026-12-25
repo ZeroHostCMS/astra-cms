@@ -569,7 +569,7 @@ class PosShiftCloseTest {
         String url = "/api/doc/PosShift/";
         in("close-cashier").body("{\"opening_cash\":1}").put(url + own).then().statusCode(403);
         in("close-cashier").body("{\"counted_cash\":500000,\"opening_cash\":1}").put(url + own).then().statusCode(403);
-        for (String field : List.of("expected_cash", "first_count", "business_date", "late_sales")) {
+        for (String field : List.of("expected_cash", "first_count", "business_date", "late_sales", "counted_by", "first_counted_by")) {
             in("close-cashier").body("{\"" + field + "\":" + (field.equals("business_date") ? "\"2020-01-01\"" : "1") + "}").put(url + own).then().statusCode(422);
         }
         Response count = in("close-cashier").body("{\"counted_cash\":500000}").put(url + theirs);
