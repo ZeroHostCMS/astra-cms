@@ -1,0 +1,24 @@
+name: StockCountLine
+module: stock
+kind: child
+
+# Expected quantity and difference are in the item's stock unit. On a draft they show the stock when it was last saved,
+# after submitting what was really posted. An item counted in several units shows them once, on its first row.
+fields:
+  - { name: item,         type: Link,     options: Item, required: true, label: Item }
+  - { name: counted_qty,  type: Float,    required: true, label: Counted }
+  - { name: unit,         type: Link,     options: UoM, required: true, label: Unit }
+  - { name: expected_qty, type: Float,    read-only: true, label: Expected in stock units }
+  - { name: difference,   type: Float,    read-only: true, label: Difference in stock units }
+  - { name: value,        type: Currency, read-only: true, label: Value of the difference }
+
+translations:
+  vi:
+    label: Dòng kiểm kho
+    fields:
+      item: Mặt hàng
+      counted_qty: Số lượng đếm được
+      unit: Đơn vị
+      expected_qty: Tồn theo sổ (đơn vị tồn kho)
+      difference: Chênh lệch (đơn vị tồn kho)
+      value: Giá trị chênh lệch

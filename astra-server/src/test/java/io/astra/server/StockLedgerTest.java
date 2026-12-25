@@ -446,6 +446,77 @@ class StockLedgerTest {
         assertLedgerAddsUp("stk-tiny");
     }
 
+    private static Movement counted(String qty) { return Movement.counted("1", "MILK", "W1", n(qty), "L"); }
+
+    @Test
+    void aCountMovesTheDifferenceAtTheAverage() {
+        cafe("stk-count");
+        TenantContext.run("stk-count", () -> {
+            post("V1", in("10", "100"));
+            post("V2", in("10", "200"));
+            assertEquals(List.of("MOVEMENT 2.000000 150.000000 300.0000"), shown(post("C1", counted("22"))));
+            assertBalance("22.000000", "3300.0000", "200.000000");   // finding goods says nothing about their price
+            assertEquals(List.of("MOVEMENT -22.000000 150.000000 -3300.0000"), shown(post("C2", counted("0"))));
+            assertEquals(List.of("MOVEMENT 3.000000 200.000000 600.0000"), shown(post("C3", counted("3"))));   // no average is left
+            assertEquals(List.of("REVERSAL -3.000000 200.000000 -600.0000"), shown(stock.reverse("Test", "C3")));
+
+            // 4 short, estimated at 200; the next purchase tells 500, and a count after it keeps the estimate for what is gone
+            post("V3", out("4"));
+            post("V4", Movement.received("1", "MILK", "W1", n("1"), "L", n("500")));
+            assertBalance("-3.000000", "-600.0000", "500.000000");
+            assertEquals(List.of("MOVEMENT 5.000000 320.000000 1600.0000"), shown(post("C4", counted("2"))));   // 600 taken back, 2 × 500 found
+            assertBalance("2.000000", "1000.0000", "500.000000");
+
+            assertEquals("stock.qty.count-invalid", refusal(() -> post("C5", counted("-1"))));
+            assertEquals("stock.qty.count-invalid", refusal(() -> post("C5", counted("0.0000001"))));
+        });
+        assertLedgerAddsUp("stk-count");
+    }
+
+    @Test
+    void goodsFoundWithWorthlessOnesDoNotGiveThemAValue() {
+        cafe("stk-found");
+        TenantContext.run("stk-found", () -> {
+            post("V1", in("1", "100"));
+            post("V2", out("1"));
+            post("V3", in("10", "0"));
+            assertEquals(List.of("MOVEMENT 1.000000 100.000000 100.0000"), shown(post("C1", counted("11"))));
+        });
+        assertLedgerAddsUp("stk-found");
+    }
+
+    @Test
+    void aCountWithoutADifferenceLeavesNoRowAndStillPostsOnce() {
+        cafe("stk-same");
+        TenantContext.run("stk-same", () -> {
+            post("V1", in("10", "100"));
+            assertEquals(List.of(), post("C1", counted("10"), Movement.counted("2", "BEANS", "W2", n("0"), "KG")));
+            assertEquals(1, allBalances().size());   // nothing ever moved in W2
+            assertEquals("stock.voucher.already-posted", refusal(() -> post("C1", counted("3"))));
+            assertEquals(List.of(), stock.reverse("Test", "C1"));
+            assertEquals("stock.voucher.already-reversed", refusal(() -> stock.reverse("Test", "C1")));
+            assertBalance("10.000000", "1000.0000", "100.000000");
+        });
+        assertLedgerAddsUp("stk-same");
+    }
+
+    @Test
+    void aPurchaseForATotalCostsExactlyThat() {
+        cafe("stk-total");
+        TenantContext.run("stk-total", () -> {
+            assertEquals(List.of("MOVEMENT 3.000000 3333.333333 10000.0000"), shown(post("V1", Movement.purchased("1", "MILK", "W1", n("3"), "L", n("10000")))));
+            assertBalance("3.000000", "10000.0000", "3333.333333");
+            post("V2", in("1", "50"));
+            post("V3", Movement.purchased("1", "MILK", "W1", n("1"), "L", n("70")));
+            assertBalance("5.000000", "10120.0000", "70.000000");   // a price of today, unlike goods returned
+            post("V4", Movement.purchased("1", "MILK", "W1", n("1"), "L", n("0")));
+            assertBalance("6.000000", "10120.0000", "70.000000");
+            stock.reverse("Test", "V3");
+            assertEquals("50.000000", stock.balance("MILK", "W1").lastRate().toPlainString());
+        });
+        assertLedgerAddsUp("stk-total");
+    }
+
     // --- Both ledgers ---
 
     private static final String INVENTORY = "156";
@@ -511,7 +582,7 @@ class StockLedgerTest {
                         BigDecimal qty = BigDecimal.valueOf(random.nextInt(1, 9_000_000), 6);
                         places.add(List.of(item, warehouse));
                         boolean free = random.nextInt(4) == 0;
-                        switch (random.nextInt(7)) {
+                        switch (random.nextInt(9)) {
                             case 0, 1 -> {
                                 movements.add(Movement.received("" + row, item, warehouse, qty, unit, free ? BigDecimal.ZERO : BigDecimal.valueOf(random.nextInt(50_000_000), 3)));
                                 if (free) seen.add("free receipt");
@@ -523,6 +594,14 @@ class StockLedgerTest {
                                 movements.add(Movement.issued(row + "-out", item, warehouse, qty, unit));
                                 movements.add(Movement.transferred(row + "-in", item, other, qty, unit, row + "-out"));
                                 seen.add("transfer");
+                            }
+                            case 4 -> {
+                                movements.add(Movement.purchased("" + row, item, warehouse, qty, unit, BigDecimal.valueOf(random.nextInt(free ? 1 : 300_000))));
+                                seen.add("purchase for a total");
+                            }
+                            case 5 -> {
+                                movements.add(Movement.counted("" + row, item, warehouse, free ? BigDecimal.ZERO : qty, unit));
+                                seen.add("count");
                             }
                             default -> movements.add(Movement.issued("" + row, item, warehouse, qty, unit));
                         }
@@ -536,7 +615,7 @@ class StockLedgerTest {
                 for (Map<String, Object> b : allBalances()) inStock = inStock.add((BigDecimal) b.get("value"));
                 assertEquals(0, inStock.compareTo(books.balance(INVENTORY, null)), "after " + voucher + ": " + inStock + " in stock, " + books.balance(INVENTORY, null) + " in the books");
             }
-            assertEquals(Set.of("transfer", "free receipt", "shortage settled", "reversal", "corrected reversal"), seen);
+            assertEquals(Set.of("transfer", "purchase for a total", "count", "free receipt", "shortage settled", "reversal", "corrected reversal"), seen);
         });
         assertLedgerAddsUp("stk-books");
     }

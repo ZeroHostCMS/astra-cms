@@ -116,6 +116,7 @@ astra:
         - META-INF/astra/doctypes/customer-order.doctype.yaml
         - META-INF/astra/doctypes/customer.doctype.yaml
         - META-INF/astra/doctypes/exchange-rate.doctype.yaml
+        - META-INF/astra/doctypes/inventory-accounts.doctype.yaml
         - META-INF/astra/doctypes/item-group.doctype.yaml
         - META-INF/astra/doctypes/item-unit.doctype.yaml
         - META-INF/astra/doctypes/item.doctype.yaml
@@ -130,11 +131,17 @@ astra:
         - META-INF/astra/doctypes/pricing-rule.doctype.yaml
         - META-INF/astra/doctypes/recipe-ingredient.doctype.yaml
         - META-INF/astra/doctypes/recipe.doctype.yaml
+        - META-INF/astra/doctypes/stock-count.doctype.yaml
+        - META-INF/astra/doctypes/stock-count-line.doctype.yaml
+        - META-INF/astra/doctypes/stock-entry.doctype.yaml
+        - META-INF/astra/doctypes/stock-entry-line.doctype.yaml
+        - META-INF/astra/doctypes/stock-reason.doctype.yaml
         - META-INF/astra/doctypes/store.doctype.yaml
         - META-INF/astra/doctypes/support-ticket.doctype.yaml
         - META-INF/astra/doctypes/tax-category.doctype.yaml
         - META-INF/astra/doctypes/tenant-settings.doctype.yaml
         - META-INF/astra/doctypes/uom.doctype.yaml
+        - META-INF/astra/doctypes/warehouse-account.doctype.yaml
         - META-INF/astra/doctypes/warehouse.doctype.yaml
         - META-INF/astra/doctypes/waybill.doctype.yaml
 

@@ -24,13 +24,17 @@ import java.util.Objects;
  *       with the goods in stock, and whoever issues the last of them takes all the value that is left.</li>
  *   <li>An issue of more than there is empties the stock at its value; the rest is costed at the last known rate, or at
  *       zero when none is known. The balance is then below zero in quantity and value.</li>
- *   <li>The last known rate is that of the latest purchase ({@link Movement#received}) at a rate above zero; free
- *       goods say nothing about what the item costs. Goods returned or transferred
+ *   <li>The last known rate is that of the latest purchase ({@link Movement#received}, {@link Movement#purchased}) at a
+ *       rate above zero; free goods say nothing about what the item costs. Goods returned or transferred
  *       in bring a cost from the past, so they tell a rate only while no purchase has: the first one that cost
  *       anything counts. Reversed receipts do not count.</li>
  *   <li>A receipt into such a balance settles the shortage first. What was short was costed at a guess, and the
  *       difference from what it really cost is posted as a {@link Kind#REVALUATION}. The goods left over are worth what
  *       this receipt paid for them; a shortage left over keeps its estimate, in proportion.</li>
+ *   <li>A count ({@link Movement#counted}) moves the difference from the balance. Goods missing leave like an issue. Goods
+ *       found are worth the average of the goods they are found with, or the last known rate when there are none or they
+ *       are worth nothing, or zero when no rate is known. Counted after a shortage, the shortage is taken back at the
+ *       value it was estimated at, and only the goods counted are worth something.</li>
  * </ul>
  *
  * <p>After every posting the rows of an item and warehouse add up to its balance, in quantity and in value; no stock has
@@ -40,6 +44,14 @@ import java.util.Objects;
  * <p><b>Order.</b> A document posts its stock first and the general ledger after it, and posts every row it was given
  * exactly once. Cancelling keeps that order: {@link #reverse} here, then reverse the voucher in the general ledger, then
  * post there the {@link Kind#REVALUATION} rows that {@code reverse} returned. Posted before, they would be reversed too.
+ *
+ * <p><b>Accounts.</b> Whoever posts stock and its value takes three things, in this order: first the tenant's document
+ * {@code InventoryAccounts} named {@code inventory-accounts}, held with {@link io.astra.spi.doc.DocumentService#lock} as
+ * {@code SHARED} and read after that, then the stock here, then the general ledger. It says which account holds the value
+ * of a warehouse, and whoever changes it holds it {@code EXCLUSIVE}: a posting that did not hold it could put the value on
+ * an account that the warehouse has just left. The same goes for a reversal, and for any other posting that uses one of
+ * the accounts named there. Nothing but the value of stock is posted to an inventory account. Taken in another order, two
+ * transactions can deadlock.
  *
  * <p>Movements are valued in the order they are posted. One with an earlier date than the last movement is recorded with
  * its date and does not change the cost of anything posted before it.
@@ -60,49 +72,84 @@ public interface StockLedger {
         REVERSAL
     }
 
+    /** What a movement is, which decides where its value comes from. */
+    enum Reason {
+        /** Goods bought: they cost their {@code rate} or {@code value}, which tells the last known rate. */
+        PURCHASE,
+        /** Goods in for a {@code value} that is no price of today. */
+        RETURN,
+        /** Goods in from another warehouse, at the cost of the row {@code costOf}. */
+        TRANSFER,
+        /** Goods out. */
+        ISSUE,
+        /** Goods counted: the ledger works out what came in or went out. */
+        COUNT
+    }
+
     /**
-     * Goods into or out of one warehouse. Use the factories: they take quantities above zero, and a receipt says what it
-     * cost in exactly one way.
+     * Goods into or out of one warehouse, or counted there. Use the factories: they take quantities above zero (a count
+     * may be zero), and a receipt says what it cost in exactly one way.
      *
      * @param row    identifies the movement within its voucher, such as the {@code row_id} of a document's row
-     * @param qty    above zero for a receipt, below zero for an issue
+     * @param qty    above zero for a receipt, below zero for an issue; for a count, all that is there
      * @param unit   the unit {@code qty} is in. It must be the item's stock unit: a quantity converted just before
      *               somebody changed that unit is refused instead of being read in the new one.
      * @param rate   for a receipt: what one stock unit cost
      * @param value  for a receipt: what all of it cost
      * @param costOf for a receipt: the earlier row of this voucher that took the same goods out of another warehouse
      */
-    record Movement(String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal rate, BigDecimal value, String costOf) {
+    record Movement(Reason reason, String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal rate, BigDecimal value, String costOf) {
 
         public Movement {
             Objects.requireNonNull(row, "row");
             Objects.requireNonNull(qty, "qty");
-            if ((rate == null ? 0 : 1) + (value == null ? 0 : 1) + (costOf == null ? 0 : 1) > 1) {
-                throw new IllegalArgumentException("a receipt has one of rate, value and costOf");
-            }
+            boolean fits = switch (reason) {
+                case PURCHASE -> (rate == null) != (value == null) && costOf == null;
+                case RETURN -> rate == null && value != null && costOf == null;
+                case TRANSFER -> rate == null && value == null && costOf != null;
+                case ISSUE, COUNT -> rate == null && value == null && costOf == null;
+            };
+            if (!fits) throw new IllegalArgumentException("a receipt has one of rate, value and costOf, by its reason; nothing else has any");
         }
 
         /** Goods bought: in at a cost per stock unit, which becomes the last known rate unless it is zero. */
         public static Movement received(String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal rate) {
-            return new Movement(row, item, warehouse, qty, unit, Objects.requireNonNull(rate, "rate"), null, null);
+            return new Movement(Reason.PURCHASE, row, item, warehouse, qty, unit, Objects.requireNonNull(rate, "rate"), null, null);
+        }
+
+        /**
+         * Goods bought for a total, such as a supplier's line: posted as exactly that amount, also when it does not divide
+         * evenly into the quantity. The rate it comes to becomes the last known one unless it is zero.
+         */
+        public static Movement purchased(String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal value) {
+            return new Movement(Reason.PURCHASE, row, item, warehouse, qty, unit, null, Objects.requireNonNull(value, "value"), null);
         }
 
         /** Goods in at a total cost that is no price of today, such as goods returned at exactly the value they left with. */
         public static Movement receivedFor(String row, String item, String warehouse, BigDecimal qty, String unit, BigDecimal value) {
-            return new Movement(row, item, warehouse, qty, unit, null, Objects.requireNonNull(value, "value"), null);
+            return new Movement(Reason.RETURN, row, item, warehouse, qty, unit, null, Objects.requireNonNull(value, "value"), null);
         }
 
         /** The other half of a transfer: brings in all that {@code issuedRow}, earlier in this voucher, took out, at its cost. */
         public static Movement transferred(String row, String item, String warehouse, BigDecimal qty, String unit, String issuedRow) {
-            return new Movement(row, item, warehouse, qty, unit, null, null, Objects.requireNonNull(issuedRow, "issuedRow"));
+            return new Movement(Reason.TRANSFER, row, item, warehouse, qty, unit, null, null, Objects.requireNonNull(issuedRow, "issuedRow"));
         }
 
         /** Goods out; the ledger says what they cost. */
         public static Movement issued(String row, String item, String warehouse, BigDecimal qty, String unit) {
-            return new Movement(row, item, warehouse, qty.negate(), unit, null, null, null);
+            return new Movement(Reason.ISSUE, row, item, warehouse, qty.negate(), unit, null, null, null);
         }
 
-        public boolean receipt() { return rate != null || value != null || costOf != null; }
+        /**
+         * What was counted, zero included. The difference is taken from the balance when it is posted, while nobody else
+         * can post the item there, so a sale just before it is neither lost nor counted twice. Without a difference there
+         * is no row in the ledger and none is returned.
+         */
+        public static Movement counted(String row, String item, String warehouse, BigDecimal qty, String unit) {
+            return new Movement(Reason.COUNT, row, item, warehouse, qty, unit, null, null, null);
+        }
+
+        public boolean receipt() { return reason == Reason.PURCHASE || reason == Reason.RETURN || reason == Reason.TRANSFER; }
     }
 
     /**
@@ -124,7 +171,8 @@ public interface StockLedger {
      *
      * @param postingDate from ten years before to one year after the business date of today
      *
-     * @return the movements in order, each followed by the revaluation it caused, if any
+     * @return the movements in order, each followed by the revaluation it caused, if any; a count that found what the
+     *         ledger has is left out
      */
     List<Posted> post(String voucherType, String voucherNo, LocalDate postingDate, List<Movement> movements);
 
@@ -148,6 +196,9 @@ public interface StockLedger {
 
     /** Every item that ever moved in the warehouse, by item. */
     List<Balance> balances(String warehouse);
+
+    /** The warehouses where some item has a balance, above or below zero. It waits for no open posting and sees none. */
+    List<String> warehousesInStock();
 
     /**
      * Whether the item has ever moved, reversed movements included. Until this transaction ends no other one can post the
