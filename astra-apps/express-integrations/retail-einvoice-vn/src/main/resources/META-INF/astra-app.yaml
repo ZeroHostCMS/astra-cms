@@ -8,5 +8,6 @@ capabilities:
   network: [ "http://partner-sandbox:8090" ]      # a sandbox: nothing issued there is an invoice
 config:
   base-url: http://partner-sandbox:8090
-  series: 1C26MAA
+  symbol-letters: AA                              # the two letters of the symbol that a seller chooses
+  consumer: Bán cho người tiêu dùng               # the buyer on an invoice for a customer who gave no name
 runtime: { timeout: 3s, max-concurrency: 16 }

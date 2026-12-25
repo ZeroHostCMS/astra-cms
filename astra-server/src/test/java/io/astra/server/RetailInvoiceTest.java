@@ -22,6 +22,7 @@ import io.restassured.response.ValidatableResponse;
 import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -77,6 +78,14 @@ class RetailInvoiceTest {
     @Inject InvoiceReceiptsAccess receipts;
 
     private final FakeInvoiceService service = new FakeInvoiceService();
+
+    /** Pods share the work, and another test may have announced one that does none. It counts as alive for ten seconds. */
+    @BeforeEach
+    void thisPodIsAlone() throws InterruptedException {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (releases.livePods().size() > 1 && System.nanoTime() < until) Thread.sleep(200);
+        assertEquals(List.of(releases.pod()), releases.livePods());
+    }
 
     @AfterEach
     void stop() { service.close(); }
@@ -280,7 +289,7 @@ class RetailInvoiceTest {
         Document waiting = invoice(t, sale);
         assertEquals("Pending", waiting.getString("status"));
         assertNull(waiting.getString("number"));
-        assertTrue(waiting.getString("reason").contains("deadline"), waiting.getString("reason"));
+        assertTrue(waiting.getString("reason").contains("retail-einvoice-vn@1.0.0"), waiting.getString("reason"));   // the call or its request ran out of time
         assertEquals(1, service.issued.size());
         // An invoice for the buyer of that moment may exist, so the buyer stays.
         assertEquals("pos.invoice.may-exist", assertThrows(DocValidationException.class,
@@ -429,7 +438,7 @@ class RetailInvoiceTest {
             Document r = returns.get(i);
             assertEquals("Issued", status(t, r));
             assertEquals(invoice(t, sale).getString("number") + " " + (i + 1), told(r).at("/original/number").asText() + " " + told(r).at("/original/correction").asText());
-            assertEquals("54000 4000 0312345678", told(r).path("total").asText() + " " + told(r).path("vat").asText() + " " + told(r).at("/buyer/tax_code").asText());
+            assertEquals("-54000 -4000 0312345678", told(r).path("total").asText() + " " + told(r).path("vat").asText() + " " + told(r).at("/buyer/tax_code").asText());
         }
         assertEquals("pos.invoice.not-now", assertThrows(DocValidationException.class,
                 () -> TenantContext.run(t, () -> store.update("PosInvoice", sale.name(), Map.of("buyer_name", "x")))).messages().getFirst().code());
@@ -508,7 +517,7 @@ class RetailInvoiceTest {
         assertEquals("{\"item\":\"LATTE\",\"description\":\"The LATTE\",\"quantity\":2,\"unit\":\"cup\",\"unit_price\":54000,\"discount\":0,\"amount\":108000,\"vat_rate\":8,\"vat\":8000}",
                 told.at("/lines/0").toString());
         assertTrue(told.at("/lines/1/vat_rate").isNull() && told.at("/lines/1/vat").asInt() == 0, told.toString());   // exempt
-        assertTrue(told.path("buyer").isNull());
+        assertEquals("{\"name\":\"Bán cho người tiêu dùng\"}", told.path("buyer").toString());
 
         // 0.35 kg: a till sells whole pieces only, so this receipt is not one of a till.
         Currency dong = Currency.getInstance("VND");

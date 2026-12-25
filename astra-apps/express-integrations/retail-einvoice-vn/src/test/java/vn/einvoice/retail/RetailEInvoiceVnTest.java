@@ -19,7 +19,9 @@ import io.astra.spi.integration.RetailInvoiceProvider.TaxMethod;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -38,7 +40,7 @@ class RetailEInvoiceVnTest {
         RetailEInvoiceVn plugin = new RetailEInvoiceVn();
         plugin.start(new PluginContext() {
             @Override public String identity() { return "test@0"; }
-            @Override public Map<String, String> config() { return Map.of(); }
+            @Override public Map<String, String> config() { return Map.of("symbol-letters", "QC", "consumer", "consumer"); }
             @Override public Messages messages() { return Catalog.installed()::format; }
             @Override public System.Logger log() { return System.getLogger("test"); }
             @Override public PartnerHttp http() {
@@ -67,7 +69,7 @@ class RetailEInvoiceVnTest {
         assertEquals(new Invoice(Status.ISSUED, "1C26MAA", "00000007", "SANDBOX-7", "R1", OffsetDateTime.parse("2026-12-25T10:00:00+07:00")), invoice);
         assertTrue(sent.toString().startsWith("http://partner-sandbox:8090/tax/vn/retail-invoices {\"receipt\":\"id-1\",\"trial\":false,"), sent.toString());
         assertTrue(sent.toString().contains("\"quantity\":0.35,\"unit\":\"kg\",\"unit_price\":120000,\"discount\":0,\"amount\":42000,\"vat_rate\":8,\"vat\":3111"), sent.toString());
-        assertTrue(sent.toString().contains("\"buyer\":null") && sent.toString().contains("Quán \\\"A\\\"\",\"address\":\"x\\u000ay"), sent.toString());
+        assertTrue(sent.toString().contains("\"buyer\":{\"name\":\"consumer\"}") && sent.toString().contains("Quán \\\"A\\\"\",\"address\":\"x\\u000ay"), sent.toString());
     }
 
     @Test
@@ -76,8 +78,21 @@ class RetailEInvoiceVnTest {
         Invoice first = new Invoice(Status.ISSUED, "1C26MAA", "00000003", null, null, OffsetDateTime.parse("2026-12-24T10:00:00+07:00"));
         answering(200, ISSUED).correct(receipt("VND", new Buyer("An", null, null, null), line), new Original("id-0", "K1-261224-0009", first, 2));
         assertTrue(sent.toString().contains("/tax/vn/retail-corrections"), sent.toString());
-        assertTrue(sent.toString().contains("\"vat_rate\":null"), sent.toString());
+        assertTrue(sent.toString().contains("\"quantity\":-1,\"unit\":\"cuốn\",\"unit_price\":50000,\"discount\":0,\"amount\":-50000,\"vat_rate\":null,\"vat\":0"), sent.toString());
+        assertTrue(sent.toString().contains("\"total\":-50000,\"vat\":0,\"payments\":[{\"method\":\"Cash\",\"amount\":-50000}],\"reason\":5"), sent.toString());
         assertTrue(sent.toString().contains("\"number\":\"00000003\",\"issued_at\":\"2026-12-24T10:00+07:00\",\"correction\":2"), sent.toString());
+    }
+
+    @Test
+    void theFormFollowsTheTaxMethodAndTheSymbolTheYear() {
+        Line line = new Line("TEA", "Trà", BigDecimal.ONE, null, 50_000, 0, 50_000, null, 0);
+        Receipt r = receipt("VND", null, line);
+        String year = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).toString().substring(2, 4);
+        answering(200, ISSUED).issue(r);
+        assertTrue(sent.toString().contains("\"series\":\"1C" + year + "MQC\",\"tax_method\":\"deduction\""), sent.toString());
+        answering(200, ISSUED).issue(new Receipt(r.id(), r.number(), r.time(), r.seller(), r.store(), r.register(), null, "VND", TaxMethod.DIRECT, r.lines(), 0, r.total(), 0,
+                r.payments(), false));
+        assertTrue(sent.toString().contains("\"series\":\"2C" + year + "MQC\",\"tax_method\":\"direct\""), sent.toString());
     }
 
     @Test

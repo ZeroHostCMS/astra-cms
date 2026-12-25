@@ -32,10 +32,12 @@ public interface RetailInvoiceProvider {
     Invoice issue(Receipt sale);
 
     /**
-     * What a return does to the invoice of the sale. Called only after the original's invoice, and those of all earlier
+     * What a return does to the invoice of the sale, for example an adjustment of it. A mistake in an invoice is something
+     * else and has no operation here. Called only after the original's invoice, and those of all earlier
      * returns of the same sale, were {@link Status#ISSUED}.
      *
-     * @param givenBack the lines and amounts that this return gives back, not what is left of the sale
+     * @param givenBack the lines and amounts that this return gives back, not what is left of the sale; above zero, also where
+     *                  the country writes them below
      */
     Invoice correct(Receipt givenBack, Original original);
 
@@ -100,10 +102,11 @@ public interface RetailInvoiceProvider {
     }
 
     /**
-     * @param series        the series that {@code number} counts in; null where there is none
+     * @param series        the series that {@code number} counts in, with the form in front where a correction has to name it;
+     *                      null where there is none
      * @param number        required once it is issued
      * @param authorityCode given by the tax authority; null where there is none
-     * @param lookupCode    with which the customer finds the invoice; may be null
+     * @param lookupCode    code or link with which the customer finds the invoice; may be null
      * @param issuedAt      required once it is issued
      */
     record Invoice(Status status, String series, String number, String authorityCode, String lookupCode, OffsetDateTime issuedAt) { }

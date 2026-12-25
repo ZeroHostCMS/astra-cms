@@ -60,9 +60,12 @@ def retail_vn(body):
     """Checks what a receipt says about itself, and calculates nothing for it. A trial counts in a series of its own."""
     if not all((body.get("seller") or {}).get(k) for k in ("name", "tax_code", "address")):
         raise Refused("the seller needs a name, a tax code and an address")
-    code = (body.get("buyer") or {}).get("tax_code")
+    buyer = body.get("buyer") or {}
+    code = buyer.get("tax_code")
     if code and not re.fullmatch(r"[0-9]{10}(-?[0-9]{3})?|[0-9]{12}", code):
         raise Refused("the tax code of the buyer must have 10, 12 or 13 digits")
+    if code and len(code) != 12 and not (buyer.get("name") and buyer.get("address")):
+        raise Refused("a business buyer needs a name and an address")
     lines = body.get("lines") or []
     if sum(line["amount"] for line in lines) != body["total"] or sum(line["vat"] for line in lines) != body["vat"]:
         raise Refused("the lines do not add up to the total")
@@ -78,6 +81,8 @@ def retail_vn(body):
 def retail_correction_vn(body):
     if not (body.get("original") or {}).get("number"):
         raise Refused("a correction needs the invoice that it corrects")
+    if body["total"] > 0:
+        raise Refused("what goes back is below zero")
     return retail_vn(body)
 
 
