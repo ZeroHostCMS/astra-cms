@@ -41,6 +41,11 @@ else
   echo "k3d cluster '${CLUSTER}' already exists; reusing"
 fi
 if [[ -n ${ASTRA_KUBECONFIG:-} ]]; then (umask 077; k3d kubeconfig get "$CLUSTER" > "$KUBECONFIG"); fi
+# Everything below goes to the current context, which must not be somebody else's when a second stack is asked for.
+if [[ $CLUSTER != astra || -n ${ASTRA_KUBECONFIG:-} ]]; then
+  CONTEXT="$(kubectl config current-context 2>/dev/null || true)"
+  [[ $CONTEXT == "k3d-${CLUSTER}" ]] || { echo "kubectl talks to '${CONTEXT}', not to 'k3d-${CLUSTER}'; set ASTRA_KUBECONFIG to a file of its own" >&2; exit 1; }
+fi
 
 # The realm allows signing in to the Desk and the till at port 8080 only, so another port gets its own copy of it.
 KC_DIR=deploy/keycloak
