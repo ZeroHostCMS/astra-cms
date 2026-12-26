@@ -30,6 +30,8 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -489,6 +491,28 @@ class PosTillApiTest {
         send(t, sale).statusCode(422).body("details.code", contains("pos.text.too-long")).body("details.field", contains("price_book"));
         sale.put("price_book", "x".repeat(100));
         send(t, sale).statusCode(201).body("data.price_check", equalTo("UnknownBook"));
+    }
+
+    @Test
+    @TestSecurity(user = MANAGER, roles = "/tenants/till-payments/store-manager")
+    void aReceiptHasAtMostFiftyPayments() {
+        String t = "till-payments";
+        cafe(t);
+        bind(t, "K1", "till-1");
+        Response shift = opened(t, "K1", "till-1");
+        Map<String, Object> sale = water(shift, 1, book(t), 10_000, 8);
+        List<Map<String, Object>> paid = new ArrayList<>(Collections.nCopies(50, Map.of("method", "Cash", "amount", 196)));   // 9,800
+        paid.add(Map.of("method", "Cash", "amount", 200));
+        sale.put("payments", paid);
+        send(t, sale).statusCode(422).body("details.code", contains("pos.payment.too-many")).body("details.field", contains("payments"));
+        paid.set(0, Map.of("method", "Cash", "amount", 396));
+        paid.removeLast();
+        send(t, sale).statusCode(201).body("data.payments.size()", equalTo(50));
+
+        String line = get(t, "PosSale/" + sale.get("receipt_id")).extract().path("data.lines[0].row_id");
+        Map<String, Object> back = back(receipt(shift, 2), (String) sale.get("receipt_id"), line, 1);
+        back.put("payments", Collections.nCopies(51, Map.of("method", "Cash", "amount", 1)));
+        send(t, back).statusCode(422).body("details.code", contains("pos.payment.too-many"));
     }
 
     // --- The sales of a cashier who does not come back ---

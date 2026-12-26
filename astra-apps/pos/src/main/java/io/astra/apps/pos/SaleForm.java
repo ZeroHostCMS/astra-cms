@@ -36,6 +36,9 @@ final class SaleForm {
     /** One option has at most 61 characters: 2,000 are more than thirty of the longest on one line. */
     private static final Map<String, Integer> LINE_TEXTS = Map.of("options", 2_000, "promotion", 200, "original_line", 100);
 
+    /** Far more parts than anybody pays one receipt in; the till sends one row for each part that was taken. */
+    static final int MAX_PAYMENTS = 50;
+
     private SaleForm() { }
 
     /** @param user who saw a transfer that is said to have been seen */
@@ -138,6 +141,10 @@ final class SaleForm {
     }
 
     private static void checkPayments(Document sale, Document shift, String user, List<Message> errors) {
+        if (sale.rows("payments").size() > MAX_PAYMENTS) {
+            errors.add(Message.of("pos.payment.too-many", "field", "payments", "max", MAX_PAYMENTS));
+            return;
+        }
         int i = 0;
         for (Document.Row payment : sale.rows("payments")) {
             String at = "payments[" + i++ + "].";
