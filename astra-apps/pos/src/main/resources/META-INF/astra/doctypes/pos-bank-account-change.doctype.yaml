@@ -1,0 +1,34 @@
+name: PosBankAccountChange
+module: pos
+kind: transaction
+
+# A PosBankAccount as it was after one change, and who made it. Written by the server when the account is saved; nobody can
+# write, change or remove one. Cashiers may not read it: they need the account in use, not who changed it before.
+# No field is read-only: PosBankAccountChangeHook says why.
+# An overlay that adds a required field here needs a default for it. Without one no change can be written, and so no
+# account can be created, changed or switched off until the overlay is removed.
+fields:
+  - { name: account,        type: Data,     required: true, in-list: true, projected: true, label: Account ID }   # the name of the PosBankAccount
+  - { name: changed_at,     type: Datetime, required: true, in-list: true, label: Changed at }
+  - { name: changed_by,     type: Data,     required: true, in-list: true, projected: true, label: Changed by }
+  - { name: bank_bin,       type: Data,     required: true, in-list: true, label: Bank number (BIN) }
+  - { name: account_number, type: Data,     required: true, in-list: true, label: Account number }
+  - { name: holder,         type: Data,     required: true, in-list: true, label: Account holder }
+  - { name: active,         type: Check,    in-list: true, label: Active }
+
+permissions:
+  - { role: admin,         read: true }
+  - { role: accountant,    read: true }
+  - { role: store-manager, read: true }
+
+translations:
+  vi:
+    label: Lần thay đổi tài khoản VietQR
+    fields:
+      account: Mã tài khoản
+      changed_at: Thay đổi lúc
+      changed_by: Người thay đổi
+      bank_bin: Mã ngân hàng (BIN)
+      account_number: Số tài khoản
+      holder: Chủ tài khoản
+      active: Đang dùng

@@ -1,0 +1,34 @@
+name: PosShiftReview
+module: pos
+kind: transaction
+submittable: true
+naming: { series: "SRV-.YYMM.-.#####" }
+
+# Somebody looked at a closed shift with late sales, open stock or drafts, and says what they found. Submitting it clears
+# needs_review on the shift; a sale that arrives later sets the mark again, which takes another review. It is final.
+fields:
+  - { name: shift,       type: Link,     options: PosShift, required: true, in-list: true, projected: true, label: Shift }
+  - { name: note,        type: Text,     required: true, label: What was found and done }
+  # How many had arrived when the review was last saved. When another one arrives before it is submitted, it is refused:
+  # nobody has looked at that sale. Save it again after looking.
+  - { name: late_sales,  type: Int,      read-only: true, label: Late sales seen }
+  - { name: after_sales, type: Int,      read-only: true, label: Sales made after closing seen }
+  - { name: reviewer,    type: Data,     read-only: true, in-list: true, label: Reviewed by }   # whoever submitted it
+  - { name: reviewed_at, type: Datetime, read-only: true, in-list: true, label: Reviewed at }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true, submit: true }
+  - { role: store-manager, read: true, create: true, write: true, submit: true }
+  - { role: accountant,    read: true, create: true, write: true, submit: true }
+  - { role: release-bot,   read: true }   # the AI's token: reports what people found, never reviews
+
+translations:
+  vi:
+    label: Xem lại ca
+    fields:
+      shift: Ca
+      note: Đã thấy gì và xử lý ra sao
+      late_sales: Số phiếu gửi trễ đã xem
+      after_sales: Số phiếu bán sau khi đóng ca đã xem
+      reviewer: Người xem lại
+      reviewed_at: Xem lại lúc

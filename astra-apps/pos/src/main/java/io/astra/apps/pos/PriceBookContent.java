@@ -42,7 +42,7 @@ public class PriceBookContent {
                 new Selection("Company", Map.of(), List.of("tax_method"), 1),   // a tenant has one
                 all("ItemGroup", Map.of("active", "true"), "title", "sort_order"),
                 all("Item", Map.of("sellable", "true", "active", "true"), "title", "group", "sale_price", "tax_category"),   // not its image
-                all("TaxCategory", Map.of(), "receipt_label", "rate_percent"),
+                all("TaxCategory", Map.of(), "receipt_label", "rate_percent", "later_rates"),
                 all("ModifierGroup", Map.of("active", "true"), "title", "min_choices", "max_choices", "sort_order", "applies_to", "options"),
                 all(PosPromotionHook.DOCTYPE, Map.of("docstatus", "1"), "title", "kind", "percent", "amount_off", "buy_qty", "get_qty", "combo_price", "combo",
                         "applies_to", "priority", "stores", "start_date", "end_date", "start_time", "end_time",
@@ -99,6 +99,13 @@ public class PriceBookContent {
         out.put("code", category.name());
         out.put("label", category.getString("receipt_label"));
         if (!MenuTargets.blank(category.get("rate_percent"))) out.put("rate", plain(category.get("rate_percent")));
+        // All of them, whatever day it is: a till that is offline changes over by itself, and a book does not change at midnight.
+        put(out, "later", category.rows("later_rates").stream().map(row -> {
+            Map<String, Object> rate = new LinkedHashMap<>();
+            rate.put("from", row.getString("first_day"));
+            rate.put("rate", plain(row.get("rate_percent")));
+            return rate;
+        }).toList());
         return out;
     }
 
@@ -128,7 +135,7 @@ public class PriceBookContent {
         return out;
     }
 
-    private static Map<String, Object> promotion(Document p) {
+    static Map<String, Object> promotion(Document p) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("name", p.name());
         out.put("title", p.getString("title"));
