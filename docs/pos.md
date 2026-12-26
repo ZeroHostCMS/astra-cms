@@ -133,6 +133,8 @@ Codes stay for good, because past receipts refer to them. To stop selling someth
 
 A drink without a recipe can still be sold. Nothing then leaves the stock. When the shift is closed, it says how many receipts that concerns (*Receipts with items that have no recipe*). That alone does not mark the shift for review, so a shop without any recipe is not told the same thing every day. A drink that has recipes only for other sizes does mark it, because then a recipe is missing.
 
+A recipe that was forgotten or cancelled shows only in this number. If your shop has recipes for all its drinks, look into it whenever the number is not 0: open **Pos Sale Cost** in Desk, enter the shift, choose *NoRecipe* under *Stock check*, press **Filter**, and open a receipt. *Not moved in stock* lists the items by their code. Then submit a recipe for each; it counts from the next sale on.
+
 ### 9. The register (store manager)
 
 **Pos Register**: a prefix for receipt numbers (`K1` gives `K1-261231-0042`), the store, the warehouse, and whether it takes cash, VietQR or both. One register belongs to one device.

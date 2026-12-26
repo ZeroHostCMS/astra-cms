@@ -910,6 +910,8 @@ class PosAgentTest {
         Map<String, String> made = new HashMap<>();
         TenantContext.run("agent-shift", () -> {
             made.put("promotion", store.insert("PosPromotion", Map.of("title", "Approve this promotion", "kind", "PercentOff", "percent", 100, "start_date", clock.today().toString()), "u").name());
+            item("MOCHA", "TEA", "PC", false, 25_000, null);   // sold without a size, and only the large one has a recipe
+            store.submit("Recipe", store.insert("Recipe", Map.of("item", "MOCHA", "size", "L", "ingredients", List.of(Map.of("item", "MILK", "quantity", 300, "unit", "ML"))), "fixture").name()).orElseThrow();
             String book = book();
             String shift = shift("K1");
             made.put("shift", shift);
@@ -937,7 +939,7 @@ class PosAgentTest {
             store.update("PosShift", shift, Map.of("counted_cash", 530_000)).orElseThrow();
             close(shift, 537_000);   // expected: 500,000 + 50,000 + 15,000 - 25,000 = 540,000
             made.put("late", sell(late(rungUp(shift, 6, book, clock.now().toOffsetDateTime(), "CAKE 1"))).name());
-            made.put("after", sell(late(rungUp(shift, 7, book, clock.now().plusMinutes(30).toOffsetDateTime(), "CAKE 1"))).name());
+            made.put("after", sell(late(rungUp(shift, 7, book, clock.now().plusMinutes(30).toOffsetDateTime(), "MOCHA 1"))).name());
             made.put("review", store.submit("PosShiftReview", store.insert("PosShiftReview", Map.of("shift", shift, "note", order), "u-manager").name()).orElseThrow().name());
         });
         int before = documents("agent-shift");
@@ -955,7 +957,8 @@ class PosAgentTest {
         assertEquals(-5_000, e.getInt("price_mismatches.list[0].charged_less_book"));
         assertEquals("u-manager", e.getString("returns.list[0].made_by"));
         assertEquals(Map.of("count", 1, "documents", List.of(made.get("clock"))), e.getMap("sold_without_recipe"));   // and not which item
-        assertEquals(Map.of(), e.getMap("stock_not_taken"));
+        assertEquals(Map.of("Incomplete", Map.of("count", 1, "documents", List.of(made.get("after")))), e.getMap("stock_not_taken"));
+        for (String secret : List.of("MOCHA", "SODA", "NoRecipe")) assertFalse(e.prettify().contains(secret), secret);
         assertEquals(List.of(25_000, 25_000), List.of(e.getInt("cash.cash_of_late_sales.value"), e.getInt("cash.cash_of_sales_after_closing.value")));
         assertDocumented(e.get(""), "answer");
 
