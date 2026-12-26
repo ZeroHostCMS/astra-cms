@@ -198,7 +198,7 @@ class Sepay:
                 "reference_code": request["reference_code"], "invoice_number": str(number), "invoice_series": "C%sTSE" % vietnam_now().strftime("%y"),
                 "issued_date": vietnam_now().strftime("%Y-%m-%d"), "pdf_url": "https://example.com/sandbox/%d.pdf" % number, "xml_url": None, "status": "issued",
                 "tax_authority_code": "SANDBOX-%011d" % number if accepted else None, "provider_status": "4" if accepted else "6",
-                "document_type": 7 if original else 2, "buyer": body.get("buyer"), "total_before_tax": net, "tax_amount": tax,
+                "document_type": 7 if original else 2, "buyer": body.get("buyer") or (original or {}).get("buyer"), "total_before_tax": net, "tax_amount": tax,
                 "total_amount": body.get("total_amount", net + tax), "direct": direct}
             if original:
                 original["document_type"] = 10

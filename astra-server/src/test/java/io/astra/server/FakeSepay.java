@@ -102,7 +102,8 @@ final class FakeSepay implements AutoCloseable {
             for (JsonNode item : body.path("items")) tax += item.path("tax_amount").asLong();
             ObjectNode amounts = JSON.valueToTree(Map.of("total_before_tax", total - tax, "tax_amount", tax, "total_amount", total));
             if (fail == null) invoices.put(shop + " " + receipt, amounts.setAll((ObjectNode) JSON.valueToTree(Map.of("reference_code", receipt, "invoice_number", String.valueOf(sent.size()), "invoice_series", "C26TSE",
-                    "issued_date", today().toString(), "status", "issued", "tax_authority_code", "M1", "provider_status", "4", "pdf_url", "https://pdf/" + sent.size()))));
+                    "issued_date", today().toString(), "status", "issued", "tax_authority_code", "M1", "provider_status", "4", "pdf_url", "https://pdf/" + sent.size(),
+                    "buyer", body.has("buyer") ? body.path("buyer") : invoices.getOrDefault(shop + " " + body.path("original_invoice_reference_code").asText(), JSON.createObjectNode()).path("buyer")))));
             reply(http, 200, Map.of("data", Map.of("tracking_code", receipt)));
         } else if (path.startsWith("/v1/invoices/create/check/")) {
             String receipt = path.substring("/v1/invoices/create/check/".length());

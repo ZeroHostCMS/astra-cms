@@ -131,9 +131,16 @@ final class SepayStandIn extends Clock implements PartnerHttp {
             }
             invoices.put(reference, Json.object("reference_code", reference, "invoice_number", String.valueOf(invoices.size() + 1), "invoice_series", "C26TSE",
                     "issued_date", LocalDate.ofInstant(now, SepayEInvoice.VIETNAM).toString(), "pdf_url", "https://pdf/" + reference, "status", "issued",
-                    "tax_authority_code", taxCode, "provider_status", providerStatus, "total_before_tax", net, "tax_amount", tax, "total_amount", number(body, "total_amount")));
+                    "tax_authority_code", taxCode, "provider_status", providerStatus, "total_before_tax", net, "tax_amount", tax, "total_amount", number(body, "total_amount"), "buyer", buyer(body)));
             requests.put(request, Map.of("reference_code", reference, "status", "Success", "message", "ok"));
         }
+    }
+
+    /** An adjustment has the buyer of its original. */
+    private Object buyer(Object body) {
+        Object own = Json.at(body, "buyer");
+        Map<String, Object> original = invoices.get(String.valueOf(Json.text(body, "original_invoice_reference_code")));
+        return own != null || original == null ? own : original.get("buyer");
     }
 
     private static BigDecimal number(Object json, String field) { return Json.at(json, field) instanceof BigDecimal n ? n : BigDecimal.ZERO; }

@@ -35,8 +35,9 @@ import java.util.function.Supplier;
  *
  * <p><b>One invoice for a receipt.</b> The receipt ID is SePay's {@code reference_code}. SePay accepts a request and works
  * on it in the background for up to {@link #LONGEST_WORK}; in that time it may not find the invoice under its reference yet,
- * and a second request would run beside the first. So a request whose answer was lost is only repeated when that time is over
- * and SePay still knows nothing.
+ * and a second request would run beside the first. SePay also says that it may have made an invoice without being able to confirm
+ * it. So a request whose answer was lost is never repeated by itself: SePay is asked for the invoice until that time is over, and
+ * then a person looks.
  *
  * <p><b>What is known to have made no invoice.</b> SePay's documentation says so of an error in the answer to a request, and
  * names the codes; {@link #NOT_MADE} lists them. For what fails later in the background it gives no code, and says that an
@@ -56,6 +57,8 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
     private static final String REQUEST = "request:";
     /** A request was sent at the time that follows, and nobody knows whether it arrived. */
     private static final String LOST = "lost:";
+    /** Since the time that follows an invoice is said to exist, and it is not to be found or not accepted yet. */
+    private static final String MADE = "made:";
     /** An invoice exists or may exist, and is only looked up from now on. */
     private static final String LOOK_UP = "look-up";
     /** A request ended without an invoice because the quota was used up. */
@@ -130,15 +133,17 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
         if (tracking.startsWith(REQUEST)) return follow(sepay, receipt, original, tracking.substring(REQUEST.length()));
         if (tracking.equals(LOOK_UP)) {
             Object found = sepay.invoice(receipt.id());
-            return found != null ? found(found, receipt, original) : Invoice.unclear(LOOK_UP, null);
+            return found != null ? found(found, receipt, original, null) : Invoice.unclear(LOOK_UP, null);
         }
+        if (tracking.startsWith(MADE)) return made(sepay, receipt, original, OffsetDateTime.parse(tracking.substring(MADE.length())));
         OffsetDateTime sent = tracking.startsWith(LOST) ? OffsetDateTime.parse(tracking.substring(LOST.length())) : null;
         if (earlier.unanswered() != null && (sent == null || earlier.unanswered().isAfter(sent))) sent = earlier.unanswered();
         if (sent == null) return first(receipt, original);
         Object found = sepay.invoice(receipt.id());
-        if (found != null) return found(found, receipt, original);
+        if (found != null) return found(found, receipt, original, now());
         if (now().isBefore(sent.plus(LONGEST_WORK))) return lost(sent);
-        return send(sepay, receipt, original, true);
+        // SePay can have made an invoice that it does not find, and then it takes a second request as well.
+        return unclear("unanswered", "time", sent.atZoneSameInstant(VIETNAM).format(TIME), "reference", receipt.id());
     }
 
     /** Nothing is known to have been sent. Looking first costs little and finds what somebody else has made. */
@@ -146,7 +151,7 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
         SepayAccess sepay = access(receipt);
         sepay.requireUnblocked();
         Object found = sepay.invoice(receipt.id());
-        return found != null ? found(found, receipt, original) : send(sepay, receipt, original, false);
+        return found != null ? found(found, receipt, original, now()) : send(sepay, receipt, original);
     }
 
     private Invoice lost(OffsetDateTime sent) {
@@ -158,8 +163,7 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
 
     // --- Sending ---
 
-    /** @param again whether an earlier request was given time enough to end */
-    private Invoice send(SepayAccess sepay, Receipt receipt, Original original, boolean again) {
+    private Invoice send(SepayAccess sepay, Receipt receipt, Original original) {
         sepay.requireUnblocked();
         Map<String, Object> body = original == null ? invoice(sepay, receipt) : adjustment(sepay, receipt, original);
         // SePay takes a request without quota as well, and lets it fail later on, when nothing says any more that it was that.
@@ -169,11 +173,7 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
         String request = Json.text(answer.body(), "data", "tracking_code");
         if (answer.ok() && request != null) return Invoice.processing(REQUEST + request, null);
         String code = answer.code();
-        if (EXISTS.equals(code)) {
-            Object found = sepay.invoice(receipt.id());
-            if (found != null) return found(found, receipt, original);
-            return again ? unclear("taken", "reference", receipt.id()) : lost(now());
-        }
+        if (EXISTS.equals(code)) return made(sepay, receipt, original, now());
         if (BAD_ORIGINAL.equals(code) && original != null) requireAccepted(sepay, original);
         if (answer.status() == 429) throw later("busy");
         if (QUOTA.equals(code)) throw sepay.block(later("quota"));
@@ -290,9 +290,9 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
             String retry = Json.text(answer, "retry", "next_retry_at");
             return Invoice.processing(REQUEST + request, retry == null ? null : say("retrying", "time", retry));
         }
+        if ("Success".equals(status)) return made(sepay, receipt, original, now());
         Object found = sepay.invoice(receipt.id());
-        if (found != null) return found(found, receipt, original);
-        if ("Success".equals(status)) return Invoice.processing(REQUEST + request, null);   // it turns up in a moment
+        if (found != null) return found(found, receipt, original, now());
         if (answer == null) return unclear("request-unknown", "request", request, "reference", receipt.id());   // SePay gave out this code itself
         String cause = String.valueOf(Json.text(answer, "message"));
         // Two things have to agree: what SePay says, and that there is no quota.
@@ -303,6 +303,13 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
         return unclear("unconfirmed", "status", String.valueOf(status), "cause", cause, "reference", receipt.id());
     }
 
+    /** SePay says that there is an invoice. As a rule it turns up in a moment. */
+    private Invoice made(SepayAccess sepay, Receipt receipt, Original original, OffsetDateTime since) {
+        Object found = sepay.invoice(receipt.id());
+        if (found != null) return found(found, receipt, original, since);
+        return now().isBefore(since.plus(LONGEST_WORK)) ? Invoice.processing(MADE + since, null) : unclear("taken", "reference", receipt.id());
+    }
+
     private boolean speaksOfQuota(String sentence) {
         String said = plain(sentence);
         return Arrays.stream(config.getOrDefault("quota-words", "").split(",")).map(SepayEInvoice::plain).filter(w -> !w.isEmpty()).anyMatch(said::contains);
@@ -311,15 +318,20 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
     /** The same letters may come written in several ways. */
     private static String plain(String text) { return Normalizer.normalize(text, Normalizer.Form.NFC).toLowerCase(Locale.ROOT).strip(); }
 
-    private Invoice found(Object invoice, Receipt receipt, Original original) {
+    /** @param since when the wait for the tax authority began; null when it has been too long already */
+    private Invoice found(Object invoice, Receipt receipt, Original original, OffsetDateTime since) {
         String state = Json.text(invoice, "status");
         String number = Json.text(invoice, "invoice_number");
         if (!"issued".equals(state) || number == null) return unclear("not-issued", "status", String.valueOf(state));
-        if (!accepted(invoice)) return Invoice.processing(LOOK_UP, say("not-accepted", "number", number, "status", String.valueOf(Json.text(invoice, "provider_status"))));
+        if (!accepted(invoice)) {
+            // SePay's documentation does not say which states are final, so only time tells a rejection from a wait.
+            Object[] what = {"number", number, "status", String.valueOf(Json.text(invoice, "provider_status"))};
+            return since != null && now().isBefore(since.plus(LONGEST_WORK)) ? Invoice.processing(MADE + since, say("not-accepted", what)) : unclear("never-accepted", what);
+        }
         String form = receipt.taxMethod() == TaxMethod.DIRECT ? "2" : "1";
         String series = Json.text(invoice, "invoice_series");
         return new Invoice(Status.ISSUED, series == null || series.startsWith(form) ? series : form + series, number, Json.text(invoice, "tax_authority_code"),
-                Json.text(invoice, "pdf_url"), issuedAt(invoice, receipt), null, difference(invoice, receipt, original));
+                Json.text(invoice, "pdf_url"), issuedAt(invoice, receipt), null, both(difference(invoice, receipt, original), otherBuyer(invoice, receipt.buyer())));
     }
 
     /** SePay's examples show answers without either field; there "issued" has to be enough. */
@@ -352,6 +364,30 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
         // Without VAT there may be nothing to say about it. The amount before tax follows from the other two.
         boolean said = Json.text(invoice, "total_amount") != null && (tax == 0 || Json.text(invoice, "tax_amount") != null);
         return said ? null : say("amounts-missing", "total", total, "receipt_tax", tax);
+    }
+
+    /**
+     * Whether the invoice names somebody else than was sent. One from before the buyer was corrected may turn up. The remark does
+     * not say who, because that is personal.
+     */
+    private Remark otherBuyer(Object invoice, Buyer b) {
+        if (Json.text(invoice, "buyer", "name") == null && Json.text(invoice, "buyer", "tax_code") == null) {
+            return b == null || b.name() == null && b.taxCode() == null ? null : say("buyer-missing");
+        }
+        String consumer = letters(config.get("consumer"));
+        String sent = b == null || b.name() == null ? consumer : letters(b.name());
+        String name = letters(Json.text(invoice, "buyer", "name"));
+        boolean sameName = sent.equals(name) || sent.equals(letters(Json.text(invoice, "buyer", "legal_name"))) || sent.equals(consumer) && name.isEmpty();
+        return sameName && letters(b == null ? null : b.taxCode()).equals(letters(Json.text(invoice, "buyer", "tax_code"))) ? null : say("other-buyer");
+    }
+
+    /** Spaces and upper case mean nothing in a name or a tax code. */
+    private static String letters(String text) { return text == null ? "" : plain(text).replaceAll("[\\s\\u00a0]+", ""); }
+
+    /** Listed under the code of the first. */
+    private static Remark both(Remark first, Remark second) {
+        if (first == null || second == null) return first == null ? second : first;
+        return new Remark(first.code(), first.text() + ". " + second.text());
     }
 
     /** Whether it does not contradict the amount. */

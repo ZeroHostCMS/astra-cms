@@ -13,6 +13,7 @@ import io.astra.spi.integration.RetailInvoiceProvider.Line;
 import io.astra.spi.integration.RetailInvoiceProvider.Original;
 import io.astra.spi.integration.RetailInvoiceProvider.Payment;
 import io.astra.spi.integration.RetailInvoiceProvider.Receipt;
+import io.astra.spi.integration.RetailInvoiceProvider.Remark;
 import io.astra.spi.integration.RetailInvoiceProvider.Seller;
 import io.astra.spi.integration.RetailInvoiceProvider.Status;
 import io.astra.spi.integration.RetailInvoiceProvider.Store;
@@ -165,29 +166,84 @@ class SepayEInvoiceTest {
     }
 
     @Test
-    void aRequestThatNeverArrivedIsSentAgainWhenItsTimeIsOver() {
+    void aRequestThatWasNeverAnsweredIsLeftToAPersonAndNotSentAgain() {
         Receipt r = latte("r1");
-        Invoice waits = plugin.resume(r, null, new Earlier(null, now()));
+        sepay.loseAnswer = true;
+        OffsetDateTime sent = now();
+        assertThrows(IllegalStateException.class, () -> plugin.issue(r));
+        Invoice waits = plugin.resume(r, null, new Earlier(null, sent));
         sepay.now = sepay.now.plus(SepayEInvoice.LONGEST_WORK);
         // Another call since then got no answer either: it may have been the one that sent.
         assertEquals("lost:" + now(), plugin.resume(r, null, new Earlier(waits.tracking(), now())).tracking());
-        assertEquals(0, sepay.sends());
-        assertEquals("request:request-1", plugin.resume(r, null, after(waits)).tracking());
+        Invoice open = plugin.resume(r, null, after(waits));
+        assertEquals("UNCLEAR look-up retail-einvoice-sepay.unanswered", open.status() + " " + open.tracking() + " " + open.remark().code());
+        // SePay may have made one that it does not find, so not even days later is it asked for another one.
+        sepay.now = sepay.now.plus(Duration.ofDays(3));
+        assertEquals("UNCLEAR look-up null", said(plugin.resume(r, null, after(open))));
         assertEquals(1, sepay.sends());
-        assertEquals("r1", Json.text(sepay.sent.getFirst(), "reference_code"));
+        sepay.now = sepay.now.minus(Duration.ofDays(3));
+        sepay.work();
+        assertEquals(Status.ISSUED, plugin.resume(r, null, after(open)).status());
     }
 
-    /** The first request turns up after all, at the last moment: SePay takes no second one under the same reference. */
+    private static String said(Invoice i) { return i.status() + " " + i.tracking() + " " + (i.remark() == null ? null : i.remark().code()); }
+
     @Test
-    void theReferenceStopsASecondInvoiceWhenTheFirstRequestTurnsUpLate() {
+    void anInvoiceThatSepaySaysItMadeAndNeverFindsIsLeftToAPerson() {
         Receipt r = latte("r1");
-        Invoice waits = plugin.resume(r, null, new Earlier(null, now()));
+        Invoice accepted = plugin.issue(r);
+        sepay.work();
+        Map<String, Object> hidden = sepay.invoices.remove("r1");
+        Invoice waits = plugin.resume(r, null, after(accepted));
+        assertEquals("PROCESSING made:" + now() + " null", said(waits));
+        sepay.now = sepay.now.plus(SepayEInvoice.LONGEST_WORK).minusSeconds(1);
+        assertEquals(said(waits), said(plugin.resume(r, null, after(waits))));   // the time counts from the first look
+        sepay.now = sepay.now.plusSeconds(1);
+        Invoice open = plugin.resume(r, null, after(waits));
+        assertEquals("UNCLEAR look-up retail-einvoice-sepay.taken", said(open));
+        sepay.invoices.put("r1", hidden);
+        assertEquals(Status.ISSUED, plugin.resume(r, null, after(open)).status());
+        assertEquals(1, sepay.sends());
+    }
+
+    @Test
+    void anInvoiceThatTheTaxAuthorityNeverAcceptsIsLeftToAPerson() {
+        sepay.providerStatus = "5";
+        sepay.taxCode = null;
+        Receipt r = latte("r1");
+        Invoice waits = issued(r);
+        assertEquals("PROCESSING made:" + now() + " retail-einvoice-sepay.not-accepted", said(waits));
         sepay.now = sepay.now.plus(SepayEInvoice.LONGEST_WORK);
-        sepay.refuse = new Object[] {409, "EINVOICE_DOCUMENT_EXISTED"};
-        Invoice late = plugin.resume(r, null, after(waits));
-        assertEquals("UNCLEAR retail-einvoice-sepay.taken", late.status() + " " + late.remark().code());
-        assertEquals("r1", Json.text(sepay.refused, "reference_code"));
-        assertEquals(0, sepay.sends());
+        Invoice open = plugin.resume(r, null, after(waits));
+        assertEquals("UNCLEAR look-up retail-einvoice-sepay.never-accepted", said(open));
+        assertEquals(said(open), said(plugin.resume(r, null, after(open))));
+        sepay.invoices.get("r1").put("provider_status", "4");
+        assertEquals(Status.ISSUED, plugin.resume(r, null, after(open)).status());
+        assertEquals(1, sepay.sends());
+    }
+
+    @Test
+    void anInvoiceThatNamesAnotherBuyerIsReported() {
+        Buyer company = new Buyer("Công ty An", "0312345678", null, null);
+        issued(receipt("r1", TaxMethod.DEDUCTION, company, LATTE));
+        issued(receipt("r2", TaxMethod.DEDUCTION, null, LATTE));
+        issued(receipt("r3", TaxMethod.DEDUCTION, new Buyer(null, "001234567890", null, null), LATTE));
+        // One made before the buyer was corrected turns up when it is sent again.
+        for (Object[] c : new Object[][] {{"r1", company, null}, {"r1", new Buyer(" công  TY an ", "03123 45678", null, null), null}, {"r1", new Buyer("Công ty Bình", "0312345678", null, null), "other-buyer"},
+                {"r1", new Buyer("Công ty An", "0398765432", null, null), "other-buyer"}, {"r1", new Buyer("Công ty An", null, null, null), "other-buyer"}, {"r1", null, "other-buyer"},
+                {"r2", null, null}, {"r2", company, "other-buyer"}, {"r3", new Buyer(null, "001234567890", null, null), null}, {"r3", null, "other-buyer"}}) {
+            Invoice found = plugin.issue(receipt((String) c[0], TaxMethod.DEDUCTION, (Buyer) c[1], LATTE));
+            assertEquals(c[2] == null ? "null" : "retail-einvoice-sepay." + c[2], String.valueOf(found.remark() == null ? null : found.remark().code()), c[0] + " " + c[1]);
+            if (c[2] != null) assertTrue(!found.remark().text().contains("Công ty"), found.remark().text());   // that is personal
+        }
+        // Without a word about the buyer only a receipt that has one is reported; with wrong amounts both are.
+        sepay.invoices.values().forEach(i -> i.remove("buyer"));
+        assertNull(plugin.issue(receipt("r2", TaxMethod.DEDUCTION, null, LATTE)).remark());
+        assertEquals("retail-einvoice-sepay.buyer-missing", plugin.issue(receipt("r1", TaxMethod.DEDUCTION, company, LATTE)).remark().code());
+        sepay.invoices.get("r1").putAll(Map.of("total_amount", 1, "buyer", Map.of("name", "Công ty Bình", "tax_code", "0312345678")));
+        Remark both = plugin.issue(receipt("r1", TaxMethod.DEDUCTION, company, LATTE)).remark();
+        assertEquals("retail-einvoice-sepay.differs", both.code());
+        assertTrue(both.text().contains(". ") && !both.text().contains("0312345678"), both.text());
     }
 
     @Test
@@ -200,7 +256,7 @@ class SepayEInvoiceTest {
         assertEquals(1, sepay.sends());
         // Taken, but not to be found yet.
         sepay.refuse = new Object[] {409, "EINVOICE_DOCUMENT_EXISTED"};
-        assertTrue(plugin.issue(latte("r2")).tracking().startsWith("lost:"));
+        assertEquals("PROCESSING made:" + now() + " null", said(plugin.issue(latte("r2"))));
     }
 
     @Test
@@ -318,7 +374,6 @@ class SepayEInvoiceTest {
         sepay.refuse = new Object[] {409, "EINVOICE_DOCUMENT_EXISTED"};
         Invoice lost = plugin.issue(r);
         sepay.now = sepay.now.plus(SepayEInvoice.LONGEST_WORK);
-        sepay.refuse = new Object[] {409, "EINVOICE_DOCUMENT_EXISTED"};
         Invoice open = plugin.resume(r, null, after(lost));
         assertEquals("UNCLEAR look-up", open.status() + " " + open.tracking());
         assertTrue(open.remark().code().endsWith(".taken"), open.toString());
@@ -403,8 +458,7 @@ class SepayEInvoiceTest {
         sepay.taxCode = null;
         Receipt r = latte("r1");
         Invoice open = issued(r);
-        assertEquals("PROCESSING look-up", open.status() + " " + open.tracking());
-        assertTrue(open.remark().code().endsWith(".not-accepted"), open.toString());
+        assertEquals("PROCESSING made:" + now() + " retail-einvoice-sepay.not-accepted", said(open));
 
         // A return has to wait for it as well.
         sepay.refuse = new Object[] {422, "INVALID_ORIGIN_INVOICE"};
