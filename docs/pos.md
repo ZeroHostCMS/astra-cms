@@ -194,7 +194,7 @@ Then open `/pos/` on that device, sign in as the store manager and choose the re
    - *Split the payment*: part in cash, part by transfer.
 5. **Print** the receipt, or the ticket for the bar, through the browser. The receipt says that it is not a tax invoice.
 
-If the customer wants an invoice in their name, tap *Customer wants an invoice* before you take the money, and enter the details.
+If the customer wants an invoice in their name, tap *Customer wants an invoice* before you take the money, and enter the details: [Retail invoices](#retail-invoices).
 
 Only the person who opened the shift can sell in it. A new price or promotion reaches a connected till within 15 minutes, when a shift is opened, or when the connection comes back.
 
@@ -273,9 +273,49 @@ When an account with the role `release-bot` tries to approve, the server refuses
 
 ## Retail invoices
 
-<!-- retail-invoices: the text of this section comes with the invoice plugin. Keep the heading, other pages link to it. -->
+The receipt of the till is not a tax invoice. Electronic invoices are made separately, in the background, by a plugin for the provider **SePay**.
 
-> **To be completed.** The receipt of the till is not a tax invoice. The till stores what a customer enters for an invoice with the sale, and issues no invoice in this version. Until this section says otherwise, issue the invoices that the law requires in the way your accountant tells you.
+> **No invoice has ever been sent to the real SePay.** The plugin was written from SePay's public documentation and has only talked to an imitation of it. Nobody has confirmed that it satisfies the law. Until you have [tried it against SePay's own sandbox](retail-invoices.md#try-it-once-against-sepays-own-sandbox) and your accountant agrees, issue your invoices the way you do today.
+
+### What the shop needs first
+
+1. **Your accountant's answer** on which kind of invoice the shop is registered for. The plugin makes ordinary electronic invoices, not those generated from a cash register: [which kind of invoice](retail-invoices.md#which-kind-of-invoice).
+2. **A contract with SePay** for electronic invoices, and the client ID and secret that SePay gives you.
+3. **Whoever installed Astra CMS**, to [enter these credentials](retail-invoices.md#enter-the-credentials-of-a-shop). You cannot do it yourself yet. Do not enter them in Desk.
+4. **An admin**, to approve the plugin.
+
+Without all this you can sell as usual. The invoices then wait, and none is issued.
+
+### What the cashier does
+
+Nothing for most customers: every sale and every return gets its entry for an invoice by itself. For a customer who wants their name or company on it, **before taking the money**:
+
+1. Tap *Customer wants an invoice*.
+2. Enter the *Tax code* and the *Company or buyer name*, and the address and email if the customer gives them. With a company's tax code the till insists on the name, because no invoice can be made without it.
+3. Tap *Save*, then take the money.
+
+The buyer cannot be added at the till after the sale. A store manager, an accountant or an admin can still correct it in Desk, under **Pos Invoice**, as long as no invoice can exist.
+
+Once a real invoice is issued, its number and lookup code show on the receipt, on the screen and on paper, when you open it again under *Receipts* with a connection. For an invoice from a trial with the sandbox, the screen says *Test invoice without legal value*, and the paper says nothing about it. With any other status, neither mentions an invoice.
+
+### What the accountant does
+
+Look at **Pos Invoice** in Desk every day before closing time. Nobody is alerted when an invoice is stuck, and SePay takes invoices with today's date only. *Status* tells how far each one is:
+
+| Status | What to do |
+| --- | --- |
+| *Issued* | Nothing, unless *For the accountant to check* is set. Then compare it with the receipt in SePay's portal |
+| *Pending*, *Issuing* | Usually wait. If it stays so, *Reason* says what it waits for |
+| *Refused* | There is no invoice. Correct what *Reason* says and save; it is sent again |
+| *Unclear* | **There may be an invoice already.** See below |
+| *Issued (test)* | It was made in the sandbox and does not count |
+
+**Unclear** means that a request went out and nobody can tell whether it made an invoice. Nothing is sent again by itself, because the customer could get two. Look in SePay's portal, or ask SePay, with the name of the document as the reference. Then an accountant or an admin does one of two things:
+
+- **The invoice exists:** enter its series, its number and why in the three fields for an invoice *made elsewhere*, and save.
+- **It certainly does not exist:** write how you know into *Send again because*, and save. Finding nothing once is not enough, because SePay may still be working on it. If you are not sure, do not send.
+
+Read [When an invoice may exist](retail-invoices.md#when-an-invoice-may-exist) before the first time. For invoices that missed their day, see [Another date](retail-invoices.md#another-date), and for everything that does not work yet, [What is missing](retail-invoices.md#what-is-missing).
 
 ## Limits
 
@@ -295,6 +335,7 @@ When an account with the role `release-bot` tries to approve, the server refuses
 
 **Never tried**
 
+- Electronic invoices with the real SePay.
 - Safari and iOS, or any real phone or tablet. The till was tried in Chrome on a computer, at the sizes of phones and tablets.
 - A real receipt printer.
 - A screen reader.

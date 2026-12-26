@@ -106,6 +106,15 @@ export const taxCodeNeedsName = (code) => taxCodeLooksRight(code) && code.replac
 
 export const emailLooksRight = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
+/**
+ * What a customer may be told about the electronic invoice of a receipt: its number and lookup code once there is a real one, and null
+ * in every other case. An invoice made in a test environment has both as well, but counts for nothing.
+ */
+export const realInvoice = ({ invoice }) => (invoice?.status === 'Issued' && invoice.number ? { number: invoice.number, lookup: invoice.lookup } : null);
+
+/** Somebody at the till has to know that this receipt has no invoice, although the shop's provider made one as a test. */
+export const isTestInvoice = ({ invoice }) => invoice?.status === 'Issued (test)';
+
 /** VAT by rate, as the paper shows it. */
 export function taxByRate(lines) {
   const sums = new Map();

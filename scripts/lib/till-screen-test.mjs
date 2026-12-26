@@ -208,6 +208,39 @@ await flow('receipt and bar ticket are printed', { size: 'wide' }, async (page) 
   assert.equal(await page.evaluate(() => window.printed), 2);
 });
 
+/* ---------- invoices ---------- */
+
+const INVOICE = { number: '1C26MPN-00000123', lookup: 'X7K2M9QA' };
+const SAYS = { 'vi-VN': { test: /Hóa đơn thử, không có giá trị pháp lý/, any: /hóa đơn điện tử|hóa đơn thử|mã tra cứu/i }, 'en-GB': { test: /Test invoice without legal value/, any: /electronic invoice|test invoice|lookup code/i } };
+
+/** What the open receipt says about its invoice: on the screen, on the preview beside it, and on the paper that is printed. */
+async function seesInvoice(page, status, locale) {
+  await page.evaluate(() => { window.print = () => { window.printed = document.getElementById('paper').textContent; }; });
+  await tap(page, 'print');
+  const shown = await text(page, '.receipt-main');
+  const papers = [await page.locator('.receipt-paper').textContent(), await page.evaluate(() => window.printed)];
+  assert.equal(SAYS[locale].test.test(shown), status === 'Issued (test)', `${status}: ${shown}`);
+  for (const said of [shown, ...papers]) {
+    for (const part of Object.values(INVOICE)) assert.equal(said.includes(part), status === 'Issued', `${status}: ${part}`);
+  }
+  for (const paper of papers) {
+    assert.ok(paper.length > 100, 'there is a receipt on the paper');
+    assert.equal(SAYS[locale].any.test(paper), status === 'Issued', `${status}: ${paper}`);
+  }
+}
+
+for (const locale of ['vi-VN', 'en-GB']) {
+  await flow(`invoice: only a real one is shown with its number, ${locale}`, { locale, size: 'wide' }, async (page) => {
+    for (const status of ['Issued', 'Issued (test)', 'Pending', 'Pending (no provider)', 'Issuing', 'Refused', 'Unclear']) {
+      await page.goto(`${fake.url}?history=3&invoice=${encodeURIComponent(status)}`);
+      await page.waitForSelector('.tile');
+      await page.evaluate(() => { location.hash = `#/receipt/${fakeTill.stored.find((r) => r.invoice).id}`; });
+      await page.waitForSelector('[data-focus=print]');
+      await seesInvoice(page, status, locale);
+    }
+  });
+}
+
 await flow('back goes one step', {}, async (page) => {
   await add(page);
   await press(page, '.bar-open');
@@ -935,10 +968,10 @@ const until = async (what, ready) => {
   throw new Error(`never: ${what}`);
 };
 
-async function realFlow(name, run) {
+async function realFlow(name, run, locale = 'vi-VN') {
   if (!name.includes(only)) return;
   const world = await serveRealTill();
-  await flow(name, { world, size: 'tablet' }, async (page, context) => { await openShop(page, world); return run(page, world, context); });
+  await flow(name, { world, size: 'tablet', locale }, async (page, context) => { await openShop(page, world); return run(page, world, context); });
   world.close();
 }
 
@@ -966,6 +999,45 @@ await realFlow('real till: sales without a connection arrive once each, and the 
   await page.waitForSelector('h1:has-text("Đã đóng ca")');
   assert.match(await text(page), /khớp/i);
 });
+
+for (const locale of ['vi-VN', 'en-GB']) {
+  await realFlow(`real till: a test invoice of a sale and of its return is no real one, also on another device, ${locale}`, async (page, world) => {
+    await buy(page);
+    await until('the sale', () => world.receipts().length === 1);
+    const other = await browser.newContext({ viewport: SIZES.tablet, locale });   // which never saw the sale
+    try {
+      const second = await other.newPage();
+      second.setDefaultTimeout(30_000);
+      await second.goto(world.url);
+      await signIn(second, world, 'mai');
+      await press(second, '.choice:has-text("K1")');
+      await second.fill('#opening-cash', '500000');
+      await press(second, '.btn.big');
+      await second.waitForSelector('.tile');
+      const sale = world.receipts()[0].name;
+      await go(second, `return/${sale}`);
+      await tap(second, 'all');
+      await tap(second, 'm-Cash');
+      await tap(second, 'refund');
+      await press(second, 'dialog[open] .primary');
+      await until('the return', () => world.returns().length === 1);
+      const back = world.returns()[0].name;
+      for (const status of ['Issued (test)', 'Refused', 'Issued']) {
+        for (const id of [sale, back]) world.server.put('shop', 'PosInvoice', id, { status, number: INVOICE.number, lookup_code: INVOICE.lookup });
+        for (const [where, id] of [[page, sale], [second, sale], [second, back]]) {
+          await go(where, 'receipts');
+          await where.waitForSelector('.screen-receipts');
+          await go(where, `receipt/${id}`);
+          await where.waitForSelector('.screen-receipt [data-focus=print]');
+          await look(where, 1500);
+          await seesInvoice(where, status, locale);
+        }
+      }
+    } finally {
+      await other.close();
+    }
+  }, locale);
+}
 
 await realFlow('real till: no buyer of a cleared cart reaches the server', async (page, world) => {
   await add(page);
