@@ -29,6 +29,7 @@ class PartnerSettingsTest {
 
     private static final Shipment PARCEL = new Shipment("WB-1", "ORD-1", "CUS-1", "Remote", "Standard", 1.2, 0);
     private static final String SECRET = "canary-7f3a-value";
+    private static final String ENCODED = java.util.Base64.getEncoder().encodeToString(("shop:" + SECRET).getBytes());
 
     @TempDir Path directory;
 
@@ -105,10 +106,11 @@ class PartnerSettingsTest {
             for (String failure : List.of("throw new IllegalStateException(\"bad \" + key);", "throw new IllegalStateException(\"bad\", new RuntimeException(key));",
                     "throw new io.astra.spi.i18n.InvalidArgumentException(io.astra.spi.i18n.Message.text(\"refused \" + key));",
                     "throw new io.astra.spi.i18n.RetryLaterException(io.astra.spi.i18n.Message.of(\"test.carrier.wait\", \"why\", key), 1);",
+                    "throw new IllegalStateException(\"Basic \" + java.util.Base64.getEncoder().encodeToString((\"shop:\" + key).getBytes()));",
                     "ctx.http().get(\"http://\" + key + \".example\"); return null;")) {
                 PluginException e = assertThrows(PluginException.class, () -> TenantContext.run("shop-a", () -> says(carrier(use + failure))), failure);
                 String all = text(e) + e.localized() + e.localized().english();
-                assertTrue(!all.contains(SECRET), all);
+                assertTrue(!all.contains(SECRET) && !all.contains(ENCODED), all);
             }
             TenantContext.run("shop-a", () -> says(carrier(use + """
                     ctx.log().log(System.Logger.Level.WARNING, "login with " + key);

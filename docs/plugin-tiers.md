@@ -177,7 +177,8 @@ value as a file `<tenant>.<plugin id>.<name>` in `astra.partners.directory`, on 
 `astra-partners` ([example](retail-invoices.md#enter-the-credentials-of-a-shop)). A plugin gets its own values for the
 tenant that was bound when the platform made the call, and nothing outside a call. The host blanks the values out in
 exceptions and in `PluginContext.log()`, except those that `config` has a default for and those shorter than six
-characters. It does not look into what a plugin returns, so return none. Whoever approves a jar trusts its `id`: a jar
+characters. It also finds them escaped in JSON or in a URL, and in Base64 as in a `Basic` header, but no other
+transformation. It does not look into what a plugin returns, so return none. Whoever approves a jar trusts its `id`: a jar
 that claims the ID of another plugin would be given the values of that one. A hostile jar needs no such trick: it runs in
 the server process and can read the files of every tenant itself, so the approval is the only guard.
 

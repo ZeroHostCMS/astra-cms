@@ -6,9 +6,7 @@ import io.astra.spi.i18n.Translations;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.time.Duration;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.ResourceBundle;
@@ -22,7 +20,6 @@ final class PluginCall {
 
     static final ScopedValue<PluginCall> CURRENT = ScopedValue.newInstance();
 
-    private static final String HIDDEN = "***";
     /** Something shorter guards nothing, and to blank it out would make sentences unreadable. */
     private static final int SHORTEST_SECRET = 6;
 
@@ -31,6 +28,7 @@ final class PluginCall {
     private final PartnerSettings source;
     private final long until;
     private Map<String, String> settings;
+    private Secrets secrets;
 
     /** @param tenant null when no tenant is bound */
     PluginCall(PluginManifest manifest, String tenant, PartnerSettings source) {
@@ -49,17 +47,18 @@ final class PluginCall {
         return settings;
     }
 
-    /** The values to keep out of texts, longest first. A setting that the plugin's own manifest has a default for is not one. */
-    private synchronized List<String> secrets() {
-        if (settings == null) return List.of();   // the plugin has not seen any
-        return settings.entrySet().stream().filter(e -> !manifest.config().containsKey(e.getKey())).map(Map.Entry::getValue)
-                .filter(v -> v.length() >= SHORTEST_SECRET).sorted(Comparator.comparingInt(String::length).reversed()).toList();
+    /** The values to keep out of texts. A setting that the plugin's own manifest has a default for is not one. */
+    private synchronized Secrets secrets() {
+        if (settings == null) return Secrets.NONE;   // the plugin has not seen any
+        if (secrets == null) {
+            secrets = new Secrets(settings.entrySet().stream().filter(e -> !manifest.config().containsKey(e.getKey())).map(Map.Entry::getValue)
+                    .filter(v -> v.length() >= SHORTEST_SECRET).toList());
+        }
+        return secrets;
     }
 
     String clean(String text) {
-        if (text == null) return null;
-        for (String secret : secrets()) text = text.replace(secret, HIDDEN);
-        return text;
+        return text == null ? null : secrets().hide(text);
     }
 
     Message clean(Message message) {
