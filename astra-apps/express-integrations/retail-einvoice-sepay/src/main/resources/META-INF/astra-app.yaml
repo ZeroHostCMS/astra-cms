@@ -1,0 +1,28 @@
+id: retail-einvoice-sepay
+version: 1.0.0
+tier: isolated-jvm
+entrypoint: vn.sepay.einvoice.SepayEInvoice
+spi: io.astra.spi.integration.RetailInvoiceProvider
+provenance: { author: astra-localisation-vn, generator: human }
+capabilities:
+  network: [ "https://einvoice-api-sandbox.sepay.vn", "https://einvoice-api.sepay.vn" ]
+# The operator of the server enters these for each shop: sandbox-client-id, sandbox-client-secret, production-client-id
+# and production-client-secret, and where they are needed also those below that end in account or series. What has a
+# default here is not treated as a secret. environment is sandbox or production; it has no default, because invoices of the
+# sandbox count for nothing, and nothing is issued for a sale until somebody has chosen.
+config:
+  environment: ""
+  sandbox-account: ""
+  sandbox-series: ""
+  production-account: ""
+  production-series: ""
+  sandbox-url: https://einvoice-api-sandbox.sepay.vn
+  production-url: https://einvoice-api.sepay.vn
+  # Words that the invoice itself carries, so they are not translated.
+  consumer: Bán cho người tiêu dùng
+  returned: "Điều chỉnh giảm do trả lại hàng theo phiếu {receipt}, cho hóa đơn ký hiệu {series} số {number} ngày {date}"
+  # A Failed answer has no error code. One with these words counts as failed for want of quota, provided that SePay also says
+  # that there is none left. Any other one needs a person, because an invoice may exist.
+  quota-words: hạn mức, hạn ngạch
+# A call makes several requests one after the other, so each has to end well before the call does.
+runtime: { timeout: 15s, http-timeout: 4s, max-concurrency: 16 }

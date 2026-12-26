@@ -1,0 +1,36 @@
+name: PosInvoiceDate
+module: pos
+kind: transaction
+submittable: true
+naming: { series: "SID-.YYMM.-.#####" }
+
+# An accountant decides that the receipts of one day whose invoices could not be sent in time get another date on them.
+# Submitting it enters the date in each of them and has them sent, those that were only made as a test included. It leaves out
+# every receipt that has an invoice or may have one, and those that are being asked for at that moment.
+fields:
+  - { name: business_date, type: Date,     required: true, in-list: true, label: Receipts of }
+  - { name: store,         type: Link,     options: Store, in-list: true, label: "Store (empty: all)" }
+  - { name: invoice_date,  type: Date,     required: true, in-list: true, label: Date of the invoices }
+  - { name: note,          type: Text,     required: true, label: Why }
+  - { name: changed,       type: Int,      read-only: true, in-list: true, label: Invoices sent }
+  - { name: left_out,      type: Int,      read-only: true, in-list: true, label: Receipts still without an invoice }
+  - { name: decided_by,    type: Data,     read-only: true, in-list: true, label: Decided by }   # whoever submitted it
+  - { name: decided_at,    type: Datetime, read-only: true, label: Decided at }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true, submit: true }
+  - { role: accountant,    read: true, create: true, write: true, submit: true }
+  - { role: store-manager, read: true }
+
+translations:
+  vi:
+    label: Ngày ghi trên hóa đơn của cả ngày bán
+    fields:
+      business_date: Phiếu của ngày
+      store: "Cửa hàng (để trống: tất cả)"
+      invoice_date: Ngày ghi trên hóa đơn
+      note: Lý do
+      changed: Số hóa đơn được gửi
+      left_out: Số phiếu vẫn chưa có hóa đơn
+      decided_by: Người quyết định
+      decided_at: Quyết định lúc

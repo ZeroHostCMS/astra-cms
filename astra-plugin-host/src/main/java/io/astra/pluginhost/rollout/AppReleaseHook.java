@@ -3,11 +3,14 @@ package io.astra.pluginhost.rollout;
 import io.astra.kernel.tenant.TenantRequest;
 import io.astra.pluginhost.WasmSandbox;
 import io.astra.pluginhost.jvm.IsolatedJvmHost;
+import io.astra.pluginhost.jvm.LoadedPlugin;
 import io.astra.pluginhost.jvm.PluginManifest;
+import io.astra.spi.app.PluginException;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.hook.DocLifecycleHook;
 import io.astra.spi.i18n.Catalog;
+import io.astra.spi.i18n.InvalidArgumentException;
 import io.astra.spi.i18n.Message;
 import io.astra.spi.release.SlotContract;
 import io.quarkus.arc.Arc;
@@ -16,10 +19,12 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -30,6 +35,7 @@ import java.util.Set;
  * loaded and run only when an admin has approved the release and a call is routed to it, so a draft an AI token
  * proposed cannot execute on the server. Submitting (approval, admin only) puts the release on one pod as a canary, or
  * straight to Live when the slot has nothing live in the same scope yet, and supersedes any earlier canary of the slot.
+ * A slot may try the jar on samples at that moment ({@link SlotContract#trial}) and refuse it.
  */
 @ApplicationScoped
 public class AppReleaseHook implements DocLifecycleHook {
@@ -114,8 +120,28 @@ public class AppReleaseHook implements DocLifecycleHook {
         });
     }
 
+    /** Approving is when a jar may run for the first time, so a slot that wants to try it does so here. */
+    private void tryOut(Document release) {
+        Optional<SlotContract> contract = contracts.stream().filter(c -> c.slot().equals(release.getString("slot"))).findFirst();
+        if (contract.isEmpty() || contract.get().spi() == null) return;
+        byte[] jar = Base64.getDecoder().decode(release.getString("artifact"));
+        List<LoadedPlugin> copies = new ArrayList<>();
+        try {
+            contract.get().trial(() -> {
+                LoadedPlugin copy = jvm.loadApart(jar);
+                copies.add(copy);
+                return copy.as(contract.get().spi(), LoadedPlugin.Outcome.NONE);
+            }).ifPresent(summary -> release.set("self_test", release.getString("self_test") + "; " + summary));
+        } catch (PluginException | InvalidArgumentException e) {
+            throw DocValidationException.of("release.plugin.trial-failed", "cause", Message.of(e));
+        } finally {
+            copies.forEach(jvm::discard);
+        }
+    }
+
     @Override
     public void onSubmit(Document release) {
+        if ("isolated-jvm".equals(release.getString("tier"))) tryOut(release);
         String slot = release.getString("slot");
         String customer = release.getString("customer");
         // Supersede any earlier canary of the same slot and scope, so an older canary can never come back and retire

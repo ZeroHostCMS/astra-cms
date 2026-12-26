@@ -30,6 +30,7 @@ Start with the [project README](../README.md). This page lists everything in `do
 | [AGENTS.md](../AGENTS.md) | Build, test and repository rules for coding agents |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Setup, tests and pull request rules |
 | [Plugin tiers guide](plugin-tiers.md) | Code map, life of a release, how to add a slot or write a plugin, known limits |
+| [Electronic invoices of receipts](retail-invoices.md) | Credentials of a shop, a trial against SePay's sandbox, receipts without an invoice, known gaps |
 | [IAM and mobile integration](iam-mobile-integration.md) | Keycloak sign-in from a Flutter app |
 | [Price rules as data](pricing-rules.md) | Drools rules that analysts edit, and the allowlist validator (Vietnamese) |
 | [Build time and run time](build-time-run-time.md) | How the three plugin tiers span build time and run time (Vietnamese) |

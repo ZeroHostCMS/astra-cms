@@ -790,6 +790,65 @@ class PosAgentTest {
         });
     }
 
+    /** Tools may calculate with the sales, whose buyers and invoices are nobody's business but the shop's. */
+    @Test
+    @TestSecurity(user = "u-bot", roles = "/tenants/agent-invoice/release-bot")
+    void anAgentLearnsNeitherWhoBoughtNorAnythingOfTheInvoice() {
+        String t = "agent-invoice";
+        shop(t);
+        Map<String, String> buyer = Map.of("buyer_name", "Nguyễn Kín", "buyer_tax_code", "0398765432", "buyer_address", "77 Phố Giấu", "buyer_email", "kin@example.com");
+        Map<String, String> made = new HashMap<>();
+        TenantContext.run(t, () -> {
+            String shift = shift("K1");
+            made.put("shift", shift);
+            Map<String, Object> sale = rungUp(shift, 1, book(), at("15:00"), "MILKTEA 3", "SODA 1");
+            sale.putAll(buyer);
+            sale.put("clock_offset", 7_200);   // so that a tool names this very sale
+            made.put("sale", sell(sale).name());
+            Map<String, Object> draft = rungUp(shift, 2, book(), at("15:00"), "CAKE 1");
+            draft.putAll(buyer);
+            made.put("draft", store.insert("PosSale", draft, AN).name());
+            store.update("PosShift", shift, Map.of("counted_cash", 600_000)).orElseThrow();
+            made.put("count", count("MILK 90 L"));
+            var invoice = store.get("PosInvoice", made.get("sale")).orElseThrow();
+            buyer.forEach((field, value) -> assertEquals(value, invoice.getString(field)));
+            store.updateSystemFields("PosInvoice", invoice.name(), invoice.version(), Map.of("reason", "0398765432 is not registered", "number", "INV-KIN-1")).orElseThrow();
+        });
+        List<String> answers = new ArrayList<>();
+        Map.of("pos_shift_explain", "{\"shift\":\"" + made.get("shift") + "\"}", "pos_promotion_backtest", offer(HAPPY_HOUR), "pos_promotion_propose", offer(startingToday(t)),
+                "pos_stock_variance", "{\"count\":\"" + made.get("count") + "\"}").forEach((tool, arguments) -> {
+            JsonPath all = tool(t, tool, arguments);
+            // A count of the stock is not for an agent to read, so the tool that explains one refuses it.
+            assertEquals(tool.equals("pos_stock_variance"), all.getBoolean("result.isError"), tool + all.getString("result.content[0].text"));
+            answers.add(all.prettify());
+        });
+        assertTrue(answers.stream().anyMatch(a -> a.contains(made.get("sale"))));
+        String doctypes = tool(t, "list_doctypes", "{}").prettify();
+        assertTrue(doctypes.contains("PosShift") && !doctypes.contains("PosInvoice"), doctypes);
+
+        for (String doctype : List.of("PosSale", "PosInvoice")) {
+            for (String name : List.of(made.get("sale"), made.get("draft"))) {
+                answers.add(in(t).get("/api/doc/" + doctype + "/" + name).then().statusCode(403).extract().asString());
+                JsonPath one = tool(t, "get_document", "{\"doctype\":\"" + doctype + "\",\"name\":\"" + name + "\"}");
+                assertEquals("permission.read", one.getString("result.structuredContent.code"));
+                answers.add(one.prettify());
+                answers.add(in(t).body("{\"resend_reason\":\"x\"}").put("/api/doc/" + doctype + "/" + name).then()
+                        .statusCode(doctype.equals("PosInvoice") && name.equals(made.get("draft")) ? 404 : 403).extract().asString());   // a draft has no invoice
+            }
+            // Nor by guessing: a list that is empty for one name and not for another would tell as much.
+            for (String filter : List.of("", "?buyer_tax_code=0398765432", "?buyer_tax_code=0000000000")) {
+                answers.add(in(t).get("/api/doc/" + doctype + filter).then().statusCode(403).extract().asString());
+            }
+            assertEquals("permission.read", refusal(t, "search_documents", "{\"doctype\":\"" + doctype + "\",\"filters\":{\"buyer_tax_code\":\"0398765432\"}}"));
+            assertEquals("permission.create", refusal(t, "create_document", "{\"doctype\":\"" + doctype + "\",\"data\":{\"receipt\":\"" + made.get("sale") + "\"}}"));
+        }
+        for (String readable : List.of("PosShift", "PosShiftReview", "PosPromotion")) answers.add(in(t).get("/api/doc/" + readable).then().statusCode(200).extract().asString());
+        for (String text : answers) {
+            for (String secret : buyer.values()) assertFalse(text.contains(secret), text);
+            assertFalse(text.contains("INV-KIN-1"), text);
+        }
+    }
+
     /** What a drink is made of and what its ingredients cost stays with people: an agent learns the sum in a margin and no more. */
     @Test
     @TestSecurity(user = "u-bot", roles = "/tenants/agent-secret/release-bot")

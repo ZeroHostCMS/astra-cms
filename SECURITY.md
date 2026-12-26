@@ -29,6 +29,12 @@ We aim to acknowledge a report within 5 working days and to agree on a disclosur
   deadline). This is isolation, not a sandbox: Java 25 has no SecurityManager, so nothing stops plugin code from using
   JDK classes such as `java.net.Socket` directly. Tier 1 is for code you trust to run in the JVM; untrusted code,
   including code an AI wrote, belongs in Tier 2.
+- Credentials of tenants at partners (`astra.partners.directory`): the host hands a Tier 1 plugin only its own values, for
+  the tenant of the running call. This is no protection from a hostile plugin. Once approved, its code can read whatever
+  the server process can, which includes the files and environment variables with the credentials of **every** tenant on
+  that server. The approval of a release by an `admin` is the only guard, and the admin of one tenant thereby decides for
+  all of them. Give that role only to people whom every tenant of the server can trust, or run a server for each tenant.
+  Values that reach a log, an error, the API, an MCP answer or another tenant's call by any other way are a vulnerability.
 - Price rules as data (`astra-kernel`, `io.astra.kernel.rules`): DRL runs inside the core JVM, so `RuleValidator`
   checks every word against an allowlist before compiling (docs/pricing-rules.md). A way to reach anything beyond
   `QuoteRequest`, the `lines` global and `Math` from a rule set that passes validation is a vulnerability.

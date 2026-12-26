@@ -32,6 +32,12 @@ fields:
   - { name: lines,          type: Table,    options: PosSaleLine, required: true, label: Lines }
   - { name: total,          type: Currency, in-list: true, label: Total (VAT included) }
   - { name: payments,       type: Table,    options: PosSalePayment, label: Payments }
+  # Only from a customer who wants an invoice in their name. Nothing here is checked: the sale has happened, and what is
+  # wrong is corrected in PosInvoice.
+  - { name: buyer_name,     type: Data,     pii: true, label: Buyer }
+  - { name: buyer_tax_code, type: Data,     pii: true, label: Tax code of the buyer }
+  - { name: buyer_address,  type: Text,     pii: true, label: Address of the buyer }
+  - { name: buyer_email,    type: Data,     pii: true, label: Email of the buyer }
   - { name: discount,       type: Currency, read-only: true, label: Discount }
   - { name: tax,            type: Currency, read-only: true, label: VAT in the total }
   - { name: cashier,        type: Data,     read-only: true, projected: true, label: Cashier of the shift }
@@ -76,6 +82,10 @@ translations:
       lines: Dòng hàng
       total: Tổng tiền (đã gồm VAT)
       payments: Thanh toán
+      buyer_name: Người mua
+      buyer_tax_code: Mã số thuế người mua
+      buyer_address: Địa chỉ người mua
+      buyer_email: Email người mua
       discount: Giảm giá
       tax: VAT trong tổng tiền
       cashier: Thu ngân của ca

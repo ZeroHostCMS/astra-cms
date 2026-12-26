@@ -27,6 +27,7 @@ public record PluginManifest(
         String spi,
         List<String> network,
         Duration timeout,
+        Duration httpTimeout,
         int maxConcurrency,
         double failureRate,
         Duration failureWindow,
@@ -57,7 +58,7 @@ public record PluginManifest(
                 }
             }
         }
-        return new PluginManifest(manifest.id, manifest.version, manifest.entrypoint, manifest.spi, manifest.network, manifest.timeout,
+        return new PluginManifest(manifest.id, manifest.version, manifest.entrypoint, manifest.spi, manifest.network, manifest.timeout, manifest.httpTimeout,
                 manifest.maxConcurrency, manifest.failureRate, manifest.failureWindow, manifest.config, messages);
     }
 
@@ -77,10 +78,13 @@ public record PluginManifest(
         JsonNode breaker = runtime.path("circuit-breaker");
         Map<String, String> config = new LinkedHashMap<>();
         root.path("config").properties().forEach(e -> config.put(e.getKey(), e.getValue().asText()));
+        Duration timeout = duration(runtime.path("timeout").asText("300ms"));
+        Duration http = runtime.has("http-timeout") ? duration(runtime.path("http-timeout").asText()) : timeout;
         return new PluginManifest(
                 required(root, "id"), required(root, "version"), required(root, "entrypoint"), required(root, "spi"),
                 List.copyOf(network),
-                duration(runtime.path("timeout").asText("300ms")),
+                timeout,
+                http.compareTo(timeout) < 0 ? http : timeout,
                 runtime.path("max-concurrency").asInt(32),
                 breaker.path("failure-rate").asDouble(0.5),
                 duration(breaker.path("window").asText("30s")),
