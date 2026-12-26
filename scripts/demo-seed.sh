@@ -228,40 +228,29 @@ pos_accounts() {
   echo "  $1: sales accounts 1111, 112, 511, 33311, 1381, 3381, and 20,000 VND as the largest cash difference a cashier may close with: a proposal, to be confirmed by an accountant"
 }
 
-# ---------- Point of sale: a small café with one register ----------
-# The cashier is yen, the store manager phuc. No device is bound: the manager does that on the till. The bank account is
-# fake and its bank number belongs to no bank, so nobody can pay into it by scanning a code of the demo.
+# ---------- Point of sale: an invented café with two stores ----------
+# docs/demo-data/cafe/setup.jsonl has one document in each line, with the user who creates it: the store manager phuc, and
+# the accountant khoa for the bank account. The bank account is fake and its bank number belongs to no bank, so nobody can
+# pay into it by scanning a code of the demo. No device is bound to a register: the manager does that on the till.
+# VAT is a proposal, to be confirmed by an accountant: the reduced rate of 8% runs until 31 December 2026 (National Assembly
+# Office, consolidated text of the VAT law, footnote 5) and is 10% from the next day unless a new text appears; beer is not
+# among what the reduction covers.
+# CAFE_DAYS says for how many past days sales are made as well; 0 makes none.
+CAFE_DAYS="${CAFE_DAYS:-14}"
 pos_cafe() {
-  local a
-  call "$1" POST /api/doc/Company '{"legal_name":"Công ty Demo (không có thật)","tax_code":"0000000000","address":"1 Đường Demo, TP. Hồ Chí Minh","tax_method":"Deduction"}' >/dev/null
-  call "$1" POST /api/doc/Store '{"code":"CAFE1","title":"Cà phê Demo","address":"1 Đường Demo, TP. Hồ Chí Minh"}' >/dev/null
-  call "$1" POST /api/doc/Warehouse '{"code":"CAFE1-BAR","title":"Quầy pha chế","store":"CAFE1"}' >/dev/null
-  for a in 'L|Lít|true' 'ML|Mililít|true' 'KG|Kilôgam|true' 'G|Gam|true' 'LY|Ly|false' 'CHAI|Chai|false'; do
-    IFS='|' read -r code title fractions <<<"$a"
-    call "$1" POST /api/doc/UoM "{\"code\":\"$code\",\"title\":\"$title\",\"allow_fractions\":$fractions}" >/dev/null
-  done
-  # Proposal, to be confirmed by an accountant: the reduced rate of 8% runs until 31 December 2026 (National Assembly
-  # Office, consolidated text of the VAT law, footnote 5), and 10% applies again from the next day unless a new text appears.
-  call "$1" POST /api/doc/TaxCategory '{"code":"VAT8","receipt_label":"VAT","rate_percent":8,"later_rates":[{"first_day":"2027-01-01","rate_percent":10}]}' >/dev/null
-  for a in 'CAPHE|Cà phê|1' 'KHAC|Đồ uống khác|2' 'NGUYENLIEU|Nguyên liệu|3'; do
-    IFS='|' read -r code title order <<<"$a"
-    call "$1" POST /api/doc/ItemGroup "{\"code\":\"$code\",\"title\":\"$title\",\"sort_order\":$order}" >/dev/null
-  done
-  call "$1" POST /api/doc/Item '{"code":"SUA","title":"Sữa tươi","group":"NGUYENLIEU","stock_unit":"L","stocked":true,"units":[{"unit":"ML","factor":0.001}]}' >/dev/null
-  call "$1" POST /api/doc/Item '{"code":"HAT","title":"Cà phê hạt","group":"NGUYENLIEU","stock_unit":"KG","stocked":true,"units":[{"unit":"G","factor":0.001}]}' >/dev/null
-  call "$1" POST /api/doc/Item '{"code":"DEN","title":"Cà phê đen","group":"CAPHE","stock_unit":"LY","sellable":true,"sale_price":29000,"tax_category":"VAT8"}' >/dev/null
-  call "$1" POST /api/doc/Item '{"code":"LATTE","title":"Latte","group":"CAPHE","stock_unit":"LY","sellable":true,"sale_price":45000,"tax_category":"VAT8"}' >/dev/null
-  call "$1" POST /api/doc/Item '{"code":"NUOC","title":"Nước suối","group":"KHAC","stock_unit":"CHAI","stocked":true,"sellable":true,"sale_price":10000,"tax_category":"VAT8"}' >/dev/null
-  call "$1" POST /api/doc/ModifierGroup '{"code":"CO","title":"Cỡ","min_choices":1,"applies_to":[{"group":"CAPHE"}],"options":[{"code":"M","title":"Vừa"},{"code":"L","title":"Lớn","price_change":10000,"size":"L"}]}' >/dev/null
-  for a in 'DEN||[{"item":"HAT","quantity":18,"unit":"G"}]' 'DEN|L|[{"item":"HAT","quantity":25,"unit":"G"}]' \
-           'LATTE||[{"item":"HAT","quantity":18,"unit":"G"},{"item":"SUA","quantity":200,"unit":"ML"}]' 'LATTE|L|[{"item":"HAT","quantity":25,"unit":"G"},{"item":"SUA","quantity":300,"unit":"ML"}]'; do
-    IFS='|' read -r code size ingredients <<<"$a"
-    call "$1" POST "/api/doc/Recipe?submit=true" "{\"item\":\"$code\",\"size\":\"$size\",\"ingredients\":$ingredients}" >/dev/null
-  done
-  call "$1" POST "/api/doc/StockEntry?submit=true" '{"purpose":"Receipt","warehouse":"CAFE1-BAR","items":[{"item":"SUA","qty":50,"unit":"L","unit_cost":32000},{"item":"HAT","qty":10,"unit":"KG","unit_cost":250000},{"item":"NUOC","qty":200,"unit":"CHAI","unit_cost":4000}]}' >/dev/null
-  call "$1" POST /api/doc/PosRegister '{"receipt_prefix":"K1","title":"Quầy 1","store":"CAFE1","warehouse":"CAFE1-BAR","takes_vietqr":true}' >/dev/null
-  call "$1" POST /api/doc/PosBankAccount '{"bank_bin":"999999","account_number":"0000000000","holder":"TAI KHOAN GIA - KHONG CHUYEN TIEN"}' >/dev/null
-  echo "  $1: store CAFE1 with register K1 (cashier yen, store manager phuc), three drinks, and a FAKE bank account for VietQR"
+  local T=$1 opened user doctype submit data
+  call "$T" POST /api/doc/Company '{"legal_name":"Công ty Demo (không có thật)","tax_code":"0000000000","address":"1 Đường Demo, TP. Hồ Chí Minh","tax_method":"Deduction"}' >/dev/null
+  opened=$(jq -nr --argjson days "$(( CAFE_DAYS + 1 ))" 'now + 7 * 3600 - $days * 86400 | strftime("%F")')   # in Vietnam
+  while IFS=$'\x1f' read -r user doctype submit data; do
+    [[ $doctype == StockEntry ]] && data=$(jq -c --arg day "$opened" '.posting_date = $day' <<<"$data")
+    AS=$user call "$T" POST "/api/doc/${doctype}${submit}" "$data" >/dev/null
+  done < <(jq -r '[.as, .doctype, (if .submit then "?submit=true" else "" end), (.data | tojson)] | join("\u001f")' docs/demo-data/cafe/setup.jsonl)
+  echo "  $T: stores CAFE1 (register K1) and CAFE2 (register K2), $(grep -c '"sellable"' docs/demo-data/cafe/setup.jsonl) menu items with sizes, options and recipes, opening stock of $opened, and a FAKE bank account for VietQR (cashier yen, store manager phuc)"
+  # The invoices of the sales get their settings here, before anything is sold.
+  (( CAFE_DAYS > 0 )) || return 0
+  command -v node >/dev/null || { echo "Node 22.7 or newer is required for the sales of the café; CAFE_DAYS=0 seeds it without any" >&2; exit 1; }
+  echo "  $T: sales of the last $CAFE_DAYS days. The server gives shifts and receipts today's date; only the time of each sale is that of the past day"
+  node scripts/lib/demo-cafe-history.mjs "$BASE" "$ISSUER" "$T" "$CAFE_DAYS"
 }
 
 # STMS (vehicle routing): one fictional hub per tenant, three vehicles, twenty stops for STMS_DATE (default: today in
@@ -333,6 +322,10 @@ seed_angkor() {
   AS=sophea customer $T '{"code":"K002","customer_name":"Mekong Crafts","segment":"Retail","phone":"012345678"}'
 }
 
+http "$SEEDER" saigon-express GET "/api/doc/TenantSettings?limit=1"
+if [[ $HTTP_CODE == 200 && $(jq length <<<"$HTTP_BODY") != 0 ]]; then
+  echo "The demo tenants have data already, and seeding adds nothing to it. scripts/demo-reset.sh deletes them; then run this again." >&2; exit 1
+fi
 seed_saigon
 seed_hanoi
 seed_angkor

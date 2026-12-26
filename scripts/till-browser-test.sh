@@ -89,6 +89,6 @@ SERVER_PID=$!
 wait_for "The server" curl -sf "http://localhost:${HTTP_PORT}/api/iam/config"
 
 echo "Demo data"
-scripts/demo-seed.sh "http://localhost:${HTTP_PORT}" > "$WORK/seed.log" 2>&1 || { tail -20 "$WORK/seed.log" >&2; exit 1; }
+CAFE_DAYS=0 scripts/demo-seed.sh "http://localhost:${HTTP_PORT}" > "$WORK/seed.log" 2>&1 || { tail -20 "$WORK/seed.log" >&2; exit 1; }
 
 node scripts/lib/till-browser-test.mjs "http://localhost:${HTTP_PORT}" "$KEYCLOAK/realms/astra"
