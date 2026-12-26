@@ -94,6 +94,8 @@ kube -n astra create configmap astra-public \
 kube -n astra create configmap partner-sandbox --from-file=tools/partner-sandbox/partner_sandbox.py \
   --dry-run=client -o yaml | kube apply -f -
 kube -n astra rollout status statefulset/postgres --timeout=180s
+# A new database is ready for a moment while its first scripts run, on the socket only, and then starts again.
+for _ in $(seq 60); do kube -n astra exec postgres-0 -- pg_isready -q -h 127.0.0.1 && break; sleep 1; done
 scripts/db-setup.sh k3d                                    # BMS schema and CDC role (publication after migration)
 kube -n astra rollout status deployment/seata-server --timeout=180s
 kube -n astra rollout status deployment/redis --timeout=120s
