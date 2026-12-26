@@ -40,7 +40,19 @@ exchange_rate() { # exchange_rate TENANT FROM TO RATE: demo rates, not market da
 customer() { call "$1" POST /api/doc/Customer "$2" >/dev/null; echo "  customer $(jq -r .code <<<"$2")"; }
 order()    { call "$1" POST /api/doc/CustomerOrder "$2" | jq -r .name; }
 submit()   { call "$1" POST "/api/doc/CustomerOrder/$2/submit" | jq -r .data.waybill; }
-scan()     { call "$1" PUT "/api/doc/Waybill/$2" "$3" >/dev/null; }
+# The job that books carriers writes to waiting waybills as well. When it was faster, the scan is sent again for the waybill
+# as it is then; any other error, or a fifth conflict, ends the script.
+scan() { # scan TENANT WAYBILL JSON
+  local version attempt
+  for attempt in 1 2 3 4 5; do
+    version="$(call "$1" GET "/api/doc/Waybill/$2" | jq -r .version)"
+    IF_MATCH=$version http "${AS:-$SEEDER}" "$1" PUT "/api/doc/Waybill/$2" "$3"
+    if [[ $HTTP_CODE == 2* ]]; then return; fi
+    if [[ $(jq -r '[.details[]?.code] | unique | join(" ")' <<<"$HTTP_BODY" 2>/dev/null) != doc.concurrent-modification ]]; then break; fi
+    sleep 0.3
+  done
+  echo "FAILED PUT /api/doc/Waybill/$2 ($HTTP_CODE, attempt $attempt): $HTTP_BODY" >&2; exit 1
+}
 
 seed_saigon() {
   local T=saigon-express
