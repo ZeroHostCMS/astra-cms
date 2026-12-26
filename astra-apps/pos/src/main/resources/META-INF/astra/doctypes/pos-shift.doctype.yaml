@@ -1,0 +1,118 @@
+name: PosShift
+module: pos
+kind: transaction
+submittable: true                   # a draft is an open shift, a submitted one is closed
+naming: { series: "SHF-.YYMM.-.#####" }
+
+# One cashier at one register, from counting the opening cash to closing. A register has at most one open shift.
+fields:
+  - { name: register,      type: Link,     options: PosRegister, required: true, in-list: true, projected: true, label: Register }
+  # The register again, until the shift is closed: the index of this field holds the open shifts and no others, so the one of
+  # a register, or that there is none, is found without reading the closed ones.
+  - { name: open_register, type: Data,     read-only: true, projected: true, label: Open at register }
+  - { name: device,        type: Data,     required: true, label: Device (fingerprint) }   # sent as the till calls itself, which must be what the register is bound to
+  - { name: opening_cash,  type: Currency, required: true, label: Opening cash }
+  - { name: cashier,       type: Data,     read-only: true, in-list: true, label: Cashier }   # who opened it, the only one who can sell in it
+  - { name: business_date, type: Date,     read-only: true, in-list: true, projected: true, label: Business date }   # the day it was opened, also after midnight
+  - { name: opened_at,     type: Datetime, read-only: true, in-list: true, label: Opened at }
+  # The version of the menu at that moment, stored as a book or not. A sale with a book that this one had already replaced is marked OldBook.
+  - { name: price_book,    type: Data,     read-only: true, label: Price book at opening }
+  # One above the highest counter submitted for this register and business date. A device counts on from the highest of
+  # this less one, the counters of its own sales of the shift, which it asks for when it has lost its data, and the
+  # highest it still remembers for this register and business date. The counter starts again with each of them: one that
+  # ran on for the life of the device would reach the limit of a shift, and every sale would be refused. It does not see a return that a manager made in the shift: after losing its data it sends its first
+  # sale before it goes offline, and on pos.sale.receipt-number-taken, which saves nothing, tries the next number.
+  - { name: first_counter, type: Int,      read-only: true, label: First receipt counter }
+  # As the register said when the shift was opened: changing the register does not change an open shift.
+  - { name: store,         type: Link,     options: Store, read-only: true, in-list: true, projected: true, label: Store }
+  - { name: warehouse,     type: Link,     options: Warehouse, read-only: true, label: Sells from warehouse }
+  - { name: takes_cash,    type: Check,    read-only: true, label: Takes cash }
+  - { name: takes_vietqr,  type: Check,    read-only: true, label: Takes VietQR }
+  # Counted before anybody says what should be there; the first count stays when it is corrected.
+  - { name: counted_cash,    type: Currency, label: Counted cash }
+  - { name: counted_by,      type: Data,     read-only: true, label: Counted by }
+  - { name: first_count,     type: Currency, read-only: true, label: First count }
+  - { name: first_counted_by, type: Data,    read-only: true, label: First counted by }
+  - { name: counts,          type: Int,      read-only: true, label: Times counted }   # a cashier counts twice at most, a manager as often as needed
+  - { name: counted_receipts, type: Int,     read-only: true, label: Receipts when it was counted }   # with more than these the count is void
+  # Written when the shift is closed, and never changed afterwards. The cashier reads them, so none tells a cost or an
+  # account.
+  - { name: expected_cash,   type: Currency, read-only: true, label: Expected cash }              # opening cash, and cash taken less given back
+  - { name: cash_difference, type: Currency, read-only: true, in-list: true, label: Cash difference }   # below zero when cash is missing
+  - { name: sales_count,     type: Int,      read-only: true, label: Sales }
+  - { name: sales_total,     type: Currency, read-only: true, in-list: true, label: Sold (VAT included) }
+  - { name: returns_count,   type: Int,      read-only: true, label: Returns }
+  - { name: returns_total,   type: Currency, read-only: true, label: Given back (VAT included) }
+  - { name: cash_total,      type: Currency, read-only: true, label: Cash taken less given back }
+  - { name: vietqr_total,    type: Currency, read-only: true, label: VietQR received less sent back }
+  - { name: stock_open,      type: Int,      read-only: true, label: Receipts whose stock is not complete }   # to be corrected with a StockCount or a StockEntry
+  # Items neither kept in stock nor with a recipe. Nothing is missing, so this does not mark the shift; a receipt that is among the ones above is not here.
+  - { name: without_recipe,  type: Int,      read-only: true, label: Receipts with items that have no recipe }
+  - { name: drafts,          type: Int,      read-only: true, label: Receipts never submitted }   # without returns that name no payment: those only show what would be given back
+  # Nobody has to have done anything wrong: a till without a connection for long, or one whose clock is not set, does this too.
+  - { name: prices_to_check, type: Int,      read-only: true, label: Receipts whose price was not confirmed }   # price_check is not OK; late ones included
+  - { name: times_to_check,  type: Int,      read-only: true, label: Receipts whose time does not fit }         # time_differs; late ones included
+  - { name: closed_by,       type: Data,     read-only: true, label: Closed by }
+  - { name: closed_at,       type: Datetime, read-only: true, label: Closed at }
+  # Sales that arrived after closing. Each has a voucher of its own; their cash was probably booked as a surplus above.
+  - { name: late_sales,      type: Int,      read-only: true, label: Late sales }
+  - { name: late_total,      type: Currency, read-only: true, label: Late sales (VAT included) }
+  - { name: late_cash,       type: Currency, read-only: true, label: Cash of late sales }
+  # Sales made after closing, which are not among the late ones above: nobody counted their cash.
+  - { name: after_sales,     type: Int,      read-only: true, label: Sales made after closing }
+  - { name: after_total,     type: Currency, read-only: true, label: Sales made after closing (VAT included) }
+  - { name: after_cash,      type: Currency, read-only: true, label: Cash of sales made after closing }
+  - { name: needs_review,    type: Check,    read-only: true, in-list: true, projected: true, label: To be reviewed }   # late sales, open stock, drafts, or prices or times to check
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true, submit: true }
+  - { role: store-manager, read: true, create: true, write: true, submit: true }
+  - { role: accountant,    read: true }
+  - { role: cashier,       read: own,  create: true, write: true, if-owner: true, submit: true }   # writes the count only: PosShiftHook
+  - { role: release-bot,   read: true }   # the AI's token: explains a shift, never counts or closes one; the expected cash is empty until it is closed
+
+translations:
+  vi:
+    label: Ca bán hàng
+    fields:
+      register: Quầy
+      open_register: Đang mở tại quầy
+      device: Thiết bị (mã băm)
+      opening_cash: Tiền đầu ca
+      cashier: Thu ngân
+      business_date: Ngày kinh doanh
+      opened_at: Mở ca lúc
+      price_book: Bảng giá lúc mở ca
+      first_counter: Số đếm phiếu đầu tiên
+      store: Cửa hàng
+      warehouse: Kho xuất bán
+      takes_cash: Nhận tiền mặt
+      takes_vietqr: Nhận VietQR
+      counted_cash: Tiền đếm được
+      counted_by: Người đếm
+      first_count: Lần đếm đầu tiên
+      first_counted_by: Người đếm lần đầu
+      counts: Số lần đếm
+      counted_receipts: Số phiếu lúc đếm
+      expected_cash: Tiền phải có
+      cash_difference: Chênh lệch tiền
+      sales_count: Số phiếu bán
+      sales_total: Tiền bán (đã gồm VAT)
+      returns_count: Số phiếu trả
+      returns_total: Tiền trả lại (đã gồm VAT)
+      cash_total: Tiền mặt thu trừ chi trả
+      vietqr_total: VietQR nhận trừ chuyển trả
+      stock_open: Số phiếu chưa trừ đủ kho
+      without_recipe: Số phiếu có món không có công thức
+      drafts: Số phiếu chưa duyệt
+      prices_to_check: Số phiếu chưa xác nhận được giá
+      times_to_check: Số phiếu có giờ không khớp
+      closed_by: Người đóng ca
+      closed_at: Đóng ca lúc
+      late_sales: Số phiếu gửi trễ
+      late_total: Tiền phiếu gửi trễ (đã gồm VAT)
+      late_cash: Tiền mặt của phiếu gửi trễ
+      after_sales: Số phiếu bán sau khi đóng ca
+      after_total: Tiền phiếu bán sau khi đóng ca (đã gồm VAT)
+      after_cash: Tiền mặt của phiếu bán sau khi đóng ca
+      needs_review: Cần xem lại

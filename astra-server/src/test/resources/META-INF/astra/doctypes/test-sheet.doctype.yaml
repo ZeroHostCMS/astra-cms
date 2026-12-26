@@ -1,0 +1,19 @@
+# Test-only: a submittable document with rows, whose currency the rows share.
+name: TestSheet
+module: test
+kind: transaction
+submittable: true
+naming: { series: "SHT-.#####" }
+
+fields:
+  - { name: currency, type: CurrencyCode }
+  - { name: gift,     type: Check }                                # onSubmit adds a row when set
+  - { name: boxes,    type: Int }
+  - { name: note,     type: Data }                                 # "split": the hook copies the first row; the name of a hook method: it sets a wrong line_count
+  - { name: lines,    type: Table,    options: TestSheetLine, required: true }
+  - { name: extras,   type: Table,    options: TestSheetLine }
+  - { name: line_count, type: Int,    read-only: true }
+  - { name: total,    type: Currency, currency-field: currency, read-only: true }
+
+permissions:
+  - { role: admin, read: true, create: true, write: true, submit: true, cancel: true }

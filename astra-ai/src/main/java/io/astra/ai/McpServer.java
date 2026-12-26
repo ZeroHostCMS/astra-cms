@@ -1,6 +1,7 @@
 package io.astra.ai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.astra.doctype.privacy.PiiMasking;
 import io.astra.doctype.ledger.LedgerStore;
 import io.astra.doctype.permission.DocPermissions;
 import io.astra.doctype.permission.DocPermissions.AccessDeniedException;
@@ -24,6 +25,7 @@ import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import io.astra.spi.tenant.TenantProfile;
+import io.astra.spi.security.Caller;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
@@ -40,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -69,6 +72,7 @@ public class McpServer {
     @Inject DocPermissions permissions;
     @Inject LedgerStore ledger;
     @Inject PiiMasking pii;
+    @Inject Caller caller;
     @Inject SyncWatermark watermark;
     @Inject AppToolInvoker appTools;
     @Inject ObjectMapper json;
@@ -195,45 +199,53 @@ public class McpServer {
             m.put("module", def.module());
             m.put("kind", def.kind());
             m.put("submittable", def.submittable());
-            m.put("fields", def.fields().stream().map(f -> {
-                Map<String, Object> fm = new LinkedHashMap<>();
-                fm.put("name", f.name());
-                fm.put("type", f.type().name().toLowerCase());
-                fm.put("label", def.fieldLabel(f.name(), language));
-                if (f.required()) fm.put("required", true);
-                if (!f.options().isEmpty()) fm.put("options", f.options());
-                if (f.type() == FieldType.SELECT) {
-                    Map<String, String> labels = new LinkedHashMap<>();
-                    f.options().forEach(v -> labels.put(v, def.optionLabel(f.name(), v, language)));
-                    fm.put("optionLabels", labels);
-                }
-                if (f.translatable()) fm.put("translatable", true);
-                if (f.type() == FieldType.CURRENCY) {
-                    fm.put(f.currencyField() != null ? "currencyField" : "currency", f.currencyField() != null ? f.currencyField()
-                            : f.currency() != null ? f.currency() : profile.baseCurrency().getCurrencyCode());
-                }
-                if (f.pii()) fm.put("pii", true);
-                return fm;
-            }).toList());
+            m.put("fields", fields(def, language));
             out.add(m);
         }
         return out;
     }
 
+    /** Fields as an agent needs them to read or write a document. */
+    private List<Map<String, Object>> fields(DocTypeDefinition def, Locale language) {
+        return def.fields().stream().map(f -> {
+            Map<String, Object> fm = new LinkedHashMap<>();
+            fm.put("name", f.name());
+            fm.put("type", f.type().name().toLowerCase());
+            fm.put("label", def.fieldLabel(f.name(), language));
+            if (f.required()) fm.put("required", true);
+            if (!f.options().isEmpty()) fm.put("options", f.options());
+            if (f.type() == FieldType.SELECT) {
+                Map<String, String> labels = new LinkedHashMap<>();
+                f.options().forEach(v -> labels.put(v, def.optionLabel(f.name(), v, language)));
+                fm.put("optionLabels", labels);
+            }
+            if (f.translatable()) fm.put("translatable", true);
+            if (f.type() == FieldType.CURRENCY) {
+                fm.put(f.currencyField() != null ? "currencyField" : "currency", f.currencyField() != null ? f.currencyField()
+                        : f.currency() != null ? f.currency() : profile.baseCurrency().getCurrencyCode());
+            }
+            if (f.pii()) fm.put("pii", true);
+            if (f.type() == FieldType.TABLE) fm.put("rows", fields(doctypes.effective(f.options().getFirst()), language));   // what each row holds
+            return fm;
+        }).toList();
+    }
+
     private Object search(Map<String, Object> args) {
         String doctype = required(args, "doctype");
-        permissions.require(doctype, tenant.roles(), Action.READ);
+        Optional<String> onlyOwner = permissions.requireReadOwner(doctype, tenant.roles(), tenant.userId());
         Map<String, String> filters = new LinkedHashMap<>();
         if (args.get("filters") instanceof Map<?, ?> f) f.forEach((k, v) -> filters.put(String.valueOf(k), String.valueOf(v)));
+        if (caller.isAgent()) pii.requireNoPersonalFilter(doctype, filters.keySet());
         int limit = args.get("limit") instanceof Number n ? Math.max(1, Math.min(50, n.intValue())) : 10;
-        return store.list(doctype, filters, limit, 0).stream().map(this::doc).toList();
+        return store.page(doctype, filters, limit, 0, null, onlyOwner).docs().stream().map(this::doc).toList();
     }
 
     private Object get(Map<String, Object> args) {
         String doctype = required(args, "doctype");
-        permissions.require(doctype, tenant.roles(), Action.READ);
+        permissions.requireReadOwner(doctype, tenant.roles(), tenant.userId());
         String name = required(args, "name");
-        return store.get(doctype, name).map(this::doc)
+        // To a caller with own reads, another person's document is not found, like a name that does not exist.
+        return store.get(doctype, name).filter(d -> !permissions.hides(doctype, tenant.roles(), tenant.userId(), d)).map(this::doc)
                 .orElseThrow(() -> new InvalidArgumentException(Message.of("ai.doc.not-found", "doctype", doctype, "name", name)));
     }
 

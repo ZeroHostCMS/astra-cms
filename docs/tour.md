@@ -28,7 +28,7 @@ make demo-seed                          # demo companies and data, through the R
 open http://localhost:8080/desk/        # sign in as mai / Astra@123 (administrator)
 ```
 
-The other demo users are `tuan` (sales), `quang` (operations), `ha` (customer care), `khoa` and `thu` (accountants), `hanh` (HR) and `linh` (dispatcher), all with the same password. The commands in the sections below run scenes in the terminal; add `PAUSE=0` to run them without stopping. The code behind each mechanism is listed in [What runs today](what-runs-today.md).
+The other demo users are `tuan` (sales), `quang` (operations), `ha` (customer care), `khoa` and `thu` (accountants), `hanh` (HR), `linh` (dispatcher), `yen` (cashier) and `phuc` (store manager), all with the same password. The commands in the sections below run scenes in the terminal; add `PAUSE=0` to run them without stopping. The code behind each mechanism is listed in [What runs today](what-runs-today.md).
 
 ## Build
 
@@ -73,6 +73,18 @@ In the video, Claude Code reads a price contract, writes a WebAssembly plugin of
 make demo-express SCENES="13"
 scripts/mcp-claude.sh ha saigon-express   # connect your own Claude Code as customer care
 ```
+
+At the point of sale, an agent can backtest a promotion on past receipts and propose it as a draft, and explain a shift. Managers and accountants who connect with their own account can also ask what lies behind a gap in the stock; an agent's account cannot, because that needs recipes and stock documents.
+
+A person who approves a proposal can run `pos_promotion_backtest` on the draft with their own account to see the margins, and so whether the offer sells below cost.
+
+**Register an agent with an account of its own that has the role `release-bot` and no other**, not with the owner's token. The server cannot tell an agent with the owner's token from the owner: the MCP server has no approve tool, but the same token can approve a promotion over the REST API, and a draft it creates with `create_document` does not carry the mark of an agent. The account in the demo is `aibot`:
+
+```bash
+scripts/mcp-claude.sh aibot saigon-express
+```
+
+For the point of sale, `release-bot` reads items and their groups, price books, promotions, shifts and their reviews. It cannot open a sale, because a sale can tell who bought; the tools calculate with sales and name them. It learns revenue and by how much an offer would change the margin, but no margin and no cost. It does not read recipes, stock documents, costs, accounts, registers, stores, warehouses or the stock balances. The only documents of the point of sale it can create are drafts of promotions, and it can change, submit or cancel none.
 
 Read next: [AGENTS.md](../AGENTS.md), [plugin tiers guide](plugin-tiers.md).
 

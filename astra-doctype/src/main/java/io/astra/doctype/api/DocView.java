@@ -36,10 +36,22 @@ public class DocView {
         Locale locale = RequestLocale.locale();
         Optional<ZoneId> zone = RequestLocale.displayZone();
         boolean translate = !locale.equals(profile.defaultLocale());
-        Map<String, Object> data = new LinkedHashMap<>(d.data());
+        Map<String, Object> data = shown(def, d.data(), zone);
         data.remove(Document.TRANSLATIONS);
         for (FieldDefinition f : def.fields()) {
             if (f.translatable() && translate) d.translation(locale, f.name()).ifPresent(text -> data.put(f.name(), text));
+            if (f.type() == FieldType.TABLE && data.get(f.name()) != null) {
+                DocTypeDefinition child = doctypes.effective(f.options().getFirst());
+                data.put(f.name(), d.rows(f.name()).stream().map(row -> shown(child, row.data(), zone)).toList());
+            }
+        }
+        return data;
+    }
+
+    /** A copy of a document's or a row's fields with date-times and currency codes as a reader sees them. */
+    private Map<String, Object> shown(DocTypeDefinition def, Map<String, Object> stored, Optional<ZoneId> zone) {
+        Map<String, Object> data = new LinkedHashMap<>(stored);
+        for (FieldDefinition f : def.fields()) {
             if (f.type() == FieldType.DATETIME && data.get(f.name()) != null) {
                 // Always with an offset, so that a client may write back what it read.
                 if (zone.isEmpty()) data.put(f.name(), Datetimes.explicit(data.get(f.name())));

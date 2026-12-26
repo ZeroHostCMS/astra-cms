@@ -13,6 +13,7 @@ import io.astra.spi.doc.DocumentService;
 import io.astra.spi.doctype.DocTypeDefinition;
 import io.astra.spi.doctype.FieldDefinition;
 import io.astra.spi.doctype.FieldType;
+import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
 import io.astra.spi.tenant.TenantContext;
 import io.astra.spi.tenant.TenantProfile;
@@ -22,18 +23,23 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 
+import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -62,13 +68,15 @@ public class DocumentStore implements DocumentService {
     @Inject MaterialisedProjections materialised;
     @Inject TenantProfile profile;
     @Inject BusinessClock clock;
+    @Inject IdempotencyStore idempotency;
+    @Inject KeyTurns turns;
 
     /**
      * Lists documents, newest first. {@code filters} match declared fields by equality (the generated
      * expression is the one projected fields are indexed on) or the core {@code docstatus} column.
      */
     public List<Document> list(String doctype, Map<String, String> filters, int limit, int offset) {
-        return page(doctype, filters, limit, offset, null).docs();
+        return page(doctype, filters, limit, offset, null, Optional.empty()).docs();
     }
 
     /** One page of a list and the cursor of the page after it ({@code null} when this page is the last). */
@@ -79,12 +87,19 @@ public class DocumentStore implements DocumentService {
      * A cursor costs the same on page 1 and page 10,000: the query seeks to {@code (modified_at, name)} in the
      * index instead of reading and discarding {@code offset} rows (200 ms at offset 200,000 on 5 million rows,
      * 0.2 ms with a cursor). Ties on {@code modified_at} are broken by {@code name}, unique within a DocType.
+     *
+     * @param onlyOwner the user whose documents alone are listed, empty for everybody's
+     *                  (see {@link DocPermissions#requireReadOwner}); filters narrow it further and cannot lift it
      */
-    public Page page(String doctype, Map<String, String> filters, int limit, int offset, String after) {
+    public Page page(String doctype, Map<String, String> filters, int limit, int offset, String after, Optional<String> onlyOwner) {
         DocTypeDefinition def = overlays.effective(doctype);
         String table = DocTables.of(def);
         StringBuilder sql = new StringBuilder("SELECT * FROM " + table + " WHERE doctype = ?");
         List<Object> params = new ArrayList<>(List.of(doctype));
+        onlyOwner.ifPresent(owner -> {
+            sql.append(" AND owner = ?");
+            params.add(owner);
+        });
         boolean range = false;
         for (Map.Entry<String, String> f : filters.entrySet()) {
             range |= appendFilter(def, table, f.getKey(), f.getValue(), sql, params);
@@ -166,7 +181,7 @@ public class DocumentStore implements DocumentService {
                     MaterialisedProjections.Column c = column.get();
                     sql.append(" AND ").append(materialised.ready(c) ? c.name() : "(" + c.expression("data") + ")")
                             .append(' ').append(op).append(" ?");
-                    params.add(c.parse(value, clock::zone));
+                    params.add(c.parse(value, op, clock::zone));
                 } else if (op.equals("=") && field.type() == FieldType.DATETIME) {
                     // Stored as written with an offset; text from before that rule matches only as it was written.
                     String e = ProjectionIndexer.expression(field);
@@ -183,8 +198,10 @@ public class DocumentStore implements DocumentService {
                     sql.append(" AND (").append(e).append(" = ? OR ").append(e).append(" IS NULL OR ").append(e).append(" = '')");
                     params.add(value);
                 } else if (op.equals("=")) {
-                    sql.append(" AND ").append(ProjectionIndexer.expression(field)).append(" = ?");
-                    params.add(value);
+                    Set<String> spellings = TypedValues.filter(field, value);
+                    String equal = ProjectionIndexer.expression(field) + " = ?";
+                    sql.append(" AND (").append(String.join(" OR ", Collections.nCopies(spellings.size(), equal))).append(')');
+                    params.addAll(spellings);
                 } else {
                     throw DocValidationException.of("doctype.filter.range-unsupported", "field", fieldName);
                 }
@@ -196,6 +213,62 @@ public class DocumentStore implements DocumentService {
     @Override
     public List<Document> find(String doctype, Map<String, String> filters, int limit) {
         return list(doctype, filters, limit, 0);
+    }
+
+    /** One statement sees one snapshot, whatever is committed while it runs. */
+    @Override
+    public List<List<Document>> findTogether(List<Selection> selections) {
+        List<List<Document>> out = new ArrayList<>();
+        if (selections.isEmpty()) return out;
+        StringBuilder sql = new StringBuilder("SELECT * FROM (");
+        List<Object> params = new ArrayList<>();
+        for (Selection s : selections) {
+            DocTypeDefinition def = overlays.effective(s.doctype());
+            String table = DocTables.of(def);
+            if (!out.isEmpty()) sql.append(" UNION ALL ");
+            // Expanding the document once costs one read of a large value; asking for it field by field costs one each.
+            sql.append("(SELECT ").append(out.size()).append(" AS part, doctype, name, docstatus, owner, created_at, modified_at, version, amended_from, ")
+                    .append("(SELECT coalesce(jsonb_object_agg(f.key, f.value), '{}'::jsonb) FROM jsonb_each(data) f WHERE f.key = ANY (?)) AS data FROM ")
+                    .append(table).append(" WHERE doctype = ?");
+            params.add(readable(def, s.fields()));
+            params.add(s.doctype());
+            s.filters().forEach((key, value) -> appendFilter(def, table, key, value, sql, params));
+            sql.append(" ORDER BY modified_at DESC, name DESC LIMIT ?)");
+            params.add(s.limit());
+            out.add(new ArrayList<>());
+        }
+        sql.append(") selected ORDER BY part, modified_at DESC, name DESC");
+        return inTenantTx(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
+                for (int i = 0; i < params.size(); i++) {
+                    if (params.get(i) instanceof String[] names) ps.setArray(i + 1, conn.createArrayOf("text", names));
+                    else ps.setObject(i + 1, params.get(i));
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) out.get(rs.getInt("part")).add(read(rs));
+                }
+            }
+            return out;
+        });
+    }
+
+    /**
+     * The fields themselves and those that say which currency an amount is in: {@link Document#money} needs them, and so
+     * do the rows of a Table field whose currency is a field of the document.
+     */
+    private String[] readable(DocTypeDefinition def, List<String> fields) {
+        Set<String> names = new LinkedHashSet<>();
+        for (String name : fields) {
+            FieldDefinition field = def.field(name).orElseThrow(() -> new IllegalArgumentException(def.name() + " has no field " + name));
+            names.add(name);
+            if (field.currencyField() != null) names.add(field.currencyField());
+            if (field.type() != FieldType.TABLE) continue;
+            DocTypeDefinition child = overlays.effective(field.options().getFirst());
+            for (FieldDefinition cell : child.fields()) {
+                if (cell.currencyField() != null && child.field(cell.currencyField()).isEmpty()) names.add(cell.currencyField());
+            }
+        }
+        return names.toArray(String[]::new);
     }
 
     @Override
@@ -217,6 +290,23 @@ public class DocumentStore implements DocumentService {
     }
 
     @Override
+    public Map<String, Document> getAll(String doctype, Collection<String> names) {
+        if (names.isEmpty()) return Map.of();
+        String table = DocTables.of(overlays.effective(doctype));
+        return inTenantTx(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM " + table + " WHERE doctype = ? AND name = ANY (?)")) {
+                ps.setString(1, doctype);
+                ps.setArray(2, conn.createArrayOf("text", names.stream().distinct().toArray()));
+                try (ResultSet rs = ps.executeQuery()) {
+                    Map<String, Document> out = new java.util.HashMap<>();
+                    while (rs.next()) out.put(rs.getString("name"), read(rs));
+                    return out;
+                }
+            }
+        });
+    }
+
+    @Override
     public Document insert(String doctype, Map<String, Object> data, String owner) {
         return insert(doctype, data, owner, null);
     }
@@ -228,9 +318,94 @@ public class DocumentStore implements DocumentService {
         ContentTranslations.fillDefaults(input);
         DocumentValidator.rejectReadOnly(def, input.data());
         Datetimes.normalise(def, input.data(), clock::zone);
+        ChildRows.accept(def, input.data(), null, overlays::effective, clock::zone, profile::baseCurrency);
         Document doc = new Document(doctype, input.data()).owner(owner);
         ContentTranslations.merge(doc, input.texts());
-        return inTenantTx(conn -> persistNew(conn, def, doc));
+        return inTenantTx(conn -> persistNew(conn, def, doc, Map.of()));
+    }
+
+    /** What {@link #create} answers: the document, and whether an earlier request with the same key made it. */
+    public record Created(Document document, boolean replay) { }
+
+    /**
+     * {@link #insert(String, Map, String, String)} and, when {@code submit} is set, {@link #submit}, in one transaction:
+     * both happen or neither.
+     *
+     * <p>With a {@code key}, a repeated request returns the document that the first one made, as it is now, and runs
+     * nothing. A repeat that arrives while the first is still running waits for it, and does the work itself if the
+     * first fails; when the first takes too long, the repeat fails with {@link KeyBusyException}. A caller who may not read that document gets the same 404, naming the key, whether or not the two
+     * requests agree: that a key was used cannot be hidden, whose document it stands for and what is in it can.
+     *
+     * @param key      the client's name for this request, or null
+     * @param readable whether the caller may read a document
+     */
+    public Created create(String doctype, Map<String, Object> data, String owner, String contentLanguage, boolean submit,
+                          String key, Predicate<Document> readable) {
+        if (submit) requireSubmittableOnCreate(doctype);
+        if (key == null) return inTenantTx(conn -> new Created(insertAndSubmit(doctype, data, owner, contentLanguage, submit), false));
+        IdempotencyStore.requireValid(key);
+        byte[] hash = IdempotencyStore.hash(data, contentLanguage, submit);
+        return turns.take(doctype, key, () -> inTenantTx(conn -> {
+            // Before any hook runs: a repeat has to wait here, not after it has done the work a second time.
+            Optional<IdempotencyStore.Held> held = idempotency.claim(conn, doctype, key, hash);
+            if (held.isPresent()) {
+                Document existing = get(doctype, held.get().documentName()).filter(readable)
+                        .orElseThrow(() -> new LocalizedException(404, Message.of("doc.not-found", "doctype", doctype, "name", key)));
+                if (!MessageDigest.isEqual(hash, held.get().requestHash())) {
+                    throw new LocalizedException(409, Message.of("doc.idempotency.conflict", "doctype", doctype));
+                }
+                return new Created(existing, true);
+            }
+            Document created = insertAndSubmit(doctype, data, owner, contentLanguage, submit);
+            idempotency.complete(conn, doctype, key, created.name());
+            return new Created(created, false);
+        }));
+    }
+
+    /** Runs inside the caller's transaction, which both steps join. */
+    private Document insertAndSubmit(String doctype, Map<String, Object> data, String owner, String contentLanguage, boolean submit) {
+        Document draft = insert(doctype, data, owner, contentLanguage);
+        return submit ? submit(doctype, draft.name()).orElseThrow() : draft;
+    }
+
+    @Override
+    public void lock(String doctype, String name, LockMode mode) {
+        if (!TenantTransactions.open()) throw new IllegalStateException("lock needs an open transaction: it would be released at once");
+        DocTypeDefinition def = overlays.effective(doctype);
+        Optional<java.time.OffsetDateTime> notBefore = createdNotBefore(def, name);
+        inTenantTx(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT 1 FROM " + DocTables.of(def) + " WHERE doctype = ? AND name = ?" + (notBefore.isPresent() ? " AND created_at >= ?" : "")
+                            + (mode == LockMode.EXCLUSIVE ? " FOR UPDATE" : " FOR SHARE"))) {
+                ps.setString(1, doctype);
+                ps.setString(2, name);
+                if (notBefore.isPresent()) ps.setObject(3, notBefore.get());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) throw DocValidationException.of("doc.not-found", "doctype", doctype, "name", name);
+                }
+            }
+            return null;
+        });
+    }
+
+    /**
+     * An advisory lock, because PostgreSQL serves those in order of arrival and row locks not. It ends with the transaction,
+     * so it also works behind a pooler that hands out connections by transaction. Two documents whose keys have one hash only
+     * wait for each other, because a transaction takes a turn at one document only.
+     */
+    @Override
+    public void takeTurn(String doctype, String name, LockMode mode) {
+        if (!TenantTransactions.claimTurn(new TenantTransactions.Turn(doctype, name, mode == LockMode.EXCLUSIVE))) return;
+        inTenantTx(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement("SELECT " + (mode == LockMode.EXCLUSIVE ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")
+                    + "(hashtextextended('astra_turn/' || ? || '/' || ? || '/' || ?, 0))")) {
+                ps.setString(1, TenantContext.require());
+                ps.setString(2, doctype);
+                ps.setString(3, name);
+                ps.execute();
+            }
+            return null;
+        });
     }
 
     @Override
@@ -252,14 +427,18 @@ public class DocumentStore implements DocumentService {
             if (existing.isEmpty()) return Optional.empty();
             Document doc = existing.get();
             check.accept(doc);
+            Map<String, Object> wrong = TypedValues.wrong(def, doc.data(), overlays::effective);
             ContentTranslations.Input input = ContentTranslations.split(def, patch, contentLanguage, profile);
             DocumentValidator.rejectReadOnly(def, input.data());
             Datetimes.normalise(def, input.data(), clock::zone);
             requireDraft(doc);
+            ChildRows.accept(def, input.data(), doc, overlays::effective, clock::zone, profile::baseCurrency);
             input.data().forEach(doc::set);
             ContentTranslations.merge(doc, input.texts());
-            DocumentValidator.applyDefaultsAndValidate(def, doc, profile::baseCurrency);
+            DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency, wrong);
             hooks.beforeSave(doc);
+            ChildRows.identify(def, doc.data());
+            TypedValues.check(def, doc.data(), overlays::effective, () -> wrong);
             validateLinks(conn, def, doc);
             Document saved = write(conn, doc, doc.docstatus());
             hooks.afterSave(saved);
@@ -281,8 +460,10 @@ public class DocumentStore implements DocumentService {
             Document doc = existing.get();
             requireDraft(doc);
             requireCaller(doc, Action.SUBMIT);
+            Map<String, Object> wrong = TypedValues.wrong(def, doc.data(), overlays::effective);
             hooks.onSubmit(doc);
-            DocumentValidator.applyDefaultsAndValidate(def, doc, profile::baseCurrency);
+            ChildRows.identify(def, doc.data());
+            DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency, wrong);
             validateLinks(conn, def, doc);
             return Optional.of(write(conn, doc, 1));
         }));
@@ -301,7 +482,10 @@ public class DocumentStore implements DocumentService {
             Document doc = existing.get();
             if (doc.docstatus() != 1) throw DocValidationException.of("doc.cancel.not-submitted");
             requireCaller(doc, Action.CANCEL);
+            Map<String, Object> wrong = TypedValues.wrong(def, doc.data(), overlays::effective);
             hooks.onCancel(doc);
+            ChildRows.identify(def, doc.data());
+            TypedValues.check(def, doc.data(), overlays::effective, () -> wrong);
             return Optional.of(write(conn, doc, 2));
         }));
     }
@@ -314,13 +498,17 @@ public class DocumentStore implements DocumentService {
                 throw DocValidationException.of("doctype.field.not-system", "field", f, "doctype", doctype);
             }
         }
+        Map<String, Object> written = new LinkedHashMap<>(fields);
+        ChildRows.identify(def, written);
+        TypedValues.check(def, written, overlays::effective,
+                () -> get(doctype, name).map(d -> TypedValues.wrong(def, d.data(), overlays::effective)).orElse(Map.of()));
         String table = DocTables.of(def);
         Optional<java.time.OffsetDateTime> notBefore = createdNotBefore(def, name);
         return inTenantTx(conn -> {
             try (PreparedStatement ps = conn.prepareStatement(
                     "UPDATE " + table + " SET data = data || ?::jsonb, modified_at = now(), version = version + 1 "
                             + "WHERE doctype = ? AND name = ? AND version = ?" + (notBefore.isPresent() ? " AND created_at >= ?" : "") + " RETURNING *")) {
-                ps.setString(1, toJson(fields));
+                ps.setString(1, toJson(written));
                 ps.setString(2, doctype);
                 ps.setString(3, name);
                 ps.setInt(4, version);
@@ -352,27 +540,36 @@ public class DocumentStore implements DocumentService {
             Document cancelled = existing.get();
             if (cancelled.docstatus() != 2) throw DocValidationException.of("doc.amend.not-cancelled");
             try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT name FROM " + DocTables.of(def) + " WHERE doctype = ? AND amended_from = ?")) {
+                    "SELECT name, owner FROM " + DocTables.of(def) + " WHERE doctype = ? AND amended_from = ?")) {
                 ps.setString(1, doctype);
                 ps.setString(2, name);
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) throw DocValidationException.of("doc.amend.already", "name", name, "amendment", rs.getString(1));
+                    if (rs.next()) {
+                        // Somebody else may have amended it: the caller learns that it is done, not a name they may not read.
+                        if (hiddenFromCaller(new Document(doctype, Map.of()).owner(rs.getString(2)))) throw DocValidationException.of("doc.amend.already-done", "name", name);
+                        throw DocValidationException.of("doc.amend.already", "name", name, "amendment", rs.getString(1));
+                    }
                 }
             }
             // Read-only fields belong to the kernel and hooks; the new revision recomputes them.
             Map<String, Object> copy = new LinkedHashMap<>(cancelled.data());
             def.fields().stream().filter(FieldDefinition::readOnly).forEach(f -> copy.remove(f.name()));
+            ChildRows.forgetComputed(def, copy, overlays::effective);
             Document draft = new Document(doctype, copy).owner(owner)
                     .name(amendedName(cancelled)).amendedFrom(name);
             def.fields().stream().filter(FieldDefinition::readOnly).forEach(f -> ContentTranslations.forget(draft, f.name()));
-            return Optional.of(persistNew(conn, def, draft));
+            return Optional.of(persistNew(conn, def, draft, TypedValues.wrong(def, cancelled.data(), overlays::effective)));
         });
     }
 
-    private Document persistNew(Connection conn, DocTypeDefinition def, Document doc) throws SQLException {
+    /** @param wrong the wrong values of the document this one is a revision of, which it may keep */
+    private Document persistNew(Connection conn, DocTypeDefinition def, Document doc, Map<String, Object> wrong) throws SQLException {
+        if (def.child()) throw DocValidationException.of("doctype.child.no-documents", "doctype", def.name());
         withCurrencies(doc);
-        DocumentValidator.applyDefaultsAndValidate(def, doc, profile::baseCurrency);
+        DocumentValidator.applyDefaultsAndValidate(def, doc, overlays::effective, profile::baseCurrency, wrong);
         hooks.beforeSave(doc);
+        ChildRows.identify(def, doc.data());
+        TypedValues.check(def, doc.data(), overlays::effective, () -> wrong);
         validateLinks(conn, def, doc);
         String table = DocTables.of(def);
         boolean chosenName = doc.name() != null || def.naming().byField();   // not from a series or random
@@ -416,23 +613,27 @@ public class DocumentStore implements DocumentService {
     }
 
     /**
-     * In a month-partitioned table the unique key also holds {@code created_at}, so PostgreSQL only rejects a
-     * duplicate name within one month. A name chosen by the caller (field naming, amendment) is checked across
-     * months here, under a transaction-scoped advisory lock on the name so two concurrent creations cannot both
-     * pass. Series and random names are unique by construction and skip this.
+     * In a month-partitioned table the unique key also holds {@code created_at}, so PostgreSQL does not reject a
+     * duplicate name. A name chosen by the caller (field naming, amendment) is checked across months here, under a
+     * transaction-scoped advisory lock on the name so two concurrent creations cannot both pass. Series and random
+     * names are unique by construction and skip this.
+     *
+     * <p>The lock and the look are two statements: one statement sees the data as it was before it waited, and would
+     * miss the document whose creation it waited for.
      */
     private static void requireUniqueAcrossMonths(Connection conn, String table, Document doc) throws SQLException {
-        try (PreparedStatement ps = conn.prepareStatement(
-                "SELECT pg_advisory_xact_lock(hashtextextended(? || '/' || ? || '/' || ?, 0)), "
-                        + "EXISTS (SELECT 1 FROM " + table + " WHERE doctype = ? AND name = ?)")) {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT pg_advisory_xact_lock(hashtextextended(? || '/' || ? || '/' || ?, 0))")) {
             ps.setString(1, TenantContext.require());
             ps.setString(2, doc.doctype());
             ps.setString(3, doc.name());
-            ps.setString(4, doc.doctype());
-            ps.setString(5, doc.name());
+            ps.execute();
+        }
+        try (PreparedStatement ps = conn.prepareStatement("SELECT EXISTS (SELECT 1 FROM " + table + " WHERE doctype = ? AND name = ?)")) {
+            ps.setString(1, doc.doctype());
+            ps.setString(2, doc.name());
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
-                if (rs.getBoolean(2)) throw DocValidationException.of("doc.already-exists", "doctype", doc.doctype(), "name", doc.name());
+                if (rs.getBoolean(1)) throw DocValidationException.of("doc.already-exists", "doctype", doc.doctype(), "name", doc.name());
             }
         }
     }
@@ -465,84 +666,98 @@ public class DocumentStore implements DocumentService {
      * so for a direct request this repeats an identical decision.
      */
     private void requireCaller(Document doc, Action action) {
-        TenantRequest request = Arc.container().requestContext().isActive()
-                ? Arc.container().instance(TenantRequest.class).get() : null;
-        if (request == null || request.userId() == null) return;
-        Set<String> roles = TenantContext.require().equals(request.tenantId()) ? request.roles() : Set.of();
+        TenantRequest request = caller();
+        if (request == null) return;
+        Set<String> roles = rolesHere(request);
         if (action == Action.SUBMIT) permissions.requireSubmit(doc.doctype(), roles, request.userId(), doc);
         else permissions.require(doc.doctype(), roles, action);
     }
 
+    private boolean hiddenFromCaller(Document doc) {
+        TenantRequest request = caller();
+        return request != null && permissions.hides(doc.doctype(), rolesHere(request), request.userId(), doc);
+    }
+
+    /** The request of a signed-in user, or null. */
+    private static TenantRequest caller() {
+        TenantRequest request = Arc.container().requestContext().isActive()
+                ? Arc.container().instance(TenantRequest.class).get() : null;
+        return request == null || request.userId() == null ? null : request;
+    }
+
+    private static Set<String> rolesHere(TenantRequest request) {
+        return TenantContext.require().equals(request.tenantId()) ? request.roles() : Set.of();
+    }
+
+    /** One use of a Link: where it is, for the error, and what it must find. */
+    private record LinkUse(String field, Target target) { }
+
+    private record Target(String doctype, String name) { }
+
     /**
-     * Every non-empty Link field must name an existing document of its target DocType in this tenant.
-     * All Links of the document are checked with one statement (one round trip, however many Links).
+     * Every non-empty Link field, of the document and of its rows, must name an existing document of its target DocType
+     * in this tenant. All are checked with one statement (one round trip, however many Links), each target once.
      */
     private void validateLinks(Connection conn, DocTypeDefinition def, Document doc) throws SQLException {
-        List<FieldDefinition> links = new ArrayList<>();
-        List<String> targets = new ArrayList<>();
-        for (FieldDefinition f : def.fields()) {
-            if (f.type() != FieldType.LINK || f.options().isEmpty()) continue;
-            String target = doc.getString(f.name());
-            if (target == null || target.isBlank()) continue;
-            links.add(f);
-            targets.add(target);
+        List<LinkUse> uses = new ArrayList<>();
+        collectLinks(def, doc.data(), "", uses);
+        for (FieldDefinition table : def.tables()) {
+            DocTypeDefinition child = overlays.effective(table.options().getFirst());
+            int i = 0;
+            for (Document.Row row : doc.rows(table.name())) collectLinks(child, row.data(), ChildRows.at(table, i++), uses);
         }
-        if (links.isEmpty()) return;
+        if (uses.isEmpty()) return;
         // Targets may live in different tables (a Waybill in astra_doc_txn links an order there and a hub in
         // astra_doc): one SELECT per table, joined with UNION ALL, still one round trip.
-        Map<String, List<Integer>> byTable = new LinkedHashMap<>();
-        for (int i = 0; i < links.size(); i++) {
-            String target = links.get(i).options().getFirst();
-            String table;
+        Map<String, List<Target>> byTable = new LinkedHashMap<>();
+        Map<Target, java.time.OffsetDateTime> notBefore = new java.util.HashMap<>();
+        for (Target target : uses.stream().map(LinkUse::target).distinct().toList()) {
+            String table = DocTables.SHARED;   // an unknown target DocType has no documents: reported as not found
             try {
-                table = DocTables.of(overlays.effective(target));
-            } catch (RuntimeException unknownDocType) {
-                table = DocTables.SHARED;   // an unknown target DocType has no documents: reported as not found
-            }
-            byTable.computeIfAbsent(table, k -> new ArrayList<>()).add(i);
-        }
-        List<Optional<java.time.OffsetDateTime>> notBefore = new ArrayList<>();
-        for (int i = 0; i < links.size(); i++) {
-            Optional<java.time.OffsetDateTime> nb = Optional.empty();
-            try {
-                nb = createdNotBefore(overlays.effective(links.get(i).options().getFirst()), targets.get(i));
+                DocTypeDefinition to = overlays.effective(target.doctype());
+                table = DocTables.of(to);
+                createdNotBefore(to, target.name()).ifPresent(t -> notBefore.put(target, t));
             } catch (RuntimeException unknownDocType) {
                 // reported as not found below
             }
-            notBefore.add(nb);
+            byTable.computeIfAbsent(table, k -> new ArrayList<>()).add(target);
         }
         StringBuilder sql = new StringBuilder();
-        for (Map.Entry<String, List<Integer>> e : byTable.entrySet()) {
+        for (Map.Entry<String, List<Target>> e : byTable.entrySet()) {
             if (!sql.isEmpty()) sql.append(" UNION ALL ");
             sql.append("SELECT doctype, name FROM ").append(e.getKey()).append(" WHERE ");
             int k = 0;
-            for (int i : e.getValue()) {
+            for (Target target : e.getValue()) {
                 sql.append(k++ == 0 ? "" : " OR ").append("(doctype = ? AND name = ?")
-                        .append(notBefore.get(i).isPresent() ? " AND created_at >= ?)" : ")");
+                        .append(notBefore.containsKey(target) ? " AND created_at >= ?)" : ")");
             }
         }
-        Set<String> found = new java.util.HashSet<>();
+        Set<Target> found = new java.util.HashSet<>();
         try (PreparedStatement ps = conn.prepareStatement(sql.toString())) {
             int p = 1;
-            for (List<Integer> idx : byTable.values()) {
-                for (int i : idx) {
-                    ps.setString(p++, links.get(i).options().getFirst());
-                    ps.setString(p++, targets.get(i));
-                    if (notBefore.get(i).isPresent()) ps.setObject(p++, notBefore.get(i).get());
+            for (List<Target> targets : byTable.values()) {
+                for (Target target : targets) {
+                    ps.setString(p++, target.doctype());
+                    ps.setString(p++, target.name());
+                    if (notBefore.containsKey(target)) ps.setObject(p++, notBefore.get(target));
                 }
             }
             try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) found.add(rs.getString(1) + '\u0000' + rs.getString(2));
+                while (rs.next()) found.add(new Target(rs.getString(1), rs.getString(2)));
             }
         }
-        List<Message> errors = new ArrayList<>();
-        for (int i = 0; i < links.size(); i++) {
-            String target = links.get(i).options().getFirst();
-            if (!found.contains(target + '\u0000' + targets.get(i))) {
-                errors.add(Message.of("doc.link.not-found", "field", links.get(i).name(), "doctype", target, "target", targets.get(i)));
-            }
-        }
+        List<Message> errors = uses.stream().filter(u -> !found.contains(u.target()))
+                .map(u -> Message.of("doc.link.not-found", "field", u.field(), "doctype", u.target().doctype(), "target", u.target().name())).toList();
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
+    }
+
+    private static void collectLinks(DocTypeDefinition def, Map<String, Object> data, String at, List<LinkUse> into) {
+        for (FieldDefinition f : def.fields()) {
+            if (f.type() != FieldType.LINK || f.options().isEmpty()) continue;
+            Object target = data.get(f.name());
+            if (target == null || target.toString().isBlank()) continue;
+            into.add(new LinkUse(at + f.name(), new Target(f.options().getFirst(), target.toString())));
+        }
     }
 
     /** Fails with a validation error when the DocType has no submit lifecycle. */
@@ -550,6 +765,17 @@ public class DocumentStore implements DocumentService {
         DocTypeDefinition def = overlays.effective(doctype);
         if (!def.submittable()) throw DocValidationException.of("doctype.not-submittable", "doctype", doctype);
         return def;
+    }
+
+    /**
+     * Fails when documents of this DocType cannot be created and submitted in one transaction. A global transaction must
+     * end after the kernel's own; begun by a submit inside it, it would commit its branches before the document.
+     */
+    public void requireSubmittableOnCreate(String doctype) {
+        if (overlays.effective(doctype).child()) throw DocValidationException.of("doctype.child.no-documents", "doctype", doctype);
+        if (requireSubmittable(doctype).globalTransaction()) {
+            throw DocValidationException.of("doc.submit.global-transaction", "doctype", doctype);
+        }
     }
 
     private static void requireDraft(Document doc) {
@@ -608,7 +834,12 @@ public class DocumentStore implements DocumentService {
 
     /** Lets hooks read amounts as money: the DocType says where a field's currency comes from. */
     private Document withCurrencies(Document doc) {
-        return doc.currencies(field -> overlays.effective(doc.doctype()).currencyOf(field, doc.data(), profile::baseCurrency));
+        return doc.currencies(field -> overlays.effective(doc.doctype()).currencyOf(field, doc.data(), profile::baseCurrency))
+                .rowCurrencies((table, row, field) -> {
+                    DocTypeDefinition child = overlays.effective(overlays.effective(doc.doctype()).field(table).orElseThrow().options().getFirst());
+                    String code = child.field(field).map(FieldDefinition::currencyField).orElse(null);
+                    return child.currencyOf(field, code == null || child.field(code).isPresent() ? row : doc.data(), profile::baseCurrency);
+                });
     }
 
     private <T> T inTenantTx(TenantTransactions.SqlWork<T> work) {

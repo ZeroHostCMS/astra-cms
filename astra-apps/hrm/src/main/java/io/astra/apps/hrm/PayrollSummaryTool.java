@@ -64,8 +64,7 @@ public class PayrollSummaryTool implements McpTool {
                 for (String f : List.of("employee", "employee_name", "designation", "payment_days", "gross_pay", "total_deduction", "net_pay")) {
                     data.put(f, s.get(f));
                 }
-                data.put("status", STATUS[s.docstatus()]);
-                return Map.of("doctype", "SalarySlip", "name", s.name(), "data", data);
+                return Map.of("doctype", "SalarySlip", "name", s.name(), "status", STATUS[s.docstatus()], "data", data);
             }).toList());
         }
         return m;

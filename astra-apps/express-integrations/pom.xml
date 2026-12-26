@@ -22,6 +22,7 @@
     <module>fastship-1.2.0-bad</module>
     <module>einvoice-vn</module>
     <module>einvoice-kh</module>
+    <module>retail-einvoice-sepay</module>
   </modules>
 
   <dependencies>

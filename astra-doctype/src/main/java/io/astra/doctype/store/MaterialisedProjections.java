@@ -29,7 +29,9 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -62,21 +64,28 @@ public class MaterialisedProjections {
             return MaterialisedProjections.expression(field, type).replace(DATA, dataRef);
         }
 
+        /** A number no longer than a long, checked before rounding writes it out: 1e60000000 and 1e-60000000 are short to send. */
+        private static BigDecimal number(String raw) {
+            BigDecimal n = new BigDecimal(raw.trim());
+            if ((long) n.precision() - n.scale() > 19 || n.scale() > TypedValues.MAX_DECIMALS) throw new ArithmeticException("out of range");
+            return n;
+        }
+
         /** A filter value from a query parameter, converted to the column's type (Currency to ten-thousandths; a Datetime without
-         *  an offset is local time in {@code zone}). */
-        Object parse(String raw, Supplier<ZoneId> zone) {
+         *  an offset is local time in {@code zone}). A fraction may bound a range of whole numbers: more than 3.5 is more than 3. */
+        Object parse(String raw, String op, Supplier<ZoneId> zone) {
             try {
                 return switch (type) {
-                    case CURRENCY -> new BigDecimal(raw.trim()).movePointRight(4).setScale(0, RoundingMode.HALF_UP).longValueExact();
-                    case INT -> new BigDecimal(raw.trim()).setScale(0, RoundingMode.DOWN).longValueExact();
+                    case CURRENCY -> number(raw).movePointRight(4).setScale(0, RoundingMode.HALF_UP).longValueExact();
+                    case INT -> number(raw).setScale(0, switch (op) {
+                        case ">", "<=" -> RoundingMode.FLOOR;
+                        case ">=", "<" -> RoundingMode.CEILING;
+                        default -> RoundingMode.UNNECESSARY;
+                    }).longValueExact();
                     case FLOAT -> Double.parseDouble(raw.trim());
                     case DATE -> LocalDate.parse(raw.trim());
                     case DATETIME -> Datetimes.parse(raw, zone.get());
-                    case CHECK -> switch (raw.trim().toLowerCase()) {
-                        case "1", "true", "yes" -> true;
-                        case "0", "false", "no" -> false;
-                        default -> throw new IllegalArgumentException(raw);
-                    };
+                    case CHECK -> TypedValues.bool(raw.trim());
                     default -> throw new IllegalArgumentException(type.name());
                 };
             } catch (RuntimeException e) {
@@ -168,12 +177,14 @@ public class MaterialisedProjections {
                 st.execute("RESET lock_timeout");
                 st.execute("SELECT pg_advisory_unlock(hashtext('astra_materialised'))");
             }
+            Set<String> changed = new LinkedHashSet<>();
             for (Map<String, Column> cols : columns.values()) {
                 for (Column c : cols.values()) {
                     OnlineIndexes.ensure(conn, c.table(), indexName(c.table(), c.field(), c.type()),
-                            "(tenant_id, doctype, " + c.name() + ") WHERE " + c.name() + " IS NOT NULL");
+                            "(tenant_id, doctype, " + c.name() + ") WHERE " + c.name() + " IS NOT NULL", changed);
                 }
             }
+            OnlineIndexes.analyze(conn, changed);
             refreshReady(conn);
         } catch (SQLException e) {
             // Without the column or trigger, filters keep reading data: slower, never wrong.

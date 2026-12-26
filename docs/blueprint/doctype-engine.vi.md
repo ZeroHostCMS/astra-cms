@@ -60,6 +60,40 @@ api:
 
 Đã chạy hôm nay, ngoài ví dụ trên: kiểu trường `CurrencyCode`, các thuộc tính `translatable` (mỗi ngôn ngữ một văn bản), `currency` và `currency-field` (số tiền thuộc tiền tệ nào), và khối `translations` chứa nhãn theo ngôn ngữ. Xem [Ngôn ngữ, múi giờ và tiền tệ](../internationalisation.vi.md).
 
+Bảng con cũng đã chạy. DocType của các dòng khai `kind: child` và chỉ gồm các trường; tài liệu trỏ tới nó bằng một trường `Table`:
+
+```yaml
+name: OrderLine
+kind: child
+fields:
+  - { name: item,   type: Link,     options: Item, required: true }
+  - { name: qty,    type: Float,    required: true }
+  - { name: price,  type: Currency, currency-field: currency }   # trường của dòng, nếu không có thì của tài liệu
+  - { name: amount, type: Currency, currency-field: currency, read-only: true }
+```
+
+Mỗi lần ghi thay toàn bộ danh sách; gửi `version` đã đọc trong `If-Match` thì lần ghi bị từ chối nếu có người vừa lưu trước đó. Kernel cấp cho mỗi dòng một `row_id`; dòng gửi lại kèm mã này giữ nguyên các ô chỉ đọc. DocType con không có tài liệu, quyền hay cách đặt tên riêng, và không chứa trường `Table`, `Attach`, `projected` hay `translatable`. Hook đọc các dòng bằng `Document.rows("lines")`.
+
+Giá trị của trường `Check`, `Int` và `Float` hôm nay được kiểm tra ở mọi lần ghi, kể cả trong các dòng, trong trường do overlay thêm, và giá trị do hook hay tác vụ nền đặt:
+
+| Kiểu | Chấp nhận | Từ chối, ví dụ |
+| --- | --- | --- |
+| `Check` | `true` hoặc `false` | `"yes"`, `"true"`, `1` |
+| `Int` | Số nguyên JSON vừa 64 bit. `3.0` và `1e3` được chấp nhận và lưu thành `3` và `1000`. | `3.5`, `"3"` |
+| `Float` | Số JSON, hoặc số thập phân viết dạng văn bản như `"0.12345678901234567890"`, tối đa 14 chữ số trước dấu thập phân và 100 chữ số sau | `"abc"`, `"1,5"`, `"NaN"`, `1e14` |
+
+Trường để trống (`null` hoặc văn bản trắng) được chấp nhận, trừ khi trường là `required`. `Float` được lưu đúng như đã gửi; hãy gửi dạng văn bản khi số có nhiều chữ số hơn mức số JSON giữ được (khoảng 15). Giá trị mặc định mà chính trường đó từ chối sẽ làm server không khởi động nếu nằm trong DocType của app, và bị trả về 422 nếu nằm trong overlay. Nếu overlay đã lưu một giá trị mặc định như vậy từ trước khi có kiểm tra thì chỉ giá trị mặc định đó bị bỏ qua, kèm cảnh báo trong log: trường do overlay thêm khi đó không có giá trị mặc định, còn trường bị overlay sửa giữ giá trị mặc định của app. Phần còn lại của overlay vẫn có hiệu lực. Giá trị sai đã lưu từ trước khi có kiểm tra vẫn đọc được, và tài liệu vẫn sửa, duyệt, hủy và sửa đổi được; chỉ giá trị mới hoặc bị thay đổi mới phải đúng. Bộ lọc danh sách có giá trị sai kiểu trả về 422, nhưng với `Check` cũng nhận `yes`, `no`, `1` hoặc `0`. Bộ lọc cũng tìm được các cách viết này nếu chúng đã được lưu từ trước khi có kiểm tra: `gift=yes` tìm cả `true` lẫn giá trị cũ `"yes"`, `gift=true` chỉ tìm `true`, còn `boxes=3` tìm cả giá trị cũ `3.0`. Các giá trị sai cũ khác, chẳng hạn `"maybe"` trong trường `Check`, không tìm được bằng bộ lọc. Văn bản có ký tự U+0000 bị từ chối ở mọi trường, kể cả bên trong giá trị `JSON`, vì PostgreSQL không lưu được.
+
+Quy tắc quyền hôm nay cũng giới hạn được việc đọc trong các tài liệu của chính người dùng. `read` là `true`, `false`, `own` hoặc `tools`; server không khởi động nếu gặp giá trị khác:
+
+```yaml
+permissions:
+  - { role: cashier, read: own, create: true, write: true }   # chỉ tài liệu do người này tạo
+  - { role: manager, read: true }                             # mọi tài liệu
+```
+
+Các quy tắc cộng dồn, nên người có cả hai vai trò đọc được tất cả. Nếu chỉ có `own`, danh sách và tìm kiếm qua MCP chỉ gồm tài liệu của người đó; đọc, sửa, duyệt, hủy hoặc sửa đổi tài liệu của người khác đều trả về 404, giống hệt một tên không tồn tại. Những gì không lọc được theo chủ sở hữu cần `read: true`: bản sao, sổ cái, và các DocType mà tool MCP của app khai trong `reads()`. Với `read: tools`, vai trò không tự đọc được tài liệu nào qua REST hay MCP, nhưng tool MCP của app khai DocType đó trong `reads()` được dùng mọi tài liệu để tính toán cho vai trò này; tool chịu trách nhiệm về những gì nó trả lời. Trong `GET /api/iam/me`, `read` là false với `tools`, và là true với `own`, còn `readScope` cho biết `all`, `own` hoặc `none`. Hook và tác vụ nền không bị giới hạn. Bốn phép kiểm tra vẫn cho biết một tài liệu mà người dùng không đọc được có tồn tại: tạo tài liệu với tên đã có, tạo tài liệu với `Idempotency-Key` đã dùng, `Link` tới một tên (được nhận khi tên đó tồn tại), và sửa đổi một tài liệu mà người khác đã sửa đổi.
+
 ## 2. Chiến lược lưu trữ: zero-DDL mặc định, ledger ở nơi cần thiết
 
 Frappe tạo một bảng cho mỗi DocType và chạy DDL khi bạn thêm Custom Field. Astra không bao giờ chạy DDL cho một thay đổi form trong production, nhưng vẫn cung cấp lưu trữ cấp kế toán ở những chỗ ERP cần.
@@ -83,6 +117,31 @@ Frappe tạo một bảng cho mỗi DocType và chạy DDL khi bạn thêm Custo
 * **Link** được kiểm tra khi ghi và bảo vệ toàn vẹn tham chiếu trên cả JSONB lẫn ledger storage; `fetch-from` sao chép giá trị denormalised tại thời điểm ghi, đúng như chứng từ ERP cần.
 * **Child table** là các sub-document có thứ tự, lưu inline (JSONB) hoặc dạng projection (ledger) theo chiến lược của bản ghi cha.
 * **Naming series** an toàn trên cụm: mặc định không hở số (dòng đếm bị khoá tới khi chứng từ commit, như chứng từ tài chính cần), hoặc `gapless: false` cho chứng từ khối lượng lớn, mỗi instance lấy số từ một khối đã dự trữ, nhanh hơn khoảng 20 lần khi nhiều người ghi đồng thời.
+
+**Tạo và duyệt trong một yêu cầu, gửi lại an toàn.** Phần này đã chạy hôm nay:
+
+```bash
+curl -X POST "$BASE/api/doc/Attendance?submit=true" -H "Idempotency-Key: 0194f1c2-7a30-7c11-9d55-3f0e8a6b2c44" ...
+```
+
+`?submit=true` tạo và duyệt trong một transaction, với đúng các hook và phép kiểm tra quyền của hai yêu cầu riêng. Nếu một bước lỗi, không có gì được lưu. DocType có `transaction: global` từ chối tham số này với mã `doc.submit.global-transaction`; hãy duyệt chúng bằng yêu cầu thứ hai.
+
+`Idempotency-Key` dùng được có hoặc không có `submit=true`, chỉ khi tạo, với mọi DocType. Client chọn một khóa mới cho mỗi tài liệu và gửi lại đúng yêu cầu đó với đúng khóa đó cho tới khi nhận được câu trả lời:
+
+| Trả lời | Ý nghĩa |
+| --- | --- |
+| 201 | Yêu cầu này đã tạo tài liệu. |
+| 200 kèm `Idempotent-Replay: true` | Một yêu cầu trước đã tạo tài liệu. Body là tài liệu ở trạng thái hiện tại, kể cả khi nó đã bị hủy sau đó. Không hook nào chạy. |
+| 409 `doc.idempotency.conflict` | Khóa đã dùng cho một yêu cầu khác: khác body, khác `submit` hoặc khác `Content-Language`. Thứ tự trường và cách viết số (`5`, `5.0`) không tính. |
+| 404 `doc.not-found`, nêu tên khóa | Khóa đã dùng cho một tài liệu mà người dùng này không được đọc. |
+| 403 `permission.read` | Người không được đọc DocType thì không gửi khóa được, dù khóa đã dùng hay chưa. |
+| 503 `doc.idempotency.busy` kèm `Retry-After` | Một yêu cầu trước với khóa này vẫn đang chạy. Hãy gửi lại đúng yêu cầu đó. |
+| 503 với mã khác, kèm `Retry-After` | Một hook gặp dữ liệu đang thay đổi đúng lúc đó (`RetryLaterException`). Chưa có gì được lưu. Hãy gửi lại đúng yêu cầu đó. |
+| 422 `doc.idempotency.key-invalid`, `doc.idempotency.key-repeated` | Khóa gồm 1 đến 200 ký tự ASCII nhìn thấy được, không có khoảng trắng hay dấu phẩy, và mỗi yêu cầu chỉ có một khóa. |
+
+Yêu cầu gửi lại trong lúc yêu cầu đầu còn chạy sẽ chờ yêu cầu đó, tối đa khoảng mười giây. Yêu cầu bị lỗi không giữ khóa. Khóa thuộc về một tenant và một DocType, và bị xóa sau 90 ngày; sau đó cùng yêu cầu ấy tạo tài liệu mới, trừ khi DocType đặt tên theo một trường mà giá trị đã có.
+
+Hook không được chạy cùng lúc với một hook khác trên cùng tài liệu thì gọi `DocumentService.lock(doctype, name, SHARED | EXCLUSIVE)`; khóa này giữ tới khi transaction kết thúc. Ở nơi mà nhiều transaction giữ khóa `SHARED` nối tiếp nhau có thể bắt một khóa `EXCLUSIVE` chờ mãi, mọi bên gọi `takeTurn` trước; lượt được cấp theo đúng thứ tự yêu cầu.
 
 ## 4. Tùy biến dạng overlay, sống qua nâng cấp
 

@@ -5,12 +5,15 @@ import io.astra.spi.i18n.InvalidArgumentException;
 import io.astra.spi.i18n.Message;
 import io.astra.spi.integration.PartnerHttp;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -41,6 +44,16 @@ public class IsolatedJvmHost {
     private final List<Unloaded> unloaded = new CopyOnWriteArrayList<>();
     private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
     private final ClassLoader spiLoader = PartnerHttp.class.getClassLoader();
+    private final PartnerSettings settings;
+
+    /** A host whose plugins are given no settings. */
+    public IsolatedJvmHost() { this.settings = PartnerSettings.NONE; }
+
+    /** @param directory of the values that plugins are given for the tenant of a call; it need not exist */
+    @Inject
+    public IsolatedJvmHost(@ConfigProperty(name = "astra.partners.directory", defaultValue = "/etc/astra/partners") Path directory) {
+        this.settings = new PartnerSettings(directory);
+    }
 
     /** Loads a jar, or returns the version already loaded from the same bytes. */
     public LoadedPlugin load(byte[] jar) {
@@ -48,13 +61,29 @@ public class IsolatedJvmHost {
         if (jar.length > MAX_JAR_BYTES) throw new InvalidArgumentException(Message.of("plugin.jar.too-large", "max", MAX_JAR_BYTES));
         String sha = WasmSandbox.sha256(jar);
         return loaded.computeIfAbsent(sha, k -> {
-            Map<String, byte[]> entries = entries(jar);
-            PluginManifest manifest = PluginManifest.of(entries);
-            LoadedPlugin plugin = new LoadedPlugin(manifest, sha, new PluginClassLoader(manifest.identity(), entries, spiLoader), threads);
-            LOG.infof("plugin %s loaded (sha256 %s, %d entries, network %s)", manifest.identity(), sha.substring(0, 12),
-                    entries.size(), manifest.network());
+            LoadedPlugin plugin = define(jar, sha);
+            LOG.infof("plugin %s loaded (sha256 %s, network %s)", plugin.identity(), sha.substring(0, 12), plugin.manifest().network());
             return plugin;
         });
+    }
+
+    /**
+     * Loads a jar beside whatever is loaded from the same bytes, in a class loader of its own, to try it out: nothing else
+     * is ever given this copy. Whoever asks for it ends it with {@link #discard}.
+     */
+    public LoadedPlugin loadApart(byte[] jar) { return define(jar, WasmSandbox.sha256(jar)); }
+
+    /** Ends a copy from {@link #loadApart}. */
+    public void discard(LoadedPlugin copy) {
+        ClassLoader loader = copy.loader();
+        copy.stop();
+        unloaded.add(new Unloaded(copy.identity(), new WeakReference<>(loader)));
+    }
+
+    private LoadedPlugin define(byte[] jar, String sha) {
+        Map<String, byte[]> entries = entries(jar);
+        PluginManifest manifest = PluginManifest.of(entries);
+        return new LoadedPlugin(manifest, sha, new PluginClassLoader(manifest.identity(), entries, spiLoader), threads, settings);
     }
 
     /**

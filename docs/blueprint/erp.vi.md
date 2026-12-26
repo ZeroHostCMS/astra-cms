@@ -17,6 +17,15 @@ Astra ERP là bằng chứng cho thấy nền tảng đủ tổng quát. Nó đ�
 | `erp.crm` | Lead, Opportunity, Campaign | | |
 | `erp.assets` | Asset, Depreciation Schedule | GL qua `erp.accounts` | |
 
+**Phần đang chạy hôm nay** phục vụ [bán hàng tại quầy](../pos.vi.md) và nhỏ hơn bảng trên. Các app có tên `erp-core`, `erp-stock` và `pos`, với DocType khác bảng trên:
+
+| Đích đến | Đang chạy | Chưa có |
+| --- | --- | --- |
+| `erp.core` | `Company` (mỗi tenant một công ty), `Store`, `Warehouse`, `UoM`, `ItemGroup`, `Item`, `TaxCategory` kèm các thuế suất áp dụng sau, `Customer`, `Account`; `ExchangeRate` nằm trong kernel | Nhiều công ty trong một tenant, năm tài chính, địa chỉ và liên hệ |
+| `erp.accounts` | Sổ cái append-only, các app ghi chứng từ cân đối vào đó | Chứng từ kế toán, thanh toán và hóa đơn, chốt sổ |
+| `erp.stock` | Sổ kho append-only với giá vốn bình quân, `StockEntry`, `StockCount`, `StockReason`, `InventoryAccounts`, và `Recipe` cho món pha chế | FIFO, lô, số serial, tính lại các ngày trước |
+| Không có trong bảng | `pos`: quầy, ca, phiếu bán và phiếu trả, bảng giá, khuyến mãi, và hóa đơn điện tử qua một plugin Tier 1, mới chỉ thử với bản mô phỏng của nhà cung cấp | |
+
 Những tính năng nền tảng mà ERP cần và kernel đã có sẵn:
 
 * **Ghi sổ một Sales Invoice** chạm tới GL Entry (sổ cái), Stock Ledger Entry (sổ kho), công nợ khách hàng, và giữ hàng trong Redis. Tất cả nằm trong một phương thức `@AstraGlobalTransactional`: Postgres qua Seata AT, Redis qua TCC, tất cả hoặc không gì cả.

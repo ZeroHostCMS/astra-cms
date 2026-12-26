@@ -1,0 +1,20 @@
+name: PosInvoiceRelease
+module: pos
+kind: child
+
+# What a person decided about an invoice. Send again: they made sure that the provider has none, although a call may have made
+# one. Entered by hand: the invoice was made in the provider's portal, and nothing is sent any more.
+fields:
+  - { name: released_at, type: Datetime, required: true, label: At }
+  - { name: released_by, type: Data,     required: true, label: By }
+  - { name: decision,    type: Select,   options: [Send again, Entered by hand], required: true, label: Decision }
+  - { name: reason,      type: Text,     required: true, pii: true, label: Reason }
+
+translations:
+  vi:
+    label: Quyết định về hóa đơn
+    fields:
+      released_at: Lúc
+      released_by: Người quyết định
+      decision: { label: Quyết định, options: { Send again: Gửi lại, Entered by hand: Nhập tay } }
+      reason: Lý do

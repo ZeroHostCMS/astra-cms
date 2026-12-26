@@ -1,0 +1,15 @@
+name: MenuTarget
+module: pos
+kind: child
+
+# What a modifier group or a promotion is for: one item, or every item of one group.
+fields:
+  - { name: item,  type: Link, options: Item, label: Item }
+  - { name: group, type: Link, options: ItemGroup, label: Or item group }
+
+translations:
+  vi:
+    label: Áp dụng cho
+    fields:
+      item: Mặt hàng
+      group: Hoặc nhóm mặt hàng

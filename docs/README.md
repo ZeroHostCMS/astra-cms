@@ -19,8 +19,9 @@ Start with the [project README](../README.md). This page lists everything in `do
 | --- | --- |
 | [What runs today](what-runs-today.md) | Every demo command, and each mechanism with the code that implements it |
 | [Tour](tour.md) | The whole platform in one video and one page, with commands and limits for each chapter |
+| [Point of sale](pos.md) | For a shop owner and whoever installs it: from an empty shop to the first sale, a day at the till, the café demo, and the limits |
 | [DocType JSONB benchmark](benchmark-doctype-jsonb-the-right-way.md) | Measured limits of the storage model (Vietnamese) |
-| [Plugin tiers benchmark](benchmark.md) | Cost per tier, layered pricing, hot swap, rollout under traffic (Vietnamese) |
+| [Benchmark of the plugin tiers and the point of sale](benchmark.md) | Cost per tier, layered pricing, hot swap, rollout under traffic; sales per second into one warehouse, loading the price book, closing a shift (Vietnamese) |
 
 ## Build on it
 
@@ -29,6 +30,7 @@ Start with the [project README](../README.md). This page lists everything in `do
 | [AGENTS.md](../AGENTS.md) | Build, test and repository rules for coding agents |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Setup, tests and pull request rules |
 | [Plugin tiers guide](plugin-tiers.md) | Code map, life of a release, how to add a slot or write a plugin, known limits |
+| [Electronic invoices of receipts](retail-invoices.md) | Credentials of a shop, a trial against SePay's sandbox, receipts without an invoice, known gaps |
 | [IAM and mobile integration](iam-mobile-integration.md) | Keycloak sign-in from a Flutter app |
 | [Price rules as data](pricing-rules.md) | Drools rules that analysts edit, and the allowlist validator (Vietnamese) |
 | [Build time and run time](build-time-run-time.md) | How the three plugin tiers span build time and run time (Vietnamese) |

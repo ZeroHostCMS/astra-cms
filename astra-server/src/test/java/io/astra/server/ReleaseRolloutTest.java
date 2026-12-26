@@ -121,7 +121,7 @@ class ReleaseRolloutTest {
         assertEquals("1.0.0 on pod-a", served(LOCAL, null));
 
         // v2: canary on this pod only; a pod outside the canary keeps v1
-        String v2 = propose(fixed("1.1.0"), "");
+        String v2 = propose(fixed("1.1.0"), ",\"error_budget\":\"\"");   // an empty budget is the usual 5 %
         approve(v2);
         in().get("/api/doc/AppRelease/" + v2).then().body("data.stage", equalTo("Canary"))
                 .body("data.canary_pods", equalTo("pod-a")).body("data.target_pods", equalTo("1/2"));
@@ -145,7 +145,7 @@ class ReleaseRolloutTest {
 
         // v3 fails on Remote parcels: over its error budget on the canary pod it is rolled back, and calls go to v2 again
         String v3 = propose(jar("1.2.0-bad", "if (s.zone().equals(\"Remote\")) throw new IllegalStateException(\"no route\"); "
-                + "return new Booking(\"fastship\", \"1.2.0-bad\", 1000, s.service(), \"\");"), "");
+                + "return new Booking(\"fastship\", \"1.2.0-bad\", 1000, s.service(), \"\");"), ",\"error_budget\":\"0.050\"");   // a Float may be decimal text
         approve(v3);
         assertEquals("1.2.0-bad on pod-a", served(LOCAL, null));
         calls(6, REMOTE);

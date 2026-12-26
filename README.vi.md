@@ -130,6 +130,7 @@ Thiết kế mục tiêu theo từng phần: [docs/blueprint](docs/blueprint/REA
 | [Những gì đang chạy](docs/what-runs-today.vi.md) | Lệnh, cơ chế và vị trí của từng cơ chế trong code |
 | [Tour](docs/tour.md) | Video demo duy nhất, kèm lệnh chạy và giới hạn của từng chương (tiếng Anh) |
 | [Ngôn ngữ, múi giờ và tiền tệ](docs/internationalisation.vi.md) | Ngôn ngữ, ngày nghiệp vụ, tiền tệ theo tenant và sổ cái hai loại tiền |
+| [Bán hàng tại quầy](docs/pos.vi.md) | Dành cho chủ quán: thiết lập quán, bán hàng, đóng ca và các giới hạn |
 | [Hướng dẫn các tầng plugin](docs/plugin-tiers.md) | Điểm bắt đầu khi làm việc với các tầng plugin, đường phát hành và luật giá |
 | [Blueprint](docs/blueprint/README.vi.md) | Thiết kế mục tiêu: DocType engine, plugin, tương thích, tenancy, tuân thủ, AI |
 | [Lộ trình](docs/roadmap.vi.md) | Các phase và việc tiếp theo |
@@ -137,7 +138,7 @@ Thiết kế mục tiêu theo từng phần: [docs/blueprint](docs/blueprint/REA
 
 ## Lộ trình
 
-**Tiếp theo:** bộ test kit cho plugin để agent lặp theo, chữ ký và SBOM cho release, điều kiện quyền theo dòng, audit hash-chain, mã hoá trường, CDC streaming, và agent chạy ngay trong nền tảng với ngân sách và cổng phê duyệt. Sau đó là các app content, media và publishing tạo nên CMS đầy đủ, rồi Astra ERP trên cùng nền tảng.
+**Tiếp theo:** bộ test kit cho plugin để agent lặp theo, chữ ký và SBOM cho release, điều kiện quyền theo dòng, audit hash-chain, mã hoá trường, CDC streaming, và agent chạy ngay trong nền tảng với ngân sách và cổng phê duyệt. Sau đó là các app content, media và publishing tạo nên CMS đầy đủ, rồi phần còn lại của Astra ERP trên cùng nền tảng. Phần đầu tiên đã chạy được: [bán hàng tại quầy cho quán cà phê và quán ăn nhỏ](docs/pos.vi.md), gồm máy bán hàng vẫn bán khi mất kết nối, công thức và sổ kho, ca bán hàng được ghi vào sổ cái, và hóa đơn điện tử mới chỉ thử với bản mô phỏng của nhà cung cấp. Mua hàng, hóa đơn cho khách mua sỉ, thanh toán cho nhà cung cấp và chốt sổ thì chưa có.
 
 Danh sách phase đầy đủ nằm ở [docs/roadmap.vi.md](docs/roadmap.vi.md).
 

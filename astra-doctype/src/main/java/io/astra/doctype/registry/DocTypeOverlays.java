@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -39,6 +40,8 @@ public class DocTypeOverlays {
     @Inject TenantProfile profile;
 
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
+    /** Wrong defaults already logged: an overlay is read again every {@link #TTL_MILLIS}. */
+    private final Set<String> reported = ConcurrentHashMap.newKeySet();
 
     /** The effective DocType for the tenant in scope, or the app's definition outside a tenant scope. */
     public DocTypeDefinition effective(String doctype) {
@@ -52,7 +55,12 @@ public class DocTypeOverlays {
         Optional<Map<String, Object>> overlay = get(doctype);
         if (overlay.isPresent()) {
             try {
-                def = Overlays.apply(base, (String) overlay.get().get("yaml"), defaultLocale(doctype));
+                DocTypeDefinition changed = Overlays.apply(base, (String) overlay.get().get("yaml"), defaultLocale(doctype), e -> {
+                    // Accepted before defaults were checked: refusing the whole overlay would make its fields unknown.
+                    if (reported.add(tenant.get() + "|" + e.getMessage())) LOG.warnf("Default ignored for tenant %s: %s", tenant.get(), e.getMessage());
+                });
+                registry.checkRelations(changed, name -> registry.find(name).orElse(null));
+                def = changed;
             } catch (IllegalArgumentException e) {
                 // Stored overlays are validated on write; one that no longer fits a newer app version is skipped.
                 LOG.warnf("Overlay of %s for tenant %s ignored: %s", doctype, tenant.get(), e.getMessage());
@@ -109,7 +117,7 @@ public class DocTypeOverlays {
     public Map<String, Object> put(String doctype, String yaml, String user) {
         DocTypeDefinition base = registry.require(doctype);
         try {
-            Overlays.apply(base, yaml, defaultLocale(doctype));
+            registry.checkRelations(Overlays.apply(base, yaml, defaultLocale(doctype)), name -> registry.find(name).isPresent() ? effective(name) : null);
         } catch (IllegalArgumentException e) {
             throw new DocValidationException(Message.of(e));
         }

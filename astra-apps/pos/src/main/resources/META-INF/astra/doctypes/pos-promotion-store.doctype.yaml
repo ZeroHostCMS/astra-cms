@@ -1,0 +1,12 @@
+name: PosPromotionStore
+module: pos
+kind: child
+
+fields:
+  - { name: store, type: Link, options: Store, required: true, label: Store }
+
+translations:
+  vi:
+    label: Cửa hàng áp dụng
+    fields:
+      store: Cửa hàng

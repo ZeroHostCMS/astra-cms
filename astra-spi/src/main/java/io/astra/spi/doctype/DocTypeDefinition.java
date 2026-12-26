@@ -17,6 +17,8 @@ import java.util.function.Supplier;
  * permissions) derives from this. With {@code segregationOfDuties}, the user who created a document
  * may not submit it (SOX-style maker/checker). With {@code globalTransaction} ({@code transaction: global}),
  * submit and cancel run inside a distributed transaction that hooks can add AT and TCC branches to.
+ * A {@code kind: child} describes the rows of other DocTypes' Table fields: it has no documents, permissions, names or
+ * lifecycle of its own, and whoever may read or write the document may read or write its rows.
  * {@code translations} name the DocType, its fields and Select values in other languages. Loaded from YAML
  * contributed by apps; immutable once registered.
  */
@@ -47,6 +49,11 @@ public record DocTypeDefinition(
         }
     }
 
+    public static final String CHILD = "child";
+
+    /** Reserved field of every row, set by the kernel: it stays the same while the row is edited or moved. */
+    public static final String ROW_ID = "row_id";
+
     public DocTypeDefinition {
         if (name == null || name.isBlank()) throw new IllegalArgumentException("doctype name is required");
         kind = kind == null ? "transaction" : kind;
@@ -58,8 +65,11 @@ public record DocTypeDefinition(
                     + "(master data stays in one table so a lookup by name reads one index)");
         }
         translations = translations == null ? Map.of() : Map.copyOf(translations);
+        if (CHILD.equals(kind)) requireRowsOnly(name, submittable, naming, fields, permissions, segregationOfDuties, globalTransaction);
         for (FieldDefinition f : fields) {
             if (f.currencyField() == null) continue;
+            // A row may take its currency from the document it is in, which only the registry can check.
+            if (CHILD.equals(kind) && fields.stream().noneMatch(c -> c.name().equals(f.currencyField()))) continue;
             if (fields.stream().noneMatch(c -> c.name().equals(f.currencyField()) && c.type() == FieldType.CURRENCY_CODE)) {
                 throw new InvalidArgumentException(Message.of("doctype.field.currency-field-type", "field", f.name(), "currency_field", f.currencyField()));
             }
@@ -75,6 +85,27 @@ public record DocTypeDefinition(
                              List<FieldDefinition> fields, List<PermissionRule> permissions,
                              boolean segregationOfDuties, boolean globalTransaction) {
         this(name, module, kind, submittable, naming, fields, permissions, segregationOfDuties, globalTransaction, false, Map.of());
+    }
+
+    private static void requireRowsOnly(String name, boolean submittable, Naming naming, List<FieldDefinition> fields,
+                                        List<PermissionRule> permissions, boolean segregationOfDuties, boolean globalTransaction) {
+        if (submittable || naming.byField() || naming.bySeries() || !permissions.isEmpty() || segregationOfDuties || globalTransaction) {
+            throw new InvalidArgumentException(Message.of("doctype.child.document-attributes", "doctype", name));
+        }
+        for (FieldDefinition f : fields) {
+            if (f.name().equals(ROW_ID)) throw new InvalidArgumentException(Message.of("doctype.child.reserved", "field", f.name(), "doctype", name));
+            if (f.projected() || f.translatable() || f.type() == FieldType.TABLE || f.type() == FieldType.ATTACH) {
+                throw new InvalidArgumentException(Message.of("doctype.child.field", "field", f.name(), "doctype", name));
+            }
+        }
+    }
+
+    /** Whether this describes rows inside other documents rather than documents. */
+    public boolean child() { return CHILD.equals(kind); }
+
+    /** The Table fields: each holds rows of the child DocType in its {@code options}. */
+    public List<FieldDefinition> tables() {
+        return fields.stream().filter(f -> f.type() == FieldType.TABLE).toList();
     }
 
     /** What people call this DocType in {@code locale}; its name when nobody translated it. */

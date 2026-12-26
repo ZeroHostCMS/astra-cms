@@ -1,0 +1,39 @@
+name: PosSaleCost
+module: pos
+kind: transaction
+naming: { field: receipt_number }   # its unique name is also what keeps two receipts from having one number
+
+# What a submitted PosSale did to the stock, and what it should have done and did not. Written by the system, one for
+# each sale and return. Cashiers may not read it: it tells what goods cost and what a drink is made of.
+fields:
+  - { name: receipt_number, type: Data,   required: true, in-list: true, label: Receipt number }
+  - { name: sale,           type: Link,   options: PosSale, required: true, projected: true, label: Sale or return }
+  - { name: shift,          type: Link,   options: PosShift, required: true, in-list: true, projected: true, label: Shift }
+  # NoRecipe: all was taken but for items that are neither kept in stock nor have a recipe, so nothing is missing.
+  - { name: stock_check,    type: Select, options: [Complete, NoRecipe, Incomplete, Refused], required: true, in-list: true, projected: true, label: Stock check }
+  # The sum of the rows, so that closing a shift need not read them. Below zero when the stock lost value.
+  - { name: value,          type: Currency, label: Value that the stock gained }
+  - { name: account,        type: Link,   options: Account, label: Inventory account }   # of the shift's warehouse at that moment
+  - { name: refusal,        type: Text,   label: Why the stock ledger refused }   # then nothing was moved
+  - { name: rows,           type: Table,  options: PosSaleCostRow, label: Posted to the stock ledger }
+  - { name: gaps,           type: Table,  options: PosSaleGap, label: Not moved in stock }
+
+permissions:
+  - { role: admin,         read: true }
+  - { role: store-manager, read: true }
+  - { role: accountant,    read: true }
+  - { role: release-bot,   read: tools }  # the AI's token: a backtest tells it how the margin changes, and nothing tells it a cost or what a drink is made of
+
+translations:
+  vi:
+    label: Giá vốn phiếu
+    fields:
+      receipt_number: Số phiếu
+      sale: Phiếu bán hoặc trả
+      shift: Ca
+      stock_check: { label: Kiểm tra kho, options: { Complete: Đủ, NoRecipe: Có món không có công thức, Incomplete: Thiếu, Refused: Bị từ chối } }
+      value: Giá trị tồn kho tăng thêm
+      account: Tài khoản hàng tồn kho
+      refusal: Lý do sổ kho từ chối
+      rows: Đã ghi sổ kho
+      gaps: Chưa ghi sổ kho

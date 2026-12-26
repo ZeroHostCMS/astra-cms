@@ -1,0 +1,16 @@
+# Test-only: a submittable document that clerks may read only when they own it.
+name: TestErrand
+module: test
+kind: transaction
+submittable: true
+naming: { series: "ERR-.#####" }
+
+fields:
+  - { name: title, type: Data, required: true }
+  - { name: area,  type: Data, projected: true }
+
+permissions:
+  - { role: clerk,   read: own, create: true, write: true, submit: true, cancel: true }
+  - { role: courier, read: own }
+  - { role: auditor, read: true }
+  - { role: robot,   read: false, create: true }

@@ -1,0 +1,13 @@
+# Test-only: nobody submits a payout they created.
+name: TestPayout
+module: test
+kind: transaction
+submittable: true
+segregation-of-duties: true
+naming: { series: "PAY-.#####" }
+
+fields:
+  - { name: title, type: Data, required: true }
+
+permissions:
+  - { role: admin, read: true, create: true, write: true, submit: true, cancel: true }

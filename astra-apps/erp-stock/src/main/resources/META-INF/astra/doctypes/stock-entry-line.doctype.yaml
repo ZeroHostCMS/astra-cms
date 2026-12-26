@@ -1,0 +1,24 @@
+name: StockEntryLine
+module: stock
+kind: child
+
+fields:
+  - { name: item,      type: Link,     options: Item, required: true, label: Item }
+  - { name: qty,       type: Float,    required: true, label: Quantity }
+  - { name: unit,      type: Link,     options: UoM, required: true, label: Unit }   # any unit the item lists
+  # For one of the unit above, taken into stock exactly as entered, with or without VAT. A supplier's price may have
+  # fractions that the currency has not, so this is no Currency field; the line is rounded, not the price.
+  - { name: unit_cost, type: Float,    label: Cost per unit as it goes into stock (receipt) }
+  - { name: stock_qty, type: Float,    read-only: true, label: Quantity in stock units }
+  - { name: value,     type: Currency, read-only: true, label: Value posted }
+
+translations:
+  vi:
+    label: Dòng nhập xuất kho
+    fields:
+      item: Mặt hàng
+      qty: Số lượng
+      unit: Đơn vị
+      unit_cost: Đơn giá nhập kho
+      stock_qty: Số lượng theo đơn vị tồn kho
+      value: Giá trị đã ghi sổ

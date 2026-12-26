@@ -1,0 +1,27 @@
+name: Store
+module: erp
+kind: master
+naming: { field: code }
+
+fields:
+  - { name: code,              type: Data,  required: true, in-list: true, label: Store code }
+  - { name: title,             type: Data,  required: true, in-list: true, label: Store name }
+  - { name: address,           type: Text,  required: true, label: Address }
+  - { name: default_warehouse, type: Link,  options: Warehouse, in-list: true, projected: true, label: Default warehouse }   # its own, or one that no store owns
+  - { name: active,            type: Check, default: true, in-list: true, projected: true, label: Active }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: store-manager, read: true, create: true, write: true }
+  - { role: accountant,    read: true }
+  - { role: cashier,       read: true }
+
+translations:
+  vi:
+    label: Cửa hàng
+    fields:
+      code: Mã cửa hàng
+      title: Tên cửa hàng
+      address: Địa chỉ
+      default_warehouse: Kho mặc định
+      active: Đang hoạt động

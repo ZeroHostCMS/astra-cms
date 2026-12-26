@@ -1,0 +1,33 @@
+name: PosSaleLine
+module: pos
+kind: child
+
+fields:
+  - { name: item,          type: Link,     options: Item, required: true, label: Item }
+  - { name: quantity,      type: Int,      required: true, label: Quantity }
+  - { name: options,       type: Data,     label: Chosen options }            # as in the price book, separated by commas: SIZE:L,SUGAR:HALF
+  - { name: unit_price,    type: Currency, label: Unit price with options }
+  - { name: discount,      type: Currency, label: Discount on the line }
+  - { name: net,           type: Currency, label: Amount }                    # unit price times quantity, less the discount
+  - { name: promotion,     type: Data,     label: Promotion }                 # no Link: a sale is kept whatever became of the promotion
+  - { name: tax_rate,      type: Float,    label: VAT (%) }                   # empty when no VAT is shown
+  - { name: tax,           type: Currency, label: VAT in the amount }
+  # For a return only. Its other cells are filled in from the line it gives back.
+  - { name: original_line, type: Data,     label: Line returned }             # the row_id of the original's line
+  - { name: restock,       type: Check,    label: Back into stock }           # empty: yes for goods kept in stock, no for made drinks
+
+translations:
+  vi:
+    label: Dòng phiếu
+    fields:
+      item: Mặt hàng
+      quantity: Số lượng
+      options: Tùy chọn
+      unit_price: Đơn giá gồm tùy chọn
+      discount: Giảm giá của dòng
+      net: Thành tiền
+      promotion: Khuyến mãi
+      tax_rate: VAT (%)
+      tax: VAT trong thành tiền
+      original_line: Dòng bị trả
+      restock: Nhập lại kho

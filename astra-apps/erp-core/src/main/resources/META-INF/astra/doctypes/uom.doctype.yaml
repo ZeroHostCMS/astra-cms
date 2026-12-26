@@ -1,0 +1,24 @@
+name: UoM
+module: erp
+kind: master
+naming: { field: code }
+
+fields:
+  - { name: code,            type: Data,  required: true, in-list: true, label: Unit code }
+  - { name: title,           type: Data,  required: true, in-list: true, translatable: true, label: Unit name }
+  - { name: allow_fractions, type: Check, default: false, in-list: true, label: Allows fractions }   # 0.35 kg, but never 0.35 bottles
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: store-manager, read: true, create: true, write: true }
+  - { role: accountant,    read: true }
+  - { role: cashier,       read: true }
+  - { role: release-bot,   read: true }   # the AI's token: reads the menu, writes nothing
+
+translations:
+  vi:
+    label: Đơn vị tính
+    fields:
+      code: Mã đơn vị
+      title: Tên đơn vị
+      allow_fractions: Cho phép số lẻ

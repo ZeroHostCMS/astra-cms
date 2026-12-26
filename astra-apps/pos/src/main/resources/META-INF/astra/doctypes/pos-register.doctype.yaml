@@ -1,0 +1,36 @@
+name: PosRegister
+module: pos
+kind: master
+naming: { field: receipt_prefix }   # the prefix is the register's name, so no two registers can number receipts alike
+
+# One till. It is bound to one device, which counts its receipts; a shift copies what it needs from here when it opens.
+fields:
+  - { name: receipt_prefix, type: Data,  required: true, in-list: true, label: Receipt prefix }   # K1 in the receipt number K1-261231-0042
+  - { name: title,          type: Data,  required: true, in-list: true, label: Register name }
+  - { name: store,          type: Link,  options: Store, required: true, in-list: true, projected: true, label: Store }
+  - { name: warehouse,      type: Link,  options: Warehouse, required: true, in-list: true, label: Sells from warehouse }   # the store's own, or one that no store owns
+  - { name: takes_cash,     type: Check, default: true, label: Takes cash }
+  - { name: takes_vietqr,   type: Check, default: false, label: Takes VietQR }
+  # What the till calls itself, sent when it is set up. It keeps two devices from counting for one register. Whoever knows it
+  # can open a shift here, so only its fingerprint is stored: sha256: and the SHA-256 of what was sent, in lower case.
+  - { name: device,         type: Data,  in-list: true, label: Bound device (fingerprint) }
+  - { name: active,         type: Check, default: true, in-list: true, projected: true, label: Active }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true }
+  - { role: store-manager, read: true, create: true, write: true }
+  - { role: accountant,    read: true }
+  - { role: cashier,       read: true }
+
+translations:
+  vi:
+    label: Quầy thu ngân
+    fields:
+      receipt_prefix: Tiền tố số phiếu
+      title: Tên quầy
+      store: Cửa hàng
+      warehouse: Kho xuất bán
+      takes_cash: Nhận tiền mặt
+      takes_vietqr: Nhận VietQR
+      device: Thiết bị đã gắn
+      active: Đang dùng

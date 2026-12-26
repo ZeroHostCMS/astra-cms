@@ -36,8 +36,8 @@ Every demo command is listed in [docs/what-runs-today.md](docs/what-runs-today.m
 | `astra-doctype` | DocType registry, JSONB store, generated REST, lifecycle, ledger |
 | `astra-plugin-host` | Tier 1 host (`jvm`), Tier 2 sandbox (`WasmSandbox`), release and rollout control plane (`rollout`) |
 | `astra-ai`, `astra-iam`, `astra-tx-seata` | MCP server, identity and SCIM, distributed transactions |
-| `astra-apps/*` | Business apps on `astra-spi` only; `express` is the reference app for the plugin tiers |
-| `astra-apps/express-integrations` | Sample Tier 1 plugin jars (separate Maven build, not in the reactor) |
+| `astra-apps/*` | Business apps on `astra-spi` only; `express` is the reference app for the plugin tiers; `erp-core`, `erp-stock` and `pos` make up the point of sale, whose till is plain JavaScript in `pos` |
+| `astra-apps/express-integrations` | Sample Tier 1 plugins and the invoice plugin of the point of sale, built with everything else as plain jars. The server does not contain them: `scripts/build-plugins.sh` collects the jars that the demo uploads |
 | `astra-server` | The Quarkus application that assembles everything; integration tests live here |
 
 Working on the plugin tiers, the release path or price rules: read [docs/plugin-tiers.md](docs/plugin-tiers.md) first.
@@ -51,7 +51,11 @@ It has the code map, the life of a release, how to add a slot or write a plugin,
 | Tier 1 host | `./mvnw -pl astra-plugin-host -am test` (no Docker needed) |
 | Release, rollout, pins | `./mvnw -pl astra-server -am test -Dtest=ReleaseRolloutTest` |
 | Price rules | `./mvnw -pl astra-kernel test` and `-Dtest=StandardTariffRulesTest` in `astra-server` |
-| Sample plugins or `astra-spi` | `./mvnw -pl astra-spi install -DskipTests && ./mvnw -f astra-apps/express-integrations/pom.xml test` |
+| The POS till (`astra-apps/pos/src/main/resources/META-INF/resources/pos`) | `make test-js` (Node 22.7 or newer, no Docker needed). A change to the POS price rules changes Java, JavaScript and the shared cases together, so also run `./mvnw -pl astra-apps/pos -am test` |
+| The POS till with its screen, a real server and a real Keycloak | `scripts/till-browser-test.sh`. Needs Docker and `playwright-core`, which is no dependency of the build; the head of the script says how to get it. It uses containers and ports of its own |
+| The screens of the POS till alone | `scripts/till-screen-test.sh`, or with a word to run only the flows that have it in their name. Needs `playwright-core` like the script above, but no Docker and no server. Run it for every change to a screen: `make test-js` never opens a page |
+| Sample plugins or `astra-spi` | `./mvnw -pl astra-apps/express-integrations -am -amd test` (no Docker needed); for one plugin `./mvnw -pl astra-apps/express-integrations/fastship-1.1.0 -am test` |
+| Scripts that change a k3d cluster (`k3d-up.sh`, `demo-reset.sh`, `keycloak-sync-realm.sh` and others that use `scripts/lib/k3d-context.sh`) | `scripts/k3d-context-test.sh`. A few seconds, with stand-ins for `k3d`, `kubectl` and Docker: no cluster is touched. It checks that a second stack and the usual one are never mistaken for each other |
 | Performance of the core | `scripts/bench/plugin-tiers/run-jvm.sh`, and on k3d `run-cluster.sh`; compare with [docs/benchmark.md](docs/benchmark.md) |
 
 ## Review checklist for core changes

@@ -96,7 +96,7 @@ public class RolloutJob {
     private void judge(String tenant, Document r, List<String> pods) {
         long calls = number(r.get("calls"));
         long errors = number(r.get("errors"));
-        double budget = r.get("error_budget") == null ? 0.05 : ((Number) r.get("error_budget")).doubleValue();
+        double budget = blank(r.get("error_budget")) ? 0.05 : Double.parseDouble(r.getString("error_budget"));   // may be decimal text
         long promoteAfter = Math.max(1, number(r.get("promote_after")));
         List<String> canaryPods = new ArrayList<>(Arrays.stream(String.valueOf(r.getString("canary_pods")).split(","))
                 .map(String::trim).filter(s -> !s.isEmpty() && !"null".equals(s)).toList());
@@ -160,6 +160,8 @@ public class RolloutJob {
     }
 
     private static long number(Object v) {
-        return v instanceof Number n ? n.longValue() : v == null ? 0 : Long.parseLong(v.toString());
+        return v instanceof Number n ? n.longValue() : blank(v) ? 0 : Long.parseLong(v.toString());
     }
+
+    private static boolean blank(Object v) { return v == null || v.toString().isBlank(); }
 }

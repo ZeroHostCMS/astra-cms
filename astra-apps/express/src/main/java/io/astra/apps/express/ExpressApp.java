@@ -8,6 +8,7 @@ import java.util.List;
 /**
  * Astra Express: a courier demo (docs/use-case-01.md) that spans three modules of one business —
  * orders (oms), waybills and scans (ops), customer care (care), billing and COD (bms) — through the public SPI only.
+ * Its Customer and Account DocTypes come from the ERP core app.
  */
 @ApplicationScoped
 public class ExpressApp implements AstraApp {
@@ -21,11 +22,9 @@ public class ExpressApp implements AstraApp {
     @Override
     public List<String> doctypeResources() {
         return List.of(
-                "META-INF/astra/doctypes/customer.doctype.yaml",
                 "META-INF/astra/doctypes/customer-order.doctype.yaml",
                 "META-INF/astra/doctypes/waybill.doctype.yaml",
                 "META-INF/astra/doctypes/support-ticket.doctype.yaml",
-                "META-INF/astra/doctypes/account.doctype.yaml",
                 "META-INF/astra/doctypes/cod-remittance.doctype.yaml",
                 "META-INF/astra/doctypes/pricing-rule.doctype.yaml",
                 "META-INF/astra/doctypes/pricing-ruleset.doctype.yaml",

@@ -173,10 +173,14 @@ function currencyCode(field, data) {
 function display(field, value, data) {
   if (value === null || value === undefined || value === '') return '';
   switch (field.type) {
-    case 'CURRENCY': return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: currencyCode(field, data) }).format(Number(value));
+    case 'CURRENCY':
+      try {
+        return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: currencyCode(field, data) }).format(Number(value));
+      } catch { return String(value); }   // a draft may name a currency that does not exist
     case 'DATETIME': return new Date(value).toLocaleString();
     case 'CHECK': return value ? '✓' : '';
     case 'JSON': return Array.isArray(value) ? value.length + ' item(s)' : JSON.stringify(value);
+    case 'TABLE': return value.length + ' row(s)';
     case 'ATTACH': return Math.floor(String(value).length * 3 / 4) + ' bytes';
     default: return String(value);
   }
@@ -295,26 +299,27 @@ function renderRoles() {
   if (banner) banner.textContent = state.tenant + ' · ' + (state.me.username || '') + ' (' + roles.join(', ') + ')';
 }
 
-/** Effective permissions of the signed-in user on one DocType in the current tenant. */
+/** Effective permissions of the signed-in user on one DocType in the current tenant; readScope 'own' reads only their own documents. */
 function can(doctype) {
   const t = state.me && state.me.tenants.find((x) => x.tenant === state.tenant);
-  return (t && t.permissions[doctype]) || { read: false, create: false, write: 'none', submit: false, cancel: false };
+  return (t && t.permissions[doctype]) || { read: false, readScope: 'none', create: false, write: 'none', submit: false, cancel: false };
 }
 
 function renderSidebar() {
   const rank = (m) => (MODULE_ORDER.includes(m) ? MODULE_ORDER.indexOf(m) : MODULE_ORDER.length);
-  const modules = [...new Set(state.doctypes.map((d) => d.module))].sort((a, b) => rank(a) - rank(b));
+  const pages = state.doctypes.filter((d) => d.kind !== 'child');   // rows are edited inside their document
+  const modules = [...new Set(pages.map((d) => d.module))].sort((a, b) => rank(a) - rank(b));
   const nav = document.getElementById('sidebar');
   nav.replaceChildren(...[
     h('a', { href: '#/', 'data-route': '' }, 'Overview'),
     ...modules.flatMap((m) => [
       h('h4', null, MODULE_LABEL[m] || m),
-      ...state.doctypes.filter((d) => d.module === m)
+      ...pages.filter((d) => d.module === m)
         .map((d) => h('a', { href: '#/list/' + enc(d.name), 'data-route': d.name }, label(d.name))),
-      m === 'stms' && can('DispatchPlan').read ? h('a', { href: '#/dispatch', 'data-route': 'dispatch' }, 'Điều phối (Copilot)') : null,
+      m === 'stms' && can('DispatchPlan').readScope === 'all' ? h('a', { href: '#/dispatch', 'data-route': 'dispatch' }, 'Điều phối (Copilot)') : null,
     ]),
     h('h4', null, 'Platform'),
-    can('Account').read ? h('a', { href: '#/ledger', 'data-route': 'ledger' }, 'General ledger') : null,
+    can('Account').readScope === 'all' ? h('a', { href: '#/ledger', 'data-route': 'ledger' }, 'General ledger') : null,
     h('a', { href: '#/sync', 'data-route': 'sync' }, 'Replication (CDC)'),
     h('a', { href: '#/apps', 'data-route': 'apps' }, 'Installed apps'),
     h('a', { href: '#/meta', 'data-route': 'meta' }, 'DocType metadata')].filter(Boolean));
@@ -354,7 +359,7 @@ async function overview() {
       h('h1', null, 'Overview'),
       h('div', { class: 'sub' }, 'Tenant ', h('code', null, state.tenant), ' · ', state.doctypes.length, ' DocTypes from installed apps'))),
     cards);
-  for (const d of state.doctypes) {
+  for (const d of state.doctypes.filter((x) => x.kind !== 'child')) {
     const res = await api('GET', '/api/doc/' + enc(d.name) + '?limit=200');
     const count = res.ok ? (res.data.length >= 200 ? '200+' : res.data.length) : '—';
     cards.append(h('a', { class: 'card', href: '#/list/' + enc(d.name) },
@@ -452,7 +457,7 @@ async function formView(doctype, name) {
 
 /** Appends the voucher's ledger lines under a form, when the user may read the ledger and there are any. */
 async function ledgerCard(voucherNo) {
-  if (!voucherNo || !can('Account').read) return;
+  if (!voucherNo || can('Account').readScope !== 'all') return;
   const res = await api('GET', '/api/ledger/entries?voucher_no=' + enc(voucherNo));
   if (!res.ok || !res.data.length) return;
   main().append(h('div', { class: 'card' }, h('h3', null, 'Ledger entries ', h('span', { class: 'badge accent' }, 'append-only')),
@@ -507,10 +512,19 @@ async function ledgerView(q) {
 
 async function loadLinkOptions(def) {
   const out = {};
-  for (const f of def.fields.filter((x) => x.type === 'LINK' && !x.readOnly && x.options.length)) {
-    const res = await api('GET', '/api/doc/' + enc(f.options[0]) + '?limit=200');
-    out[f.name] = res.ok ? res.data.map((d) => d.name) : [];
-  }
+  const targets = {};
+  const load = async (fields, prefix) => {
+    for (const f of fields.filter((x) => x.type === 'LINK' && !x.readOnly && x.options.length)) {
+      const target = f.options[0];
+      if (!targets[target]) {
+        const res = await api('GET', '/api/doc/' + enc(target) + '?limit=200');
+        targets[target] = res.ok ? res.data.map((d) => d.name) : [];
+      }
+      out[prefix + f.name] = targets[target];
+    }
+  };
+  await load(def.fields, '');
+  for (const f of def.fields.filter((x) => x.type === 'TABLE' && !x.readOnly)) await load(rowFields(f), f.name + '.');
   return out;
 }
 
@@ -527,9 +541,11 @@ function drawForm(def, doc, linkOptions, errors, notice, draft) {
     const tag = f.readOnly ? h('span', { class: 'tag' }, 'set by hook') : f.projected ? h('span', { class: 'tag' }, '⚡ projected') : null;
     const head = h('span', null, fieldLabel(f), f.required ? h('span', { class: 'req' }, '*') : null, tag, overlayTag(def.name, f.name),
       f.pii ? h('span', { class: 'tag pii', title: 'Personal data: masked for AI agents (MCP)' }, 'PII') : null);
-    const { node, read } = control(f, value, locked, linkOptions[f.name], doc.data);
+    const { node, read } = f.type === 'TABLE'
+      ? tableControl(f, value, locked, linkOptions, doc.data, doc.name ? doc.data[f.name] : null)
+      : control(f, value, locked, linkOptions[f.name], doc.data);
     if (read) inputs[f.name] = read;
-    const wide = ['TEXT', 'JSON'].includes(f.type);
+    const wide = ['TEXT', 'JSON', 'TABLE'].includes(f.type);
     let extra = null;
     if (f.type === 'LINK' && value) extra = h('a', { class: 'small', href: '#/form/' + enc(f.options[0]) + '/' + enc(value) }, 'Open ' + value + ' →');
     grid.append(h('div', { class: 'field' + (wide ? ' wide' : '') }, head, node, extra));
@@ -634,6 +650,78 @@ async function syncView() {
         : h('p', { class: 'muted' }, wb.ok ? 'No rows yet.' : 'No read access.')));
 }
 
+/** The fields of a Table field's rows: those of its child DocType, with the tenant's overlay applied. */
+function rowFields(f) {
+  const child = state.doctypes.find((d) => d.name === f.options[0]);
+  return child ? child.fields : [];
+}
+
+/** What a save sends for a row: its identifier and the cells people write. Read-only cells stay with the kernel. */
+function writableRow(fields, row) {
+  const out = row.row_id ? { row_id: row.row_id } : {};
+  for (const f of fields) {
+    const v = f.type === 'CHECK' ? row[f.name] ?? false : row[f.name];
+    if (!f.readOnly && v !== null && v !== undefined && v !== '') out[f.name] = v;
+  }
+  return out;
+}
+
+/** An editable grid of rows. A save replaces the whole list, so rows are sent only when one of them changed. */
+function tableControl(f, value, locked, linkOptions, data, stored) {
+  const fields = rowFields(f);
+  const before = JSON.stringify((stored || []).map((r) => writableRow(fields, r)));
+  const byId = Object.fromEntries((stored || []).map((r) => [r.row_id, r]));
+  let rows = [];
+  const body = h('tbody');
+  const empty = h('p', { class: 'muted small' }, 'No rows yet.');
+  const count = () => { empty.hidden = rows.length > 0; };
+
+  function add(cells, fresh) {
+    const row = { ...cells };
+    // After a rejected save only computed cells come from the stored row: a cell the user emptied stays empty.
+    for (const c of fields) if (c.readOnly && row.row_id) row[c.name] = byId[row.row_id]?.[c.name];
+    const reads = {};
+    const line = h('tr', { style: 'cursor:default' });
+    for (const c of fields) {
+      const start = row[c.name] ?? (fresh && c.defaultValue !== null ? c.defaultValue : undefined);
+      const cell = control({ ...c, inputId: f.name + '-' + c.name }, start, locked || c.readOnly, linkOptions[f.name + '.' + c.name], { ...data, ...row });
+      const input = cell.node.matches('input, select, textarea') ? cell.node : cell.node.querySelector('input');
+      if (input) input.setAttribute('aria-label', fieldLabel(c));
+      if (cell.read) reads[c.name] = cell.read;
+      line.append(h('td', null, cell.node));
+    }
+    const entry = { row, reads };
+    if (!locked) {
+      line.append(h('td', null, h('button', { class: 'btn ghost', type: 'button', 'aria-label': 'Remove row', onclick: () => {
+        rows = rows.filter((r) => r !== entry);
+        line.remove();
+        count();
+      } }, '×')));
+    }
+    rows.push(entry);
+    body.append(line);
+    count();
+  }
+
+  (value || []).forEach((r) => add(r, false));
+  count();
+  const node = h('div', null,
+    h('div', { class: 'table-wrap row-grid' }, h('table', null,
+      h('thead', null, h('tr', null,
+        fields.map((c) => h('th', null, fieldLabel(c), c.required ? h('span', { class: 'req' }, '*') : null)), locked ? null : h('th'))),
+      body)),
+    empty,
+    locked ? null : h('button', { class: 'btn ghost', type: 'button', onclick: () => add({}, true) }, 'Add row'));
+  if (f.readOnly) return { node };
+  const read = () => rows.map(({ row, reads }) => {
+    const now = { ...row };
+    for (const [name, get] of Object.entries(reads)) now[name] = get();
+    return writableRow(fields, now);
+  });
+  read.changed = (now) => JSON.stringify(now) !== before;
+  return { node, read };
+}
+
 function control(f, value, locked, linkOptions, data) {
   const v = value === null || value === undefined ? '' : value;
   if (f.type === 'JSON' && f.readOnly) {
@@ -649,7 +737,9 @@ function control(f, value, locked, linkOptions, data) {
     case 'SELECT':
       input = h('select', { disabled: locked },
         f.required ? null : h('option', { value: '' }, ''),
-        f.options.map((o) => h('option', { selected: String(v) === o }, o)));
+        // A stored value that is no longer an option stays visible: an unrelated save must not replace it silently.
+        (v === '' || f.options.includes(String(v)) ? f.options : [String(v), ...f.options])
+          .map((o) => h('option', { selected: String(v) === o }, o)));
       break;
     case 'TEXT':
       input = h('textarea', { disabled: locked });
@@ -672,7 +762,7 @@ function control(f, value, locked, linkOptions, data) {
       input = h('input', { disabled: true, value: v ? new Date(v).toLocaleString() : '' });
       break;
     case 'LINK': {
-      const listId = 'opts-' + f.name;
+      const listId = 'opts-' + (f.inputId || f.name);
       input = h('input', { list: listId, disabled: locked, value: v, placeholder: f.options[0] + ' name', spellcheck: 'false' });
       input = h('div', null, input, h('datalist', { id: listId }, (linkOptions || []).map((o) => h('option', { value: o }))));
       break;
@@ -683,7 +773,15 @@ function control(f, value, locked, linkOptions, data) {
   if (f.type === 'CURRENCY' && locked && v !== '') input = h('input', { disabled: true, value: display(f, v, data) });
   if (f.readOnly || f.type === 'DATETIME') return { node: input };   // shown in local words, which are not to be written back
   const el = input.tagName === 'DIV' ? input.querySelector('input') : input;
-  return { node: input, read: () => readValue(f, el) };
+  // An input cannot show every value a document may hold: a number input blanks text such as "+2" or "abc", a checkbox
+  // shows "no" as ticked. So what nobody touched is read back as it was given, not as it is shown. Whoever did touch it
+  // and left it blank or ticked means just that.
+  const shown = () => (f.type === 'CHECK' ? el.checked : el.value);
+  const filled = shown();
+  let touched = false;
+  el.addEventListener('input', () => { touched = true; });
+  const meant = () => touched && (f.type === 'CHECK' || filled === '');
+  return { node: input, read: () => (v !== '' && shown() === filled && !meant() ? value : readValue(f, el)) };
 }
 
 /** A file picker whose value is the file's base64 content, as the kernel stores Attach fields. */
@@ -713,15 +811,22 @@ function readValue(f, el) {
   return raw;
 }
 
+/** Stops a second click while a request is on its way; the form is drawn again when the answer comes. */
+function holdActions() {
+  main().querySelectorAll('.actions button').forEach((b) => { b.disabled = true; });
+}
+
 async function save(def, doc, inputs, linkOptions) {
+  holdActions();
   const body = {};
   for (const [name, read] of Object.entries(inputs)) {
     const value = read();
     const before = doc.data[name] === undefined ? null : doc.data[name];
-    if (doc.name ? JSON.stringify(value) !== JSON.stringify(before) : value !== null) body[name] = value;
+    if (read.changed ? read.changed(value) : doc.name ? JSON.stringify(value) !== JSON.stringify(before) : value !== null) body[name] = value;
   }
   const res = doc.name
-    ? await api('PUT', '/api/doc/' + enc(def.name) + '/' + enc(doc.name), body, doc.language ? { 'Content-Language': doc.language } : {}) // texts go back as the language they were read in
+    ? await api('PUT', '/api/doc/' + enc(def.name) + '/' + enc(doc.name), body,
+      { 'If-Match': String(doc.version), ...(doc.language ? { 'Content-Language': doc.language } : {}) }) // texts go back as the language they were read in
     : await api('POST', '/api/doc/' + enc(def.name), body, state.language ? { 'Content-Language': state.language } : {}); // the language this user is answered in
   if (!res.ok) {
     drawForm(def, doc, linkOptions, rejection(res), null, body);
@@ -734,6 +839,7 @@ async function save(def, doc, inputs, linkOptions) {
 }
 
 async function lifecycle(def, doc, action, linkOptions) {
+  holdActions();
   const res = await api('POST', '/api/doc/' + enc(def.name) + '/' + enc(doc.name) + '/' + action);
   if (!res.ok) {
     drawForm(def, doc, linkOptions, rejection(res), null);

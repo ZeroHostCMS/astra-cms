@@ -1,0 +1,33 @@
+name: PosSaleGap
+module: pos
+kind: child
+
+# Something that should have moved in stock and did not. Item and unit are no Links, because one that does not exist is a
+# reason to be here.
+fields:
+  - { name: line,     type: Data,   required: true, label: Line of the sale }   # its row_id
+  - { name: item,     type: Data,   required: true, label: Item }
+  - { name: reason,   type: Select, options: [UnknownItem, NoRecipe, NoRecipeForSize, NotStocked, UnknownUnit, OutOfRange, OptionsUnknown, TooManyRows, Refused], required: true, label: Reason }
+  - { name: quantity, type: Float,  label: Quantity }                            # when it is known
+  - { name: unit,     type: Data,   label: Unit }
+
+translations:
+  vi:
+    label: Phần chưa ghi sổ kho
+    fields:
+      line: Dòng phiếu
+      item: Mặt hàng
+      reason:
+        label: Lý do
+        options:
+          UnknownItem: Không có mặt hàng này
+          NoRecipe: Chưa có công thức
+          NoRecipeForSize: Chưa có công thức cho cỡ này
+          NotStocked: Không theo dõi tồn kho
+          UnknownUnit: Mặt hàng chưa khai báo đơn vị
+          OutOfRange: Số lượng quá nhỏ hoặc quá lớn
+          OptionsUnknown: Không rõ tác động của tùy chọn
+          TooManyRows: Phiếu có quá nhiều nguyên liệu
+          Refused: Sổ kho từ chối
+      quantity: Số lượng
+      unit: Đơn vị

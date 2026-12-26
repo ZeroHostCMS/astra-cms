@@ -30,16 +30,21 @@ public final class Datetimes {
     /** Rewrites the Datetime fields a caller wrote to ISO-8601 with an offset; refuses what is not a date-time. */
     static void normalise(DocTypeDefinition def, Map<String, Object> input, Supplier<ZoneId> zone) {
         List<Message> errors = new ArrayList<>();
+        normalise(def, input, zone, "", errors);
+        if (!errors.isEmpty()) throw DocValidationException.of(errors);
+    }
+
+    /** @param at what goes before a field's name in an error, such as {@code lines[2].} for a row */
+    static void normalise(DocTypeDefinition def, Map<String, Object> input, Supplier<ZoneId> zone, String at, List<Message> errors) {
         for (FieldDefinition f : def.fields()) {
             Object value = input.get(f.name());
             if (f.type() != FieldType.DATETIME || value == null || value.toString().isBlank()) continue;
             try {
                 input.put(f.name(), text(parse(value.toString(), zone.get())));
             } catch (DateTimeException e) {
-                errors.add(Message.of("doctype.field.not-a-datetime", "field", f.name(), "value", value));
+                errors.add(Message.of("doctype.field.not-a-datetime", "field", at + f.name(), "value", value));
             }
         }
-        if (!errors.isEmpty()) throw DocValidationException.of(errors);
     }
 
     /** A date-time, or a date for its first moment; without an offset it is local time in {@code zone}. */

@@ -3,11 +3,11 @@ package io.astra.server;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.spi.doc.Document;
 import io.astra.spi.tenant.TenantContext;
+import io.astra.spi.time.BusinessClock;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
-import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -29,12 +29,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SeriesBlockTest {
 
     @Inject DocumentStore store;
+    @Inject BusinessClock clock;
 
     @Test
     void concurrentOrdersGetUniqueNumbersWithoutTheCounterLock() throws Exception {
         String t = "series-blocks";
         ExpressFixtures.tenant(store, t);
-        String prefix = "ORD-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + "-";
+        String prefix = "ORD-" + TenantContext.call(t, clock::today).format(DateTimeFormatter.BASIC_ISO_DATE) + "-";
         Map<String, Object> order = Map.of("customer", "C001", "receiver_name", "Tran Thi B", "receiver_phone", "0912345678",
                 "receiver_address", "1 Trang Tien, Ha Noi", "weight_kg", 1.0);
 

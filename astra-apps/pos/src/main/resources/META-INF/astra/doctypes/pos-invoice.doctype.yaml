@@ -1,0 +1,119 @@
+name: PosInvoice
+module: pos
+kind: transaction
+naming: { field: receipt }   # a receipt has one invoice, so its name is taken once
+
+# The electronic invoice of one submitted sale or return. It is made in the transaction of the receipt and followed up
+# in the background, so a receipt never waits for it and never changes because of it. Nobody creates one by hand.
+fields:
+  - { name: receipt,        type: Link,     options: PosSale, required: true, label: Receipt }
+  - { name: receipt_number, type: Data,     read-only: true, in-list: true, projected: true, label: Number on the receipt }
+  - { name: kind,           type: Select,   options: [Sale, Return], read-only: true, in-list: true, projected: true, label: Kind }
+  - { name: original,       type: Link,     options: PosSale, read-only: true, projected: true, label: Receipt returned }
+  # 1 for the first return of a sale, 2 for the next: the order in which the invoice is corrected.
+  - { name: correction,     type: Int,      read-only: true, label: Correction number }
+  - { name: shift,          type: Link,     options: PosShift, read-only: true, projected: true, label: Shift }
+  - { name: store,          type: Link,     options: Store, read-only: true, in-list: true, projected: true, label: Store }
+  - { name: business_date,  type: Date,     read-only: true, in-list: true, projected: true, label: Business date }
+  - { name: tax_method,     type: Select,   options: [Deduction, Direct], read-only: true, label: Tax method of the receipt }
+  # Pending: waits for its turn, reason says for what. Issuing: a pod is asking the provider. Refused: there is no invoice,
+  # and the provider needs something corrected first; saving the document asks again. Unclear: there may be one that nobody
+  # can tell us of; nothing is sent until a person has looked. Issued (test): made in a test environment, so it counts for
+  # nothing and the receipt still has no invoice.
+  - { name: status,         type: Select,   options: [Pending, Pending (no provider), Issuing, Issued, Issued (test), Refused, Unclear], read-only: true, in-list: true, projected: true, label: Status }
+  - { name: open,           type: Check,    read-only: true, in-list: true, projected: true, label: No invoice yet }
+  # Where the provider was asked, and where the invoice was made if there is one. Empty as long as nobody was asked.
+  - { name: environment,    type: Select,   options: [Production, Test], read-only: true, in-list: true, projected: true, label: Environment }
+  # The code of the reason, to list all invoices that wait for or were refused because of the same thing.
+  - { name: reason_code,    type: Data,     read-only: true, in-list: true, projected: true, label: Kind of reason }
+  # An invoice was issued and something about it is not as it should be; reason says what.
+  - { name: to_check,       type: Check,    read-only: true, in-list: true, projected: true, label: For the accountant to check }
+  # What the provider says may repeat what the customer said, so it is as personal as that.
+  - { name: reason,         type: Text,     read-only: true, pii: true, label: Reason }
+  # As the customer gave them. They can be corrected as long as no invoice can exist. The invoice of a return has the
+  # buyer of the original, and these stay empty.
+  - { name: buyer_name,     type: Data,     pii: true, label: Buyer }
+  - { name: buyer_tax_code, type: Data,     pii: true, label: Tax code of the buyer }
+  - { name: buyer_address,  type: Text,     pii: true, label: Address of the buyer }
+  - { name: buyer_email,    type: Data,     pii: true, label: Email of the buyer }
+  # Only when the accountant has decided that the invoice carries another date than the sale.
+  - { name: invoice_date,   type: Date,     label: Date of the invoice }
+  - { name: series,         type: Data,     read-only: true, label: Invoice series }
+  - { name: number,         type: Data,     read-only: true, in-list: true, projected: true, label: Invoice number }
+  - { name: authority_code, type: Data,     read-only: true, label: Code of the tax authority }
+  - { name: lookup_code,    type: Data,     read-only: true, label: Lookup code }
+  - { name: issued_at,      type: Datetime, read-only: true, label: Issued at }
+  - { name: provider,       type: Data,     read-only: true, label: Provider }        # app@version that was asked last
+  - { name: sent_to,        type: Data,     read-only: true, label: Account at the provider }   # no secret; as the provider's plugin names it
+  # Calls whose end is not known to have made no invoice. Above zero, one may exist although none is written here.
+  - { name: attempts,       type: Int,      read-only: true, label: Attempts }
+  - { name: next_attempt,   type: Datetime, read-only: true, label: Next attempt }    # while Issuing: when another pod may take over
+  # Somebody had it sent again although an earlier request may have made one, or may still have. A refusal says nothing
+  # about that one, so the invoice is then Unclear and not Refused. False once it is issued.
+  - { name: may_exist,      type: Check,    read-only: true, label: An earlier request may have made one }
+  # The first call since nobody had asked, to see when it has taken too long.
+  - { name: first_asked,    type: Datetime, read-only: true, label: First asked }
+  # What the provider's plugin needs to follow up an invoice that its service is still working on.
+  - { name: tracking,       type: Data,     read-only: true, label: Tracking }
+  # The last call whose answer nobody got: it may have reached the provider. Empty when the last call was answered.
+  - { name: asked_at,       type: Datetime, read-only: true, label: Asked without an answer }
+  # For an invoice that may exist: an accountant or an admin has made sure at the provider that it does not, and says how.
+  # Saving moves the sentence into a row of releases and has the invoice sent again.
+  - { name: resend_reason,  type: Text,     pii: true, label: Send again because }
+  # An invoice that an accountant or an admin made or found in the provider's portal. Saving all three moves them to series,
+  # number and a row of releases, and nothing is sent for this receipt any more.
+  - { name: record_series,  type: Data,     label: Series of the invoice made elsewhere }
+  - { name: record_number,  type: Data,     label: Number of the invoice made elsewhere }
+  - { name: record_reason,  type: Text,     pii: true, label: Why it was made elsewhere }
+  - { name: recorded,       type: Check,    read-only: true, in-list: true, label: Entered by hand }
+  - { name: releases,       type: Table,    options: PosInvoiceRelease, read-only: true, label: What people decided }
+
+permissions:
+  - { role: admin,         read: true, write: true }
+  - { role: store-manager, read: true, write: true }
+  - { role: accountant,    read: true, write: true }
+  - { role: cashier,       read: own }
+
+translations:
+  vi:
+    label: Hóa đơn điện tử của phiếu
+    fields:
+      receipt: Phiếu
+      receipt_number: Số trên phiếu
+      kind: { label: Loại, options: { Sale: Bán, Return: Trả hàng } }
+      original: Phiếu bị trả
+      correction: Lần điều chỉnh
+      shift: Ca
+      store: Cửa hàng
+      business_date: Ngày kinh doanh
+      tax_method: { label: Phương pháp tính thuế của phiếu, options: { Deduction: Khấu trừ, Direct: Trực tiếp } }
+      status: { label: Trạng thái, options: { Pending: Đang chờ, Pending (no provider): Đang chờ (chưa có nhà cung cấp), Issuing: Đang phát hành, Issued: Đã phát hành, Issued (test): Đã phát hành thử, Refused: Bị từ chối, Unclear: Chưa rõ } }
+      open: Chưa có hóa đơn
+      environment: { label: Môi trường, options: { Production: Thật, Test: Thử nghiệm } }
+      reason_code: Loại lý do
+      to_check: Kế toán cần kiểm tra
+      reason: Lý do
+      buyer_name: Người mua
+      buyer_tax_code: Mã số thuế người mua
+      buyer_address: Địa chỉ người mua
+      buyer_email: Email người mua
+      invoice_date: Ngày ghi trên hóa đơn
+      series: Ký hiệu hóa đơn
+      number: Số hóa đơn
+      authority_code: Mã của cơ quan thuế
+      lookup_code: Mã tra cứu
+      issued_at: Phát hành lúc
+      provider: Nhà cung cấp
+      sent_to: Tài khoản tại nhà cung cấp
+      attempts: Số lần gọi
+      next_attempt: Lần gọi tiếp theo
+      tracking: Mã theo dõi
+      asked_at: Lần gọi chưa có trả lời
+      may_exist: Yêu cầu trước có thể đã tạo hóa đơn
+      first_asked: Lần gọi đầu tiên
+      resend_reason: Gửi lại vì
+      record_series: Ký hiệu của hóa đơn lập nơi khác
+      record_number: Số của hóa đơn lập nơi khác
+      record_reason: Lý do lập nơi khác
+      recorded: Nhập tay
+      releases: Các quyết định của người phụ trách

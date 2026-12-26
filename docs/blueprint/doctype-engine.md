@@ -60,6 +60,40 @@ api:
 
 Running today, beyond the sample above: field type `CurrencyCode`, the attributes `translatable` (one text per language), `currency` and `currency-field` (which currency an amount is in), and a `translations` block with labels per language. See [Languages, time zones and currencies](../internationalisation.md).
 
+Child tables also run today. The rows' DocType declares `kind: child` and only its fields; the document names it in a `Table` field:
+
+```yaml
+name: OrderLine
+kind: child
+fields:
+  - { name: item,   type: Link,     options: Item, required: true }
+  - { name: qty,    type: Float,    required: true }
+  - { name: price,  type: Currency, currency-field: currency }   # a field of the row, else of the document
+  - { name: amount, type: Currency, currency-field: currency, read-only: true }
+```
+
+A write replaces the whole list; send the `version` you read in `If-Match`, and the write is refused if someone saved in between. The kernel gives each row a `row_id`; a row sent back with it keeps its read-only cells. A child DocType has no documents, permissions or naming of its own, and cannot hold `Table` or `Attach` fields, nor `projected` or `translatable` ones. Hooks read rows with `Document.rows("lines")`.
+
+Values of `Check`, `Int` and `Float` fields are checked on every write today, also in rows, in fields an overlay adds, and in what hooks and jobs set:
+
+| Type | Accepted | Refused, for example |
+| --- | --- | --- |
+| `Check` | `true` or `false` | `"yes"`, `"true"`, `1` |
+| `Int` | A JSON whole number that fits 64 bits. `3.0` and `1e3` are accepted and stored as `3` and `1000`. | `3.5`, `"3"` |
+| `Float` | A JSON number, or a decimal as text such as `"0.12345678901234567890"`, with at most 14 digits before the decimal point and 100 after it | `"abc"`, `"1,5"`, `"NaN"`, `1e14` |
+
+An empty field (`null` or blank text) is accepted unless the field is `required`. A `Float` is stored as it was given; send it as text when it has more digits than a JSON number keeps (about 15). A default that its own field would refuse stops the server at startup when it is in an app's DocType, and is answered with 422 when it is in an overlay. If an overlay was stored with such a default before these checks, only that default is ignored, with a warning in the log: a field the overlay adds then has no default, and a field it modifies keeps the app's. The rest of the overlay still applies. A wrong value that was stored before these checks can still be read, and the document can be edited, submitted, cancelled and amended; only a new or changed value has to be right. A list filter with a value of the wrong type answers 422, but may also say `yes`, `no`, `1` or `0` for a `Check`. It also finds these spellings where they were stored before the checks: `gift=yes` finds `true` and an old `"yes"`, `gift=true` only `true`, and `boxes=3` an old `3.0`. Other old wrong values, such as `"maybe"` in a `Check`, cannot be found by a filter. Text with the character U+0000 is refused in every field, also inside `JSON` values, because PostgreSQL cannot store it.
+
+A permission rule can also limit reading to the user's own documents today. `read` is `true`, `false`, `own` or `tools`; the server refuses to start on any other value:
+
+```yaml
+permissions:
+  - { role: cashier, read: own, create: true, write: true }   # only documents this user created
+  - { role: manager, read: true }                             # every document
+```
+
+Rules add up, so a user with both roles reads everything. With `own` alone, lists and MCP searches hold only the user's documents, and reading, updating, submitting, cancelling or amending another person's answers 404, exactly like a name that does not exist. What cannot be filtered by owner needs `read: true`: replicas, the ledger, and the DocTypes an app's MCP tool names in `reads()`. With `read: tools` a role reads no document itself, in REST or MCP, but an app's MCP tool that names the DocType in `reads()` may calculate with all of them for that role; what the tool tells is the tool's responsibility. In `GET /api/iam/me`, `read` is false for `tools`; it is true for `own` as well, and `readScope` says `all`, `own` or `none`. Hooks and background jobs are not limited. Four checks still tell that a document the user cannot read exists: creating one under a name that is taken, creating one with an `Idempotency-Key` that is taken, a `Link` to a name (accepted when it exists), and amending a document that somebody else has already amended.
+
 ## 2. Storage strategy: zero-DDL by default, ledgers where it matters
 
 Frappe creates one table per DocType and runs DDL when you add a Custom Field. Astra never runs DDL for a form change in production, and still gives accounting-grade storage where ERP needs it.
@@ -83,6 +117,31 @@ Frappe creates one table per DocType and runs DDL when you add a Custom Field. A
 * **Links** are validated on write and protect referential integrity across JSONB and ledger storage; `fetch-from` copies denormalised values at write time, the way ERP documents expect.
 * **Child tables** are ordered sub-documents stored inline (JSONB) or projected (ledger) by the parent's strategy.
 * **Naming series** are cluster-safe: gap-free by default (the counter row is locked until the document commits, as fiscal documents need), or `gapless: false` for high-volume documents, where each instance takes numbers from a block it reserved, about 20 times faster under concurrency.
+
+**Create and submit in one request, and retry safely.** This runs today:
+
+```bash
+curl -X POST "$BASE/api/doc/Attendance?submit=true" -H "Idempotency-Key: 0194f1c2-7a30-7c11-9d55-3f0e8a6b2c44" ...
+```
+
+`?submit=true` creates and submits in one transaction, with the hooks and permission checks of the two separate requests. If any of it fails, nothing is saved. A DocType with `transaction: global` refuses it with `doc.submit.global-transaction`; submit those in a second request.
+
+`Idempotency-Key` works with or without `submit=true`, on creating only, for every DocType. The client chooses a new key for each document and sends the same request with the same key until it gets an answer:
+
+| Answer | Meaning |
+| --- | --- |
+| 201 | This request created the document. |
+| 200 with `Idempotent-Replay: true` | An earlier request created it. The body is the document as it is now, even if it was cancelled since. No hook ran. |
+| 409 `doc.idempotency.conflict` | The key was used for a different request: another body, another `submit` or another `Content-Language`. The order of fields and the spelling of numbers (`5`, `5.0`) do not count. |
+| 404 `doc.not-found`, naming the key | The key was used for a document that this user may not read. |
+| 403 `permission.read` | A user who may not read the DocType cannot send a key, used or not. |
+| 503 `doc.idempotency.busy` with `Retry-After` | An earlier request with this key is still running. Send the same request again. |
+| 503 with another code and `Retry-After` | A hook met something that changes at this moment (`RetryLaterException`). Nothing was saved. Send the same request again. |
+| 422 `doc.idempotency.key-invalid`, `doc.idempotency.key-repeated` | A key is 1 to 200 visible ASCII characters without spaces or commas, and a request has one. |
+
+A repeat that arrives while the first request is still running waits for it, for at most about ten seconds. A request that failed leaves its key free. A key belongs to one tenant and one DocType, and is deleted after 90 days; after that the same request creates a new document, unless the DocType is named by a field whose value is taken.
+
+A hook that must not run beside another one on the same document takes `DocumentService.lock(doctype, name, SHARED | EXCLUSIVE)`, which lasts until the transaction ends. Where a steady stream of `SHARED` holders could keep an `EXCLUSIVE` one waiting, everybody first calls `takeTurn`, which serves them in order of arrival.
 
 ## 4. Customisation as overlays that survive upgrades
 

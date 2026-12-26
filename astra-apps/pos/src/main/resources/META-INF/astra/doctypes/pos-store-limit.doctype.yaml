@@ -1,0 +1,14 @@
+name: PosStoreLimit
+module: pos
+kind: child
+
+fields:
+  - { name: store,            type: Link,     options: Store, required: true, label: Store }
+  - { name: difference_limit, type: Currency, required: true, label: Largest cash difference a cashier may close with }
+
+translations:
+  vi:
+    label: Mức chênh lệch của cửa hàng
+    fields:
+      store: Cửa hàng
+      difference_limit: Chênh lệch tiền lớn nhất thu ngân được đóng ca

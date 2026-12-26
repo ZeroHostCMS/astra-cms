@@ -1,7 +1,7 @@
 package io.astra.server;
 
 import io.astra.ai.AppToolInvoker;
-import io.astra.ai.PiiMasking;
+import io.astra.doctype.privacy.PiiMasking;
 import io.astra.doctype.api.DocView;
 import io.astra.doctype.permission.DocPermissions;
 import io.astra.doctype.permission.DocPermissions.Action;

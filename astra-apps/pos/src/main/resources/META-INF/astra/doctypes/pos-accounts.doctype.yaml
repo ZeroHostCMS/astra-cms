@@ -1,0 +1,36 @@
+name: PosAccounts
+module: pos
+kind: setup
+naming: { field: settings_id }     # always "pos-accounts": one document per tenant
+
+# Where closed shifts and late sales post in the general ledger. No shift opens without it. The cost of goods sold and
+# the inventory accounts are in InventoryAccounts, and no account here may be one of the latter. Cashiers may not read
+# this, or they would know which difference in cash nobody asks about.
+fields:
+  - { name: settings_id,      type: Data,     read-only: true, default: pos-accounts, label: Settings ID }
+  - { name: cash,             type: Link,     options: Account, required: true, in-list: true, label: Cash }
+  - { name: bank,             type: Link,     options: Account, required: true, in-list: true, label: Bank (VietQR) }
+  - { name: revenue,          type: Link,     options: Account, required: true, in-list: true, label: Revenue }
+  - { name: vat_payable,      type: Link,     options: Account, required: true, label: VAT payable }        # stays unused under the Direct method
+  - { name: cash_shortage,    type: Link,     options: Account, required: true, label: Cash missing at closing }
+  - { name: cash_surplus,     type: Link,     options: Account, required: true, label: Cash found at closing }
+  - { name: difference_limit, type: Currency, required: true, label: Largest cash difference a cashier may close with }
+  - { name: stores,           type: Table,    options: PosStoreLimit, label: Stores with another limit }
+
+permissions:
+  - { role: admin,      read: true, create: true, write: true }
+  - { role: accountant, read: true, create: true, write: true }
+
+translations:
+  vi:
+    label: Tài khoản bán hàng
+    fields:
+      settings_id: Mã thiết lập
+      cash: Tiền mặt
+      bank: Ngân hàng (VietQR)
+      revenue: Doanh thu
+      vat_payable: Thuế GTGT phải nộp
+      cash_shortage: Tiền thiếu khi đóng ca
+      cash_surplus: Tiền thừa khi đóng ca
+      difference_limit: Chênh lệch tiền lớn nhất thu ngân được đóng ca
+      stores: Cửa hàng có mức khác

@@ -1,0 +1,29 @@
+name: Recipe
+module: stock
+kind: setup
+submittable: true                   # sales use a submitted recipe only
+naming: { series: "RCP-.#####" }
+
+# What one sellable item is made of. An item has at most one active recipe for each size: submitting another one takes
+# its place. Nobody but the roles below may see it, because a recipe is a trade secret of the shop.
+fields:
+  - { name: item,        type: Link,  options: Item, required: true, in-list: true, projected: true, label: Item }
+  - { name: size,        type: Data,  in-list: true, label: "Size code (empty: every size without its own recipe)" }
+  - { name: yield,       type: Float, default: 1, in-list: true, label: Number of items made }   # what the quantities below make together
+  - { name: ingredients, type: Table, options: RecipeIngredient, required: true, label: Ingredients }
+  - { name: active,      type: Check, default: false, read-only: true, in-list: true, label: In use }
+
+permissions:
+  - { role: admin,         read: true, create: true, write: true, submit: true, cancel: true }
+  - { role: store-manager, read: true, create: true, write: true, submit: true, cancel: true }
+  - { role: accountant,    read: true }
+
+translations:
+  vi:
+    label: Công thức
+    fields:
+      item: Món
+      size: "Mã cỡ (để trống: mọi cỡ chưa có công thức riêng)"
+      yield: Số lượng món làm ra
+      ingredients: Nguyên liệu
+      active: Đang áp dụng
