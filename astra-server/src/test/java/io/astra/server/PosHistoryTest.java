@@ -96,7 +96,8 @@ class PosHistoryTest {
         }
     }
 
-    private static Map<String, Long> counted(Connection conn) throws SQLException {
+    /** Rows that this transaction has read in each table, perhaps with some that the connection read before it: only a difference tells. */
+    static Map<String, Long> counted(Connection conn) throws SQLException {
         Map<String, Long> tables = new TreeMap<>();
         try (ResultSet rs = conn.createStatement().executeQuery("SELECT regexp_replace(relname, '_\\d{4}_\\d{2}$|_default$', ''), sum(seq_tup_read + coalesce(idx_tup_fetch, 0)) "
                 + "FROM pg_stat_xact_user_tables WHERE relname LIKE 'astra\\_%' GROUP BY 1")) {
