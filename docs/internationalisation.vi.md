@@ -156,7 +156,7 @@ Các bước cần làm. Lần chạy đó đã làm các bước 2 đến 6 the
 1. Tìm [giá trị mặc định sai](#gia-tri-mac-dinh-sai) trong các app riêng của bạn.
 2. Dừng máy chủ cũ.
 3. Sao lưu cơ sở dữ liệu, ví dụ bằng `pg_dump -Fc`.
-4. Thêm client của máy bán hàng, `astra-pos`, vào Keycloak bằng `scripts/keycloak-sync-realm.sh`, [không có `--demo`](pos.vi.md#dành-cho-người-cài-đặt). Với các stack chạy trên máy, `make k3d-up` và `make infra-up` tự làm việc này, kể cả thêm người dùng demo.
+4. Thêm client của máy bán hàng, `astra-pos`, vào Keycloak bằng `scripts/keycloak-sync-realm.sh`, [không có `--demo`](pos.vi.md#dành-cho-người-cài-đặt). Với các stack chạy trên máy, `make k3d-up` và `make infra-up` tự làm việc này, kể cả thêm người dùng demo. Nếu trước đây bạn đã chạy script trên realm có người dùng thật, hãy [xóa người dùng demo](#người-dùng-demo-do-script-realm-để-lại).
 5. Khởi động máy chủ mới. Máy chủ tự chạy migration cho cơ sở dữ liệu.
 6. Với các stack của repository này, chạy `scripts/db-setup.sh compose` hoặc `scripts/db-setup.sh k3d`.
 
@@ -181,3 +181,33 @@ Những gì thay đổi:
   Trường Check cần `true` hoặc `false` không có dấu ngoặc kép, không dùng `"true"` hay `1`. Trường Int cần số nguyên không có dấu ngoặc kép, `3` chứ không phải `"3"` hay `1.5`. Trường Float cần một số. Lệnh trên tìm các trường viết trên một dòng, như trong repository này; với cách viết khác, hãy tự xem lại. Giá trị mặc định sai trong overlay của tenant không làm máy chủ dừng: trường đó không lấy giá trị mặc định từ overlay, và log ghi lại điều này.
 - **Câu trả lời của API.** Chứng từ có số tiền nay có thêm `currency`, và lỗi có `code`, kèm `params` hoặc `details`. `error` và `errors` vẫn còn.
 - **Plugin.** Các jar `CarrierAdapter` và `EInvoiceProvider` đã biên dịch vẫn chạy, nhưng plugin hóa đơn bỏ qua `InvoiceRequest.currency` phải được build lại trước khi tenant của nó dùng loại tiền thứ hai. Code tạo `PriceLine`, `QuoteLines`, `QuoteRequest`, `DocTypeDefinition` hoặc `Releases.Artifact`, hay cài đặt `PluginContext` hoặc `GeneralLedger`, phải biên dịch lại với SPI mới.
+
+### Người dùng demo do script realm để lại
+
+Trước phiên bản này, `scripts/keycloak-sync-realm.sh` thêm người dùng demo của repository vào mọi realm mà nó chạy trên đó, với mật khẩu ai cũng biết là `Astra@123`. Nếu bạn từng chạy script, hoặc chạy với `--demo`, trên realm có người dùng thật, hãy xóa những người dùng này. Người đầu tiên, `platform`, quản trị mọi tenant.
+
+Hãy chạy lệnh sau trong bản mã nguồn của phiên bản này, với mật khẩu của người dùng `admin` trong Keycloak đặt ở `KC_ADMIN_PASSWORD`. Lệnh không thay đổi gì. Nó liệt kê những người dùng trùng tên với người dùng demo, kèm địa chỉ email và ngày tạo:
+
+```bash
+KC=https://your-keycloak/auth
+TOKEN=$(curl -sf "$KC/realms/master/protocol/openid-connect/token" -d grant_type=password -d client_id=admin-cli \
+  -d username=admin --data-urlencode "password=$KC_ADMIN_PASSWORD" | jq -r .access_token)
+jq -r '.users[] | select(.serviceAccountClientId == null) | .username' deploy/keycloak/realm/astra-realm.json |
+while read -r name; do
+  curl -sf -G -H "Authorization: Bearer $TOKEN" "$KC/admin/realms/astra/users" -d exact=true --data-urlencode "username=$name" |
+    jq -r '.[] | [.username, .email, (.createdTimestamp / 1000 | floor | todate)] | @tsv'
+done
+```
+
+**Hãy xem kỹ trước khi xóa.** Đó là những tên thường gặp như `lan`, `minh` hoặc `demo`, và có thể là tên của một người thật ở chỗ bạn. Script chưa bao giờ sửa một tài khoản đã có từ trước. Người dùng demo có địa chỉ kết thúc bằng `.test` và được tạo vào lúc chạy script. Nếu có người đang làm việc bằng một tài khoản demo, hãy cấp cho họ tài khoản riêng trước.
+
+Sau đó hãy xóa trong realm `astra`, ở trang quản trị Keycloak, theo thứ tự này:
+
+1. Identity provider `acme-corp` và cả realm `acme-corp-idp`. Người dùng ở đó cũng có mật khẩu ai cũng biết, và sẽ có tài khoản mới ở lần đăng nhập sau. Tài khoản đến từ đó có tên `acme-corp.linh` và `acme-corp.bao`; hãy xóa cả hai nếu có.
+2. Những người dùng demo trong danh sách.
+3. Các client `astra-dev-cli`, `scim-acme` và `scim-globex`. Client đầu đổi mật khẩu lấy token, còn secret của hai client kia ai cũng biết.
+4. Các nhóm `acme`, `globex`, `saigon-express`, `hanoi-express`, `angkor-express` và `demo-cafe` trong `tenants`, trừ khi đó là tenant của bạn. Hãy xem thành viên của các nhóm vai trò bên trong trước: ai ở trong đó sẽ mất vai trò.
+
+**Giữ lại client `astra-server`**, vì máy chủ cần nó. Nếu secret vẫn là `astra-server-local-secret`, hãy tạo secret mới, đặt vào `ASTRA_KEYCLOAK_CLIENT_SECRET` rồi khởi động lại máy chủ.
+
+Nếu người ngoài truy cập được Keycloak đó, hãy tìm cả những tài khoản và thành viên mà bạn không biết: `platform` có thể đã tạo ra chúng.

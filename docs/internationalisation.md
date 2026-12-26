@@ -156,7 +156,7 @@ The steps. That run did 2 to 6 in this order, with the demo form of step 4; the 
 1. Look for [wrong defaults](#wrong-defaults) in your own apps.
 2. Stop the old server.
 3. Back up the database, for example with `pg_dump -Fc`.
-4. Add the client of the till, `astra-pos`, to Keycloak with `scripts/keycloak-sync-realm.sh`, [without `--demo`](pos.md#for-whoever-installs-it). `make k3d-up` and `make infra-up` do this for the local stacks, demo users included.
+4. Add the client of the till, `astra-pos`, to Keycloak with `scripts/keycloak-sync-realm.sh`, [without `--demo`](pos.md#for-whoever-installs-it). `make k3d-up` and `make infra-up` do this for the local stacks, demo users included. If you ran the script before on a realm that real people use, [remove the demo users](#demo-users-left-by-the-realm-script).
 5. Start the new server. It migrates the database by itself.
 6. For the stacks of this repository, run `scripts/db-setup.sh compose` or `scripts/db-setup.sh k3d`.
 
@@ -181,3 +181,33 @@ What changes:
   A Check needs `true` or `false` without quotes, not `"true"` or `1`. An Int needs a whole number without quotes, `3` and not `"3"` or `1.5`. A Float needs a number. The command finds fields that are written on one line, as in this repository; look through the others yourself. A wrong default in a tenant's overlay does not stop the server: the field then has no default from it, and the log says so.
 - **Answers of the API.** Documents with amounts now have a `currency`, and errors have `code`, with `params` or `details`. `error` and `errors` are still there.
 - **Plugins.** Compiled `CarrierAdapter` and `EInvoiceProvider` jars keep working, but an invoice plugin that ignores `InvoiceRequest.currency` must be rebuilt before its tenant uses a second currency. Code that builds `PriceLine`, `QuoteLines`, `QuoteRequest`, `DocTypeDefinition` or `Releases.Artifact`, or implements `PluginContext` or `GeneralLedger`, must be recompiled against the new SPI.
+
+### Demo users left by the realm script
+
+Until this version `scripts/keycloak-sync-realm.sh` added the demo users of this repository to every realm it was run on, with the public password `Astra@123`. If you ever ran it, or ran it with `--demo`, on a realm that real people use, remove them. The first one, `platform`, administers every tenant.
+
+Run this in a checkout of this version, with the password of the Keycloak user `admin` in `KC_ADMIN_PASSWORD`. It changes nothing. It lists the users that have the name of a demo user, with their email address and the day they were created:
+
+```bash
+KC=https://your-keycloak/auth
+TOKEN=$(curl -sf "$KC/realms/master/protocol/openid-connect/token" -d grant_type=password -d client_id=admin-cli \
+  -d username=admin --data-urlencode "password=$KC_ADMIN_PASSWORD" | jq -r .access_token)
+jq -r '.users[] | select(.serviceAccountClientId == null) | .username' deploy/keycloak/realm/astra-realm.json |
+while read -r name; do
+  curl -sf -G -H "Authorization: Bearer $TOKEN" "$KC/admin/realms/astra/users" -d exact=true --data-urlencode "username=$name" |
+    jq -r '.[] | [.username, .email, (.createdTimestamp / 1000 | floor | todate)] | @tsv'
+done
+```
+
+**Look before you delete.** The names are common ones such as `lan`, `minh` or `demo`, and one of them may belong to a real person of yours. The script never changed an account that was there before. A demo user has an address ending in `.test` and was created when the script ran. If somebody now works with a demo account, give them an account of their own first.
+
+Then remove, in the realm `astra` of the Keycloak console and in this order:
+
+1. The identity provider `acme-corp` and the whole realm `acme-corp-idp`. Its users have the public password too, and would get a new account at the next sign-in. Accounts that came from there are called `acme-corp.linh` and `acme-corp.bao`; remove them as well.
+2. The demo users from the list.
+3. The clients `astra-dev-cli`, `scim-acme` and `scim-globex`. The first exchanges a password for a token, and the secrets of the other two are public.
+4. The groups `acme`, `globex`, `saigon-express`, `hanoi-express`, `angkor-express` and `demo-cafe` under `tenants`, unless one is a tenant of yours. Look at the members of its role groups first: whoever is in them loses the role.
+
+**Keep the client `astra-server`**, because the server needs it. If its secret is still `astra-server-local-secret`, create a new one, set it as `ASTRA_KEYCLOAK_CLIENT_SECRET` and restart the server.
+
+If others could reach that Keycloak, look for accounts and members you do not know as well: `platform` could create them.
