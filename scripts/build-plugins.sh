@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if JDK25=$(/usr/libexec/java_home -v 25 2>/dev/null); then export JAVA_HOME="$JDK25"; fi
-./mvnw -q -pl astra-spi install -DskipTests
+./mvnw -q -pl astra-spi -am install -DskipTests   # with its parent, which the plugins name too
 ./mvnw -q -f astra-apps/express-integrations/pom.xml package -DskipTests
 out=astra-apps/express-integrations/plugins
 mkdir -p "$out"
