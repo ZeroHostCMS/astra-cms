@@ -673,6 +673,9 @@ class RetailInvoiceTest {
             in(t).body("{\"resend_reason\":\"please\"}").put("/api/doc/PosInvoice/" + sale.name()).then().statusCode(403);
             in(t).body("{\"invoice_date\":\"" + TenantContext.call(t, () -> clock.today()) + "\"}").put("/api/doc/PosInvoice/" + untouched.name()).then().statusCode(403);
             in(t).body("{\"record_series\":\"S\",\"record_number\":\"1\",\"record_reason\":\"x\"}").put("/api/doc/PosInvoice/" + sale.name()).then().statusCode(403);
+            String day = "{\"business_date\":\"" + TenantContext.call(t, () -> clock.today()) + "\",\"invoice_date\":\"" + TenantContext.call(t, () -> clock.today()) + "\",\"note\":\"x\"}";
+            if (t.equals("inv-keeper")) in(t).body(day).post("/api/doc/PosInvoiceDate").then().statusCode(403);
+            else in(t).post("/api/doc/PosInvoiceDate/" + in(t).body(day).post("/api/doc/PosInvoiceDate").then().statusCode(201).extract().path("name") + "/submit").then().statusCode(403);
             set(t, untouched, Map.of("status", "Issued (test)", "environment", "Test"));   // whether a real one follows is as much a matter of the books
             in(t).body("{}").put("/api/doc/PosInvoice/" + untouched.name()).then().statusCode(403);
             assertEquals("1", invoice(t, sale).getString("attempts"));
@@ -1047,6 +1050,44 @@ class RetailInvoiceTest {
     }
 
     // --- What accountants decide ---
+
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-day/accountant")
+    void anAccountantGivesTheInvoicesOfAWholeDayAnotherDate() {
+        String t = "inv-day";
+        shop(t, "VND", "Deduction");
+        String shift = shift(t, "K1", AN);
+        approvedBySomebodyElse(t, vietnam("test.retail-vn"));
+        LocalDate today = TenantContext.call(t, () -> clock.today());
+        LocalDate sold = today.minusDays(1);
+        List<Document> day = IntStream.range(0, 5).mapToObj(i -> latte(t, shift)).toList();
+        Document other = latte(t, shift);
+        List<Map<String, Object>> states = List.of(Map.of("status", "Refused", "provider", "test.retail-vn@1.0.0"), Map.of("status", "Pending", "next_attempt", today.plusDays(1) + "T00:00:00+07:00"),
+                Map.of("status", "Issued (test)", "attempts", 1, "environment", "Test", "number", "T1"), Map.of("status", "Unclear", "attempts", 1, "provider", "test.retail-vn@1.0.0",
+                        "next_attempt", today.plusDays(1) + "T00:00:00+07:00"), Map.of("status", "Issued", "open", false, "attempts", 1, "number", "9"));
+        for (int i = 0; i < 5; i++) {
+            Map<String, Object> state = new HashMap<>(states.get(i));
+            state.put("business_date", sold.toString());
+            set(t, day.get(i), state);
+        }
+        set(t, other, Map.of("status", "Refused", "provider", "test.retail-vn@1.0.0"));
+
+        String url = "/api/doc/PosInvoiceDate";
+        String wrong = in(t).body("{\"business_date\":\"" + sold + "\",\"invoice_date\":\"" + today.plusDays(1) + "\",\"note\":\"x\"}").post(url).then().statusCode(201).extract().path("name");
+        in(t).post(url + "/" + wrong + "/submit").then().statusCode(422).body("details.code", contains("pos.invoice.date-out-of-range"));
+        String name = in(t).body("{\"business_date\":\"" + sold + "\",\"invoice_date\":\"" + today + "\",\"note\":\"the quota was used up\"}").post(url).then().statusCode(201).extract().path("name");
+        assertEquals(List.of(), service.asked);   // a draft decides nothing
+        in(t).post(url + "/" + name + "/submit").then().statusCode(200).body("data.changed", equalTo(3)).body("data.left_out", equalTo(1)).body("data.decided_by", equalTo(BINH));
+        jobs.runFor(t);
+        for (int i = 0; i < 3; i++) {
+            assertEquals("Issued Production", said(t, day.get(i), "status", "environment"));
+            assertEquals(today.toString(), told(day.get(i)).path("invoice_date").asText());
+        }
+        assertEquals("Unclear", status(t, day.get(3)));
+        assertEquals("9", said(t, day.get(4), "number"));
+        assertEquals("Refused null", said(t, other, "status", "invoice_date"));   // of another day
+        assertEquals(3, service.asked.size());
+    }
 
     @Test
     @TestSecurity(user = BINH, roles = "/tenants/inv-hand/accountant")

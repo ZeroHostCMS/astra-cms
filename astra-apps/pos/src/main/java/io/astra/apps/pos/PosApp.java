@@ -40,6 +40,7 @@ public class PosApp implements AstraApp {
                 "META-INF/astra/doctypes/pos-promotion-store.doctype.yaml",
                 "META-INF/astra/doctypes/pos-invoice.doctype.yaml",
                 "META-INF/astra/doctypes/pos-invoice-release.doctype.yaml",
+                "META-INF/astra/doctypes/pos-invoice-date.doctype.yaml",
                 "META-INF/astra/doctypes/pos-shift-review.doctype.yaml");
     }
 }
