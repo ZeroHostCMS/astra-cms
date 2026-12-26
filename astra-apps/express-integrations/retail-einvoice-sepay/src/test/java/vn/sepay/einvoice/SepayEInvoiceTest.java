@@ -539,6 +539,18 @@ class SepayEInvoiceTest {
     }
 
     @Test
+    void noCompanyIsInvoicedAsAConsumerBecauseItsNameIsMissing() {
+        for (String name : new String[] {null, " "}) {
+            for (String code : List.of("0312345678", "0312345678-001")) {
+                assertEquals("buyer-name-missing", code(InvalidArgumentException.class, () -> plugin.issue(receipt("r1", TaxMethod.DEDUCTION, new Buyer(name, code, "9 Lê Lợi", null), LATTE))));
+            }
+        }
+        assertEquals(0, sepay.sends());
+        plugin.issue(receipt("r1", TaxMethod.DEDUCTION, new Buyer("Công ty An", "0312345678-001", null, null), LATTE));
+        assertEquals("Công ty An", Json.text(sepay.sent.getFirst(), "buyer", "legal_name"));
+    }
+
+    @Test
     void aBuyerWithATaxCodeIsACompanyUnlessItIsThatOfAPerson() {
         plugin.issue(receipt("r1", TaxMethod.DEDUCTION, new Buyer("Công ty An", "0312345678", "9 Lê Lợi", "an@example.com"), LATTE));
         plugin.issue(receipt("r2", TaxMethod.DEDUCTION, new Buyer(null, "001234567890", null, null), LATTE));

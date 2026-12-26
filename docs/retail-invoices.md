@@ -64,6 +64,7 @@ One trial does not show the longest time that something can take. Ask SePay befo
 
 - How long can `GET /v1/invoices/{reference_code}` answer 404 although the request has arrived? Can that take longer than two hours?
 - Is a second request with the same `reference_code` always refused with a 409, also while the first one is still being worked on, and after it has failed?
+- Which fields does a buyer with a company's tax code need, and how is the code of a branch written: `0312345678-001` or without the dash?
 - Are the amounts of a decreasing adjustment below zero in the details of the invoice?
 - How is a request worded that failed for want of quota, and can it be recognised by a code?
 
@@ -89,6 +90,7 @@ These codes come from the plugin. In the document they start with `retail-einvoi
 | `no-series`, `several-series`, `several-accounts`, `no-account`, `store-unknown` | The operator enters which symbol or account to use, or somebody corrects it at SePay |
 | `another-day` | SePay takes invoices with today's date only. The accountant decides which date is right. See [another date](#another-date) |
 | `refused` | Read `reason`, correct the buyer or the goods, and save |
+| `buyer-name-missing` | The buyer gave the tax code of a company without its name. Enter the name and save |
 | `quantity-too-fine`, `rate-unknown`, `not-exact` | SePay cannot express this receipt. [Make the invoice in SePay's portal and enter it](#an-invoice-made-in-the-providers-portal) |
 | `not-accepted` | The invoice exists, and the tax authority has not accepted it yet. Look at it in SePay's portal when this lasts |
 | `lost` | Nothing yet. The answer of SePay was lost, and the invoice is looked for |

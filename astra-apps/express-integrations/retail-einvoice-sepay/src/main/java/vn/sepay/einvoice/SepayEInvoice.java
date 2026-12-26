@@ -234,6 +234,8 @@ public class SepayEInvoice implements RetailInvoiceProvider, AstraPlugin {
     private Map<String, Object> buyer(Buyer b) {
         if (b == null) return Json.object("type", "personal", "name", config.get("consumer"));
         boolean business = b.taxCode() != null && b.taxCode().length() != 12;   // 12 digits are the number of a person
+        // An invoice cannot be taken back, so no company gets one that calls it a consumer.
+        if (business && (b.name() == null || b.name().isBlank())) throw refused("buyer-name-missing", "tax_code", b.taxCode());
         return Json.object("type", business ? "company" : "personal", "name", b.name() == null ? config.get("consumer") : b.name(), "legal_name", business ? b.name() : null,
                 "tax_code", b.taxCode(), "address", b.address(), "email", b.email());
     }

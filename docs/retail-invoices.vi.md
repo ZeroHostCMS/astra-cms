@@ -64,6 +64,7 @@ Một lần chạy thử không cho thấy thời gian dài nhất có thể x�
 
 - `GET /v1/invoices/{reference_code}` có thể trả về lỗi 404 trong bao lâu dù yêu cầu đã đến nơi? Có thể lâu hơn hai giờ không?
 - Yêu cầu thứ hai với cùng `reference_code` có luôn bị từ chối bằng lỗi 409 không, kể cả khi yêu cầu đầu còn đang được xử lý hoặc đã thất bại?
+- Người mua có mã số thuế của công ty cần những trường nào, và mã số thuế của chi nhánh được viết thế nào: `0312345678-001` hay không có dấu gạch?
 - Trong chi tiết hóa đơn, số tiền của hóa đơn điều chỉnh giảm có phải là số âm không?
 - Yêu cầu thất bại vì hết hạn mức được diễn đạt thế nào, và có mã nào để nhận ra không?
 
@@ -89,6 +90,7 @@ Các mã sau là của plugin. Trong tài liệu, chúng bắt đầu bằng `re
 | `no-series`, `several-series`, `several-accounts`, `no-account`, `store-unknown` | Người quản trị máy chủ nhập ký hiệu hoặc tài khoản được dùng, hoặc sửa lại tại SePay |
 | `another-day` | SePay chỉ nhận hóa đơn mang ngày hôm nay. Kế toán quyết định ngày nào là đúng. Xem [ngày khác](#ngày-khác) |
 | `refused` | Đọc `reason`, sửa thông tin người mua hoặc hàng hóa, rồi lưu |
+| `buyer-name-missing` | Người mua cho mã số thuế của công ty nhưng không cho tên. Nhập tên rồi lưu |
 | `quantity-too-fine`, `rate-unknown`, `not-exact` | SePay không thể hiện được phiếu này. [Hãy lập hóa đơn trên trang của SePay rồi nhập vào đây](#hóa-đơn-lập-trên-trang-của-nhà-cung-cấp) |
 | `not-accepted` | Đã có hóa đơn nhưng cơ quan thuế chưa tiếp nhận. Nếu kéo dài, hãy xem hóa đơn trên trang của SePay |
 | `lost` | Chưa cần làm gì. Không nhận được trả lời của SePay, và hệ thống đang tìm hóa đơn |

@@ -1139,6 +1139,10 @@ class RetailInvoiceTest {
         Document late = sell(t, shift, Map.of("device_time", now.minusDays(1).toString(), "clock_offset", 7200), "LATTE 1 54000 8 4000");
         assertEquals("true", late.getString("time_differs"));
         assertEquals(now.minusDays(1).toInstant(), toldTime(t, late));
+        // The same with a clock that is two hours behind
+        Document slow = sell(t, shift, Map.of("device_time", now.minusDays(1).toString(), "clock_offset", -7200), "LATTE 1 54000 8 4000");
+        assertEquals("true", slow.getString("time_differs"));
+        assertEquals(now.minusDays(1).toInstant(), toldTime(t, slow));
         Document alittle = sell(t, shift, Map.of("device_time", now.plusMinutes(9).toString()), "LATTE 1 54000 8 4000");
         assertEquals(now.plusMinutes(9).toInstant(), toldTime(t, alittle));
         // Its clock is ahead, and nobody knew: it cannot have been sold after it arrived.

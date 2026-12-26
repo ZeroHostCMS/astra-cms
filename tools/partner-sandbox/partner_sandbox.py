@@ -61,7 +61,7 @@ class Sepay:
     """Stands in for SePay eInvoice as its public documentation describes it (developer.sepay.vn, read in December 2026).
     It was written from those pages and never compared with the real service.
 
-    Any client_id is a shop of its own; its client_secret is "sandbox-" followed by the ID. The tax code of the buyer asks
+    Any client_id is a shop of its own; its client_secret is "sandbox-" followed by the ID. The tax code of the buyer, who needs a name as well, asks
     for trouble: 0000000001 the quota is used up, 0000000002 the result is not confirmed, 0000000003 the invoice fails,
     0000000004 the invoice is issued but the tax authority does not accept it, 0000000005 the answer never comes,
     0000000006 the request is taken and fails for want of quota the first time, and there is none for ten seconds."""
