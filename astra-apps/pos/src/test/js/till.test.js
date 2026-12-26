@@ -895,7 +895,7 @@ test('the server tells a fingerprint of the device, and is sent its name', async
   const sent = server.requests.filter((r) => /PosRegister|PosShift/.test(r.path) && r.body?.includes('"device"')).map((r) => JSON.parse(r.body).device);
   assert.deepEqual(sent, [name, name], 'one to bind the register, one to open the shift');
   assert.deepEqual([server.get('shop', 'PosRegister', 'K1'), server.all('shop', 'PosShift')[0]].map((d) => d.data.device), [fingerprint(name), fingerprint(name)]);
-  assert.match(fingerprint('till-1'), /^sha256:[0-9a-f]{64}$/);
+  assert.equal(fingerprint('till-1'), 'sha256:9a3f2388d98dcb32d88bde2189048aebe5148e0f65254b4dcfa7123f3571fdc6', 'as the server makes it');
   assert.deepEqual((await tab.till.registers()).map((r) => [r.name, r.bound, r.boundHere]), [['K2', false, false], ['K1', true, true]]);
 });
 
