@@ -211,7 +211,7 @@ The shift is marked as well when receipts were never submitted, when goods were 
 - *Receipts whose price was not confirmed.* The price differs from the price book, the server could not check it, or the till sold by a menu that had changed before the shift was opened. In the list of sales, *Price check* tells which.
 - *Receipts whose time does not fit.* The clock of the device was wrong by more than 10 minutes, or the receipt says it was made before the shift.
 
-Nobody has to have done anything wrong: a till that was without a connection for long, or whose clock is not set, does this too. An ordinary day without a connection does not mark the shift. Compare the receipts with the menu of that day and ask the cashier.
+Nobody has to have done anything wrong: a till that was without a connection for long, or whose clock is not set, does this too. A day without a connection does not mark the shift, even when the menu changes during it. A menu that goes to and fro can: when it is changed back by hand to what it was before, such as evening prices that end or an item that is sold out and switched off again, a receipt made by the other menu that arrives just after that is marked, although its price was right. For prices that change with the hour, use a promotion with hours: it does not change the menu. Compare the receipts with the menu of that day and ask the cashier.
 
 Two receipts can have the same number on paper because of this. Compare the time and the total.
 
