@@ -14,9 +14,9 @@ The server reads the values from files in one directory, `/etc/astra/partners` u
 
 | Name | Needed | Meaning |
 | --- | --- | --- |
-| `sandbox-client-id`, `sandbox-client-secret` | yes | The shop's access to SePay's sandbox. Approving the plugin always tries it out there |
+| `environment` | yes | `production` for real invoices, `sandbox` for trying it out. There is no default: until one is entered, nothing is issued for any sale |
+| `sandbox-client-id`, `sandbox-client-secret` | yes | The shop's access to SePay's sandbox. Approving the plugin always tries it out there, whatever `environment` says |
 | `production-client-id`, `production-client-secret` | for real invoices | The shop's access to the real service |
-| `environment` | no | `sandbox` unless it says `production`. Only the second one makes real invoices |
 | `sandbox-account`, `production-account` | with several accounts | The ID of the invoice account at SePay to use |
 | `sandbox-series`, `production-series` | with several symbols | The symbol to use, for example `C26TSE`. It changes every year, so it has to be changed every year |
 
@@ -24,31 +24,52 @@ On Kubernetes the directory is the Secret `astra-partners`, which `deploy/k8s/ba
 
 ```bash
 umask 077 && mkdir -p ~/astra-partners && cd ~/astra-partners
-# With an editor, write the client ID and the secret that SePay gave the shop into these two files:
+# With an editor, write the client ID and the secret that SePay gave the shop into the first two files,
+# and the word sandbox into the third:
 #   my-shop.retail-einvoice-sepay.sandbox-client-id
 #   my-shop.retail-einvoice-sepay.sandbox-client-secret
+#   my-shop.retail-einvoice-sepay.environment
 kubectl -n astra create secret generic astra-partners --from-file=. --dry-run=client -o yaml \
   | kubectl -n astra apply --server-side --force-conflicts -f -
 ```
 
 The same command replaces the Secret later. Keep the files of all shops together, because what is missing in the directory is removed from the Secret. The server needs no restart: Kubernetes brings a change into the running pods, usually within about a minute, and every call reads the files again.
 
-A plugin is given only its own values, and only those of the tenant it is called for. The server keeps them out of logs, error texts, the API and the answers to AI agents. They are not in the database. Whoever may read Secrets in the namespace, or run commands in the pod, can read them, so restrict both, and have the cluster encrypt its Secrets at rest.
+The platform hands a plugin only its own values, and only those of the tenant it is called for. The server keeps them out of logs, error texts, the API and the answers to AI agents. They are not in the database. Whoever may read Secrets in the namespace, or run commands in the pod, can read them, so restrict both, and have the cluster encrypt its Secrets at rest.
+
+**An approved plugin could read the values of every shop.** A Tier 1 plugin runs inside the server. Nothing stops its code from opening the files that the server can open, and those of all tenants on that server are among them. The only guard is the admin who approves the jar, and an admin of one tenant approves for a server that others use too. Approve only a jar that you built from source you have read, or that comes from somebody you would give all these values to. Where the admins of the tenants do not trust each other, run a server for each.
+
+### When you change the account or the environment
+
+An invoice that is under way belongs to the client ID and the environment it was sent to. After a change it becomes `Unclear`, because the new account would not know it. Enter the former values again and it goes on by itself, or look there first and decide as described [below](#when-an-invoice-may-exist). To avoid this, wait until no invoice in `GET /api/doc/PosInvoice?open=true` has `attempts` above zero. A new secret for the same client ID changes nothing.
 
 ## Try it once against SePay's own sandbox
 
 Nobody has done this yet. Do it before the first real invoice.
 
-1. Get a client ID and a client secret for SePay's sandbox from SePay, and enter them as above. Leave `environment` out.
-2. Build the plugins with `scripts/build-plugins.sh`. Take `retail-einvoice-sepay-1.0.0.jar`, not the file that ends in `-sandbox.jar`: that one is for the imitation.
+1. Get a client ID and a client secret for SePay's sandbox from SePay, and enter them as above, with `sandbox` as `environment`.
+2. Build the plugins with `scripts/build-plugins.sh`. Take `retail-einvoice-sepay-1.0.0.jar`, not the file that ends in `-sandbox.jar`: that one is for the imitation and cannot make real invoices.
 3. Create the `Company` of the tenant with its tax code and tax method, and propose the jar as an `AppRelease` for the slot `einvoice.retail`. An admin approves it. The server now asks the sandbox for three trial receipts and repeats two of them. If the approval is refused, the answer says why.
 4. Sell something at the till, and give one piece of it back.
-5. Open both `PosInvoice` documents after a few minutes. Both should be `Issued`, without a mark for the accountant to check.
+5. Open both `PosInvoice` documents after a few minutes. Both should be `Issued (test)` with `Test` as `environment`, and `to_check` should be false.
 6. Compare them with SePay's portal: number, symbol, date, buyer, each line, the VAT and the total, and that the return is an adjustment below zero that names the first invoice.
-7. Sell once more with a buyer who has a tax code, and once with a discount. Compare again, and show the results to the accountant.
+7. Sell once more with a buyer who has a tax code, once with a discount and once with a combo, and give a part of each back. Compare again, and show the results to the accountant.
 8. Look for differences from the documentation in `reason`. The plugin has to be corrected when SePay answers otherwise than its pages say.
+9. Find out how long SePay does not find a request that it is working on. Send an invoice through SePay's API with a `reference_code` of your own, and ask for `GET /v1/invoices/{reference_code}` every few seconds until the 404 ends. Then send the same `reference_code` again, once while the 404 lasts and once afterwards, and see whether SePay refuses it with a 409. The plugin relies on both answers [when no answer came](#when-an-invoice-may-exist).
+10. Look at the details of the return's invoice in SePay's API: are `total_amount` and `tax_amount` below zero? SePay's pages do not say so. If they are not, every return gets `to_check`, and the plugin has to be corrected.
+
+### Questions for SePay
+
+One trial does not show the longest time that something can take. Ask SePay before you use the plugin for real invoices:
+
+- How long can `GET /v1/invoices/{reference_code}` answer 404 although the request has arrived? Can that take longer than two hours?
+- Is a second request with the same `reference_code` always refused with a 409, also while the first one is still being worked on, and after it has failed?
+- Are the amounts of a decreasing adjustment below zero in the details of the invoice?
+- How is a request worded that failed for want of quota, and can it be recognised by a code?
 
 Only then enter the `production-…` values, and `production` as `environment`.
+
+Invoices of the sandbox count for nothing, and the receipts of this trial still have none: they stay in the list of receipts without an invoice. Changing the environment does not send them again. `GET /api/doc/PosInvoice?environment=Test` lists them. For each one that was a real sale, an accountant or an admin opens the `PosInvoice` and saves it, and a real invoice is made. A return waits until its sale has one. The date is a decision as well: see [another date](#another-date).
 
 ## Receipts that have no invoice yet
 
@@ -59,18 +80,53 @@ GET /api/doc/PosInvoice?open=true
 GET /api/doc/PosInvoice?open=true&reason_code=retail-einvoice-sepay.another-day
 ```
 
+These codes come from the plugin. In the document they start with `retail-einvoice-sepay.`:
+
 | `reason_code` | What to do |
 | --- | --- |
-| `retail-einvoice-sepay.setting-missing`, `.login-refused` | The operator enters the credentials. The invoices go out by themselves |
-| `retail-einvoice-sepay.quota`, `.account-blocked` | Top up, or settle it with SePay. The invoices go out by themselves within about ten minutes |
-| `retail-einvoice-sepay.another-day` | SePay takes invoices with today's date only. The accountant decides which date is right. If it is today, enter it as `invoice_date` and save |
-| `retail-einvoice-sepay.refused` | Read `reason`, correct the buyer or the goods, and save |
-| `retail-einvoice-sepay.unconfirmed`, `.not-issued` | SePay does not know whether an invoice was made. See below |
-| `pos.invoice.other-provider` | Another provider may have made the invoice. See below |
+| `environment-missing`, `setting-missing`, `login-refused` | The operator enters the environment, or the client ID and secret |
+| `quota`, `account-blocked` | Top up, or settle it with SePay. It takes up to ten minutes until SePay is asked again |
+| `no-series`, `several-series`, `several-accounts`, `no-account`, `store-unknown` | The operator enters which symbol or account to use, or somebody corrects it at SePay |
+| `another-day` | SePay takes invoices with today's date only. The accountant decides which date is right. See [another date](#another-date) |
+| `refused` | Read `reason`, correct the buyer or the goods, and save |
+| `quantity-too-fine`, `rate-unknown`, `not-exact` | SePay cannot express this receipt. [Make the invoice in SePay's portal and enter it](#an-invoice-made-in-the-providers-portal) |
+| `not-accepted` | The invoice exists, and the tax authority has not accepted it yet. Look at it in SePay's portal when this lasts |
+| `lost` | Nothing yet. The answer of SePay was lost, and the invoice is looked for |
+| `unconfirmed`, `unknown-answer`, `request-unknown`, `taken`, `not-issued` | [An invoice may exist](#when-an-invoice-may-exist) |
 
-**When an invoice may exist, nothing is sent a second time by itself.** Ask the provider about the receipt ID, which is the name of the document. If the provider confirms that it has no invoice, an accountant or an admin writes that into `resend_reason` and saves. The sentence is kept in `releases` with the name and the time, and the invoice is sent again. If an invoice does exist, do not do this: the receipt would get two. A store manager and an AI agent cannot do it.
+These come from the platform:
 
-`to_check` is true for an invoice that was issued but does not agree with its receipt. The plugin checks the amounts before it sends and refuses what would not agree, so this should be rare. List them with `GET /api/doc/PosInvoice?to_check=true`.
+| `reason_code` | What to do |
+| --- | --- |
+| `pos.invoice.other-provider`, `pos.invoice.other-account` | [An invoice may exist](#when-an-invoice-may-exist) at another provider, or in another account or environment |
+| `pos.invoice.only-test` | The invoice was made in the sandbox. An accountant saves the document to have a real one made |
+| `pos.invoice.original-is-test` | The return waits for a real invoice of its sale |
+| `pos.invoice.original-recorded` | The invoice of the sale was entered by hand. Correct it in the provider's portal, and enter the correction |
+
+What the operator or SePay has put right goes out by itself, **but only on the day of the sale.** SePay takes invoices with today's date only. What still waits at midnight is refused with `another-day`, and an accountant has to decide.
+
+`to_check` is true for an invoice that was issued but does not agree with its receipt, or whose amounts SePay does not say. Compare such an invoice with the receipt in SePay's portal. The plugin checks the amounts before it sends and refuses what would not agree, so this should be rare. List them with `GET /api/doc/PosInvoice?to_check=true`.
+
+### Another date
+
+The accountant enters today as `invoice_date` in the `PosInvoice` and saves. For all receipts of a day at once, they create a `PosInvoiceDate` with `business_date`, `invoice_date` and a `note`, for one `store` if needed, and submit it. It takes every receipt of that day that has no invoice and cannot have one, up to 1,000 at a time, and also those that have only one of the sandbox. `changed` says how many were sent, and `left_out` how many still had none. Submit another one when there are more than 1,000. Whether an invoice may carry a later date than its sale is for the accountant to know.
+
+### When an invoice may exist
+
+**Nothing is sent a second time by itself**, neither after saving nor with a new version of the plugin. The document is `Unclear`. The plugin counts as refused only what SePay's documentation says has made no invoice. Everything else, also what SePay reports as failed later on, is left to a person. `GET /api/doc/PosInvoice?status=Unclear` lists them.
+
+There is one case in which the plugin sends again without a person. When no answer came at all, it looks for the invoice for 130 minutes, which is longer than SePay says it works on a request. If SePay then answers with a 404, in the same account and environment, the request counts as never received. It is sent again with the same `reference_code`. Should the first request turn up after all, SePay refuses the second one with a 409 according to its documentation, and a person has to look. Neither has been tried with SePay itself.
+
+Ask the provider about the receipt ID, which is the name of the document. Then an accountant or an admin does one of these:
+
+- **There is no invoice.** Write how you know into `resend_reason` and save. The invoice is sent again. If one does exist, do not do this: the receipt would get two.
+- **There is one.** Enter it as below.
+
+### An invoice made in the provider's portal
+
+An accountant or an admin enters `record_series`, `record_number` and `record_reason` in the `PosInvoice` and saves. The receipt then counts as invoiced, and nothing is ever sent for it again. A slip can be corrected by entering all three again. A return of such a sale cannot be sent from here either, because the provider does not find the original under our reference. Correct the invoice in the portal and enter that one too.
+
+Who decided what, when and why stays in `releases`. A store manager and an AI agent cannot do any of this.
 
 ## Which kind of invoice
 
@@ -84,8 +140,10 @@ This is our reading and not advice. Ask the accountant which kind the shop is re
 ## What is missing
 
 - A shop cannot enter its own credentials.
-- An issued invoice with a mistake in it cannot be replaced from here. Do that in the provider's portal.
-- When many receipts need another date, each one is saved by itself.
+- An issued invoice with a mistake in it cannot be replaced from here. Do that in the provider's portal. SePay does not adjust an invoice that was replaced, so a later return of that sale has to be made in the portal as well, and entered.
+- Apart from another date, each receipt that needs a person is settled by itself.
+- SePay's documentation does not say how a request that failed for want of quota is worded. The plugin asks for the quota before it sends, and recognises such a failure only when the words fit and no quota is left. Any other one becomes `Unclear`.
+- When no store is registered at SePay, the invoice does not name the store. As we read the rules for household businesses, one with several stores needs the address there. Ask the accountant.
 - Nobody is alerted when invoices wait or have to be checked. Somebody has to look at the lists.
 - What the tax authority does with an invoice after accepting it is not followed up.
 - That a line without a VAT rate is sent as not taxable is an assumption. An accountant has to confirm it.
