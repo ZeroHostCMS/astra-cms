@@ -35,7 +35,7 @@ k3d-up:           ## create k3d cluster, build, import, deploy, wait
 	scripts/k3d-up.sh
 
 k3d-down:
-	k3d cluster delete astra
+	k3d cluster delete $(or $(ASTRA_K3D_CLUSTER),astra)
 
 demo:             ## smoke test against http://localhost:8080 (or BASE=...)
 	scripts/demo.sh $(BASE)
