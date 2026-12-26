@@ -194,7 +194,7 @@ Sau đó mở `/pos/` trên máy đó, đăng nhập bằng tài khoản quản 
    - *Chia nhiều cách trả*: một phần tiền mặt, một phần chuyển khoản.
 5. **In** phiếu cho khách hoặc phiếu pha chế qua trình duyệt. Phiếu có ghi rõ đây không phải là hóa đơn thuế.
 
-Nếu khách cần hóa đơn có tên, hãy bấm *Khách lấy hóa đơn* trước khi thu tiền rồi nhập thông tin.
+Nếu khách cần hóa đơn có tên, hãy bấm *Khách lấy hóa đơn* trước khi thu tiền rồi nhập thông tin: xem [Hóa đơn bán lẻ](#hóa-đơn-bán-lẻ).
 
 Chỉ người mở ca mới bán được trong ca đó. Giá hoặc khuyến mãi mới đến máy đang có mạng trong vòng 15 phút, khi mở ca, hoặc khi có mạng lại.
 
@@ -273,9 +273,49 @@ Tài khoản có vai trò `release-bot` mà duyệt thì bị máy chủ từ ch
 
 ## Hóa đơn bán lẻ
 
-<!-- retail-invoices: nội dung phần này đến cùng plugin hóa đơn. Giữ nguyên tiêu đề, trang khác có link tới đây. -->
+Phiếu của máy bán hàng không phải là hóa đơn thuế. Hóa đơn điện tử được lập riêng, ở chế độ nền, qua một plugin cho nhà cung cấp **SePay**.
 
-> **Sẽ được bổ sung.** Phiếu của máy bán hàng không phải là hóa đơn thuế. Máy lưu thông tin khách nhập để lấy hóa đơn cùng với phiếu bán, nhưng phiên bản này không xuất hóa đơn. Cho đến khi phần này được bổ sung, hãy xuất hóa đơn theo quy định bằng cách mà kế toán của bạn hướng dẫn.
+> **Chưa có hóa đơn nào được gửi đến SePay thật.** Plugin được viết theo tài liệu công khai của SePay và mới chỉ kết nối với một bản mô phỏng. Chưa ai xác nhận phần này đáp ứng quy định của pháp luật. Cho đến khi bạn đã [chạy thử với sandbox của SePay](retail-invoices.vi.md#chạy-thử-một-lần-với-sandbox-của-sepay) và kế toán đồng ý, hãy xuất hóa đơn theo cách quán đang làm.
+
+### Quán cần có gì trước
+
+1. **Ý kiến của kế toán** về loại hóa đơn mà quán đã đăng ký. Plugin lập hóa đơn điện tử thông thường, không phải hóa đơn khởi tạo từ máy tính tiền: [dùng loại hóa đơn nào](retail-invoices.vi.md#dùng-loại-hóa-đơn-nào).
+2. **Hợp đồng với SePay** về hóa đơn điện tử, cùng client ID và client secret do SePay cấp.
+3. **Người cài đặt Astra CMS**, để [nhập các thông tin đăng nhập này](retail-invoices.vi.md#nhập-thông-tin-đăng-nhập-của-cửa-hàng). Bạn chưa tự làm được. Đừng nhập chúng vào Desk.
+4. **Một quản trị viên**, để duyệt plugin.
+
+Khi chưa có đủ, quán vẫn bán hàng bình thường. Hóa đơn sẽ chờ, và chưa có hóa đơn nào được phát hành.
+
+### Thu ngân làm gì
+
+Với đa số khách thì không phải làm gì: mỗi phiếu bán và phiếu trả tự có một mục hóa đơn. Với khách muốn có tên hoặc công ty trên hóa đơn, hãy làm **trước khi thu tiền**:
+
+1. Bấm *Khách lấy hóa đơn*.
+2. Nhập *Mã số thuế* và *Tên công ty hoặc người mua*, thêm địa chỉ và email nếu khách cung cấp. Khi có mã số thuế công ty, máy bắt buộc nhập tên, vì thiếu tên thì không xuất được hóa đơn.
+3. Bấm *Lưu*, rồi thu tiền.
+
+Sau khi bán, không thêm người mua ở máy bán hàng được nữa. Quản lý cửa hàng, kế toán hoặc quản trị viên vẫn sửa được trong Desk, ở mục **Pos Invoice**, miễn là chắc chắn chưa có hóa đơn nào được lập.
+
+Khi đã có hóa đơn, số và mã tra cứu hiện ra khi bạn mở lại phiếu trong *Phiếu đã bán* lúc có mạng. **Khi đang chạy thử với sandbox, ở đó cũng hiện một số, nhưng đó không phải là hóa đơn thật.** Đừng đưa bản in như vậy cho khách.
+
+### Kế toán làm gì
+
+Mỗi ngày, hãy xem **Pos Invoice** trong Desk trước giờ đóng cửa. Không có ai được báo khi hóa đơn bị kẹt, và SePay chỉ nhận hóa đơn ghi ngày hôm nay. Cột *Trạng thái* cho biết từng hóa đơn đang ở đâu:
+
+| Trạng thái | Việc cần làm |
+| --- | --- |
+| *Issued* (đã phát hành) | Không cần làm gì, trừ khi có dấu *Kế toán cần kiểm tra*. Khi đó hãy so với phiếu trên trang của SePay |
+| *Pending* (đang chờ), *Issuing* (đang phát hành) | Thường chỉ cần đợi. Nếu mãi không đổi, *Lý do* cho biết đang chờ gì |
+| *Refused* (bị từ chối) | Chưa có hóa đơn. Sửa theo *Lý do* rồi lưu; hóa đơn được gửi lại |
+| *Unclear* (chưa rõ) | **Có thể đã có hóa đơn.** Xem bên dưới |
+| *Issued (test)* (phát hành thử) | Được lập trong sandbox, không có giá trị |
+
+**Unclear** nghĩa là yêu cầu đã được gửi đi nhưng không biết hóa đơn đã được lập hay chưa. Hệ thống không tự gửi lại, vì khách có thể nhận hai hóa đơn. Hãy tìm trên trang của SePay hoặc hỏi SePay, dùng tên của tài liệu làm mã tham chiếu. Sau đó kế toán hoặc quản trị viên làm một trong hai việc:
+
+- **Đã có hóa đơn:** nhập ký hiệu, số và lý do vào ba ô dành cho hóa đơn *lập nơi khác*, rồi lưu.
+- **Chắc chắn chưa có hóa đơn:** ghi vào ô *Gửi lại vì* vì sao bạn biết chắc, rồi lưu. Tìm một lần không thấy thì chưa đủ, vì có thể SePay vẫn đang xử lý. Nếu chưa chắc, đừng gửi lại.
+
+Trước khi làm lần đầu, hãy đọc [Khi có thể đã có hóa đơn](retail-invoices.vi.md#khi-có-thể-đã-có-hóa-đơn). Với hóa đơn bị lỡ ngày, xem [Ngày khác](retail-invoices.vi.md#ngày-khác); những gì chưa làm được nằm ở [Những gì còn thiếu](retail-invoices.vi.md#những-gì-còn-thiếu).
 
 ## Giới hạn
 
@@ -295,6 +335,7 @@ Tài khoản có vai trò `release-bot` mà duyệt thì bị máy chủ từ ch
 
 **Chưa thử bao giờ**
 
+- Hóa đơn điện tử với SePay thật.
 - Safari và iOS, cũng như bất kỳ điện thoại hay máy tính bảng thật nào. Máy bán hàng mới được thử trong Chrome trên máy tính, ở kích thước màn hình của điện thoại và máy tính bảng.
 - Máy in phiếu thật.
 - Trình đọc màn hình.
