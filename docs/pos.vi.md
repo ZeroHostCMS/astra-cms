@@ -131,7 +131,7 @@ Mã đã đặt thì không đổi được, vì phiếu cũ còn dùng. Không 
 1. **Recipe** (công thức): một ly cần những gì, ví dụ 18 g cà phê và 200 ml sữa. Cỡ nào tốn nhiều hơn thì tạo thêm công thức cho cỡ đó. Bấm **Submit**, vì bản nháp chưa được dùng.
 2. **Stock Entry** loại *Nhập kho*: số hàng đang có, kèm giá của một đơn vị. Bấm **Submit**. Nếu quán tính thuế theo phương pháp khấu trừ, hãy nhập giá chưa có thuế.
 
-Món chưa có công thức vẫn bán được, nhưng kho không bị trừ gì. Khi đóng ca, ca cho biết có bao nhiêu phiếu như vậy và được đánh dấu cần xem lại.
+Món chưa có công thức vẫn bán được, nhưng kho không bị trừ gì. Khi đóng ca, ca cho biết có bao nhiêu phiếu như vậy (*Số phiếu có món không có công thức*). Riêng điều này không làm ca bị đánh dấu cần xem lại, nên quán không dùng công thức sẽ không bị nhắc mỗi ngày. Món chỉ có công thức cho cỡ khác thì vẫn làm ca bị đánh dấu, vì khi đó còn thiếu công thức.
 
 ### 9. Quầy (quản lý cửa hàng)
 
@@ -206,12 +206,12 @@ Hàng đóng gói được nhập lại kho, đồ đã pha chế thì không. Q
 
 Ca đã đóng thì không sửa được nữa. Phiếu đến sau đó vẫn được nhận, số phiếu có thêm `-L` ở cuối và được ghi sổ riêng, còn ca được đánh dấu *Cần xem lại*. Quản lý, kế toán hoặc quản trị viên kiểm tra rồi duyệt một **Pos Shift Review** ghi lại điều đã thấy.
 
-Ca cũng được đánh dấu khi có phiếu chưa được duyệt, khi có hàng chưa trừ kho, và trong hai trường hợp sau. Ca và bản xem lại đều cho biết mỗi loại có bao nhiêu phiếu:
+Ca cũng được đánh dấu khi có phiếu chưa được duyệt, khi có hàng đáng lẽ phải trừ kho mà chưa trừ, và trong hai trường hợp sau. Ca và bản xem lại đều cho biết mỗi loại có bao nhiêu phiếu:
 
 - *Số phiếu chưa xác nhận được giá.* Giá khác với bảng giá, máy chủ không kiểm tra được, hoặc máy bán theo thực đơn đã thay đổi trước khi mở ca. Trong danh sách phiếu bán, cột kiểm tra giá cho biết là trường hợp nào.
 - *Số phiếu có giờ không khớp.* Đồng hồ của thiết bị sai quá 10 phút, hoặc phiếu ghi giờ bán trước khi mở ca.
 
-Không nhất thiết có ai làm sai: máy mất kết nối lâu hoặc chưa chỉnh đồng hồ cũng gây ra điều này. Một ngày mất kết nối không làm ca bị đánh dấu, kể cả khi thực đơn thay đổi trong ngày. Thực đơn đổi qua đổi lại thì có thể: khi có người sửa thực đơn về lại như trước, ví dụ hết giờ giá buổi tối hoặc món đã hết hàng nên lại bị tắt, phiếu bán theo thực đơn kia mà đến ngay sau đó vẫn bị đánh dấu dù giá đúng. Nếu giá thay đổi theo giờ, hãy dùng khuyến mãi có giờ áp dụng: cách này không làm thực đơn thay đổi. Hãy so các phiếu với thực đơn của ngày hôm đó và hỏi thu ngân.
+Không nhất thiết có ai làm sai: máy mất kết nối lâu hoặc chưa chỉnh đồng hồ cũng gây ra điều này. Một ngày mất kết nối không làm ca bị đánh dấu, kể cả khi thực đơn thay đổi trong ngày. Thực đơn đổi qua đổi lại thì có thể: khi có người sửa thực đơn về lại như trước, ví dụ hết giờ giá buổi tối hoặc món đã hết hàng nên lại bị tắt, phiếu bán theo thực đơn kia mà đến sau đó vẫn bị đánh dấu dù giá đúng. Nếu giá thay đổi theo giờ, hãy dùng khuyến mãi có giờ áp dụng: cách này không làm thực đơn thay đổi. Hãy so các phiếu với thực đơn của ngày hôm đó và hỏi thu ngân.
 
 Vì vậy có thể có hai phiếu in cùng một số. Hãy so giờ và tổng tiền.
 

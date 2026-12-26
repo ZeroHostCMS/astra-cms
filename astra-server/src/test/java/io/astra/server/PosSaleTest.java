@@ -770,7 +770,7 @@ class PosSaleTest {
         Map<String, Object> sale = sale("sale-gaps", shift, "TEA 1 20000", "WATER 1 10000");
         assertFalse(send("sale-gaps", sale).then().statusCode(201).extract().asString().contains("NoRecipe"));
         Document cost = cost("sale-gaps", sale);
-        assertEquals("Incomplete", cost.getString("stock_check"));
+        assertEquals("NoRecipe", cost.getString("stock_check"));
         assertEquals(List.of("TEA NoRecipe"), gaps(cost));
         assertEquals(List.of("WATER -1 -4333 152"), rows(cost));
         for (int i = 0; i < 5; i++) sold("sale-gaps", sale("sale-gaps", shift, "WATER 50 10000"));   // more than there is

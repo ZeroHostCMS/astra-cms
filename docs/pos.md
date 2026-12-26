@@ -131,7 +131,7 @@ Codes stay for good, because past receipts refer to them. To stop selling someth
 1. **Recipe**: what one drink is made of, for example 18 g of coffee and 200 ml of milk. Make another one for a size that takes more. Press **Submit**, because a draft is not used.
 2. **Stock Entry** with purpose *Receipt*: what you have now, with its cost per unit. Press **Submit**. Under the deduction method, enter costs without VAT.
 
-A drink without a recipe can still be sold. Nothing then leaves the stock. When the shift is closed, it says how many receipts that concerns and is marked for review.
+A drink without a recipe can still be sold. Nothing then leaves the stock. When the shift is closed, it says how many receipts that concerns (*Receipts with items that have no recipe*). That alone does not mark the shift for review, so a shop without any recipe is not told the same thing every day. A drink that has recipes only for other sizes does mark it, because then a recipe is missing.
 
 ### 9. The register (store manager)
 
@@ -206,12 +206,12 @@ Packed goods go back into stock, drinks that were made do not. The manager can c
 
 A closed shift is final. A receipt that arrives later is accepted, gets `-L` behind its number and is posted on its own, and the shift is marked *To be reviewed*. A manager, an accountant or an admin looks into it and submits a **Pos Shift Review** with what they found.
 
-The shift is marked as well when receipts were never submitted, when goods were not taken from stock, and in these two cases. The shift and its review say how many receipts there are of each:
+The shift is marked as well when receipts were never submitted, when goods should have been taken from stock and were not, and in these two cases. The shift and its review say how many receipts there are of each:
 
 - *Receipts whose price was not confirmed.* The price differs from the price book, the server could not check it, or the till sold by a menu that had changed before the shift was opened. In the list of sales, *Price check* tells which.
 - *Receipts whose time does not fit.* The clock of the device was wrong by more than 10 minutes, or the receipt says it was made before the shift.
 
-Nobody has to have done anything wrong: a till that was without a connection for long, or whose clock is not set, does this too. A day without a connection does not mark the shift, even when the menu changes during it. A menu that goes to and fro can: when it is changed back by hand to what it was before, such as evening prices that end or an item that is sold out and switched off again, a receipt made by the other menu that arrives just after that is marked, although its price was right. For prices that change with the hour, use a promotion with hours: it does not change the menu. Compare the receipts with the menu of that day and ask the cashier.
+Nobody has to have done anything wrong: a till that was without a connection for long, or whose clock is not set, does this too. A day without a connection does not mark the shift, even when the menu changes during it. A menu that goes to and fro can: when it is changed back by hand to what it was before, such as evening prices that end or an item that is sold out and switched off again, a receipt made by the other menu that arrives after that is marked, although its price was right. For prices that change with the hour, use a promotion with hours: it does not change the menu. Compare the receipts with the menu of that day and ask the cashier.
 
 Two receipts can have the same number on paper because of this. Compare the time and the total.
 
