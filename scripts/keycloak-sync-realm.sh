@@ -11,6 +11,7 @@
 # password, a client that exchanges a password for a token, clients with public secrets, and the demo SAML identity provider
 # with its realm; the attributes of existing clients follow the file, and SAML brokering is pointed at the public origin BASE.
 # It changes a Keycloak on this machine only: at BASE when that is http://localhost:PORT, else at the port of the k3d cluster.
+# It cannot tell when a port-forward or an SSH tunnel leads from there to another machine: close those first.
 if (( BASH_VERSINFO[0] < 5 )); then
   for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [[ -x $b ]] && exec "$b" "$0" "$@"; done
   echo "Bash 5+ is required: brew install bash" >&2; exit 1
@@ -90,8 +91,8 @@ if [[ -z $DEMO ]]; then
   kc GET "${KC}/clients?clientId=astra-server" | jq -e 'length > 0' >/dev/null \
     || echo "The realm has no client astra-server, which the server needs. Create it with a secret of your own; the one in this repository is public" >&2
   if (( ${#LOCAL_ONLY[@]} )); then
-    echo "These clients allow addresses at localhost, as every new one does: ${LOCAL_ONLY[*]}. In Keycloak put those of your installation in their place,"
-    echo "  under \"Valid redirect URIs\" and under \"Valid post logout redirect URIs\"; until then nobody can sign in and out there"
+    echo "These clients allow addresses at localhost, as every new one does: ${LOCAL_ONLY[*]}. For an installation, remove them in Keycloak"
+    echo "  under \"Valid redirect URIs\" and \"Valid post logout redirect URIs\", and enter its own address in both where it is missing: without it nobody can sign in or out there"
   fi
   if kc GET "${KC}/clients?clientId=astra-dev-cli" | jq -e 'length > 0' >/dev/null; then
     echo "The realm has the client astra-dev-cli, so somebody added the demo to it. If real people use it, delete the demo users (their password is public), the clients astra-dev-cli, scim-acme and scim-globex and the identity provider acme-corp with the realm acme-corp-idp, and change the secret of astra-server if it is the one in this repository" >&2
