@@ -122,10 +122,11 @@ public class TenantResource {
             if (body.temporaryPassword() == null || body.temporaryPassword().isBlank()) {
                 throw IamException.badRequest(Message.of("iam.user.password-required"));
             }
-            userId = directory.createUser(new KeycloakDirectory.NewUser(body.username(), body.email(),
-                    body.firstName(), body.lastName(), body.temporaryPassword()));
+            userId = directory.createMember(tenant, new KeycloakDirectory.NewUser(body.username(), body.email(),
+                    body.firstName(), body.lastName(), body.temporaryPassword()), body.role());
+        } else {
+            directory.assignRole(tenant, userId, body.role());
         }
-        directory.assignRole(tenant, userId, body.role());
         return Response.status(created ? 201 : 200).entity(member(tenant, userId)).build();
     }
 
