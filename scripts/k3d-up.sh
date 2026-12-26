@@ -111,7 +111,7 @@ kube -n astra rollout restart deployment/partner-sandbox   # it reads its script
 kube -n astra rollout status deployment/partner-sandbox --timeout=180s
 kube -n astra rollout restart deployment/keycloak       # pick up a re-imported image or a new public URL
 kube -n astra rollout status deployment/keycloak --timeout=420s
-ASTRA_REALM_FILE="$KC_DIR/realm/astra-realm.json" scripts/keycloak-sync-realm.sh "${PUBLIC_URL}"           # the realm persists; add what the realm file gained since
+ASTRA_REALM_FILE="$KC_DIR/realm/astra-realm.json" scripts/keycloak-sync-realm.sh --demo "${PUBLIC_URL}"   # the realm persists; add what the realm file gained since
 kube -n astra rollout restart deployment/astra-server   # pick up a re-imported image with the same tag
 kube -n astra rollout status deployment/astra-server --timeout=300s
 scripts/db-setup.sh k3d                                    # now the CDC publication, on the migrated schema

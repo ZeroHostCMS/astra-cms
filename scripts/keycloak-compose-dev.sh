@@ -29,5 +29,5 @@ plain_http() {
   echo "Compose Keycloak: $* accept plain HTTP from the host (dev only)."
 }
 plain_http master astra
-env -u ASTRA_K3D_CLUSTER -u ASTRA_KUBECONFIG KC_ADMIN_PASSWORD="$ADMIN_PASSWORD" scripts/keycloak-sync-realm.sh http://localhost:8180
+env -u ASTRA_K3D_CLUSTER -u ASTRA_KUBECONFIG KC_ADMIN_PASSWORD="$ADMIN_PASSWORD" scripts/keycloak-sync-realm.sh --demo http://localhost:8180
 plain_http acme-corp-idp   # the demo SAML IdP realm; the sync above creates it on a Keycloak older than the realm file

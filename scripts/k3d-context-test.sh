@@ -86,14 +86,14 @@ echo "scripts/k3d-up.sh"
 fresh k3d-astra astra 8080
 runs "the usual cluster" scripts/k3d-up.sh
 only k3d-astra; has 'k3d image import astra/server:dev astra/keycloak:dev astra/cdc:dev -c astra'; has 'image: astra/server:dev'
-has 'docker build -q -t astra/keycloak:dev deploy/keycloak'; has 'sync http://localhost:8080 realm=deploy/keycloak/realm/astra-realm.json context=k3d-astra'
+has 'docker build -q -t astra/keycloak:dev deploy/keycloak'; has 'sync --demo http://localhost:8080 realm=deploy/keycloak/realm/astra-realm.json context=k3d-astra'
 ok "without variables: the cluster astra, its images, port and realm"
 has 'apply --server-side --field-manager=astra-demo -f -'; has 'rollout restart deployment/partner-sandbox'
 if grep -q 'astra-partners.*production' "$CALLS"; then fail "the café got an access to a real invoice service"; fi
 ok "the café's access to the imitated invoice service is added to what the Secret has, and the imitation starts anew"
 fresh k3d-astra astra 8080
 runs "a phone in the same network" ASTRA_PUBLIC_URL=http://192.168.1.20:8080 scripts/k3d-up.sh
-only k3d-astra; has 'sync http://192.168.1.20:8080'; ok "the usual cluster at the address for a phone, as ever"
+only k3d-astra; has 'sync --demo http://192.168.1.20:8080'; ok "the usual cluster at the address for a phone, as ever"
 fresh ""
 runs "a new usual cluster" scripts/k3d-up.sh
 [[ $(cat "$CLUSTERS") == "astra 8080" && $(cat "$HOME/.kube/config") == "current-context: k3d-astra" ]] || fail "the new cluster is not as before"
@@ -119,7 +119,7 @@ stops "a file of somebody else" "did not write it" "${SECOND[@]}" "ASTRA_KUBECON
 stops "another port for the usual cluster" "on port 8080 and not 9080" ASTRA_K3D_PORT=9080 scripts/k3d-up.sh
 runs "a second cluster" "${SECOND[@]}" scripts/k3d-up.sh
 runs "a second cluster again" "${SECOND[@]}" scripts/k3d-up.sh
-only k3d-cafe; has 'image: astra/server:cafe'; has '-c cafe'; has 'sync http://localhost:9080'
+only k3d-cafe; has 'image: astra/server:cafe'; has '-c cafe'; has 'sync --demo http://localhost:9080'
 if grep -q ':dev\|-c astra' "$CALLS"; then fail "it used images or the cluster of the usual stack"; fi
 [[ $(cat "$HOME/.kube/config") == "current-context: k3d-astra" && $(sort "$CLUSTERS" | tr '\n' ,) == "astra 8080,cafe 9080," ]] || fail "the usual stack changed"
 ok "a second cluster, twice: it alone is reached, and the usual kubeconfig stays"
@@ -154,7 +154,52 @@ has 'psql'; ok "on a terminal with YES=1: deletes without a question"
 echo "current-context: k3d-other" > "$HOME/.kube/config"
 stops "no variables, and kubectl talks to another cluster" "kubectl talks to 'k3d-other'" scripts/demo-reset.sh
 
-echo "scripts/keycloak-sync-realm.sh"
+echo "scripts/keycloak-sync-realm.sh, what it adds to a realm"
+# A Keycloak that has a client astra-server and no groups, and writes down what it is sent.
+mv "$BIN/curl" "$BIN/curl.off"
+stub "$BIN/curl" <<'S'
+method=GET url= body= code=
+while (( $# )); do case $1 in -X) method=$2; shift 2 ;; --data-binary) body=$2; shift 2 ;; -w) code=1; shift 2 ;; -H|-d|-o|--data-urlencode) shift 2 ;; http*) url=$1; shift ;; *) shift ;; esac; done
+echo "curl $method $url $body" >> "$CALLS"
+status=200; case "$method $url" in
+  *"/token") echo '{"access_token":"t"}' ;;
+  *partialImport) echo '{"added":1,"skipped":0}' ;;
+  "GET "*clients?clientId=*) echo '[{"id":"c1","clientId":"x"}]' ;;
+  "GET "*/clients/c1) echo '{"id":"c1","attributes":{"post.logout.redirect.uris":"https://shop.example/"}}' ;;
+  "GET "*service-account-user) echo '{"id":"u1"}' ;;
+  "GET "*group-by-path*) grep -q "POST .*/groups" "$CALLS" && echo '{"id":"g1"}' || status=404 ;;
+  "GET "*/identity-provider/instances/*mappers) echo '[]' ;;
+  "GET "*/identity-provider/instances/*) echo '{"config":{"singleSignOnServiceUrl":"http://x/realms/acme-corp-idp/protocol/saml","entityId":"e"}}' ;;
+  "GET "*/roles*) echo '[]' ;;
+  *) echo '{}' ;;
+esac
+[[ -z $code ]] || printf '\n%s' "$status"
+S
+writes() { grep -E '^curl (POST|PUT|DELETE|PATCH) ' "$CALLS" | grep -v '/protocol/openid-connect/token' || true; }
+fresh ""
+runs "the form for a real realm" KC_ADMIN_PASSWORD=x "$SYNC" http://localhost:8080
+[[ $(writes | grep -c partialImport) == 1 && $(writes | grep partialImport | sed 's/^[^{]*//' | jq -c '[keys, (.clients | map(.clientId)), (.roles | keys)]') == '[["clients","ifResourceExists","roles"],["astra-mobile","astra-desk","astra-pos"],["realm"]]' ]] \
+  || fail "it imports something else than three clients and the realm roles"
+if writes | grep -vE '^curl POST http://localhost:8080/auth/admin/realms/astra/partialImport |^curl PUT http://localhost:8080/auth/admin/realms/astra/clients/c1 ' | grep -q .; then fail "it changes something besides clients and roles"; fi
+if writes | grep -qE '"(users|groups|credentials|secret|username)":|local-secret|astra-dev-cli|scim-acme'; then fail "it sends a user, a group or a public secret"; fi
+says 'left out'; says 'astra-dev-cli'; says 'users with a public password'
+ok "called with nothing: three clients without a secret and the roles; no user, no group, no identity provider"
+[[ $(writes | grep '/clients/c1 ' | sed 's/^[^{]*//' | jq -r '.attributes["post.logout.redirect.uris"]' | sort -u) == https://shop.example/ ]] || fail "it replaced an address of the installation"
+writes | grep '/clients/c1 ' | grep -q 'pkce.code.challenge.method' || fail "it does not add a missing attribute"
+ok "an existing client gets what it lacks and keeps its own addresses"
+fresh ""
+runs "the form for the demo" KC_ADMIN_PASSWORD=x "$SYNC" --demo http://localhost:8080
+writes | grep partialImport | grep -q '"username":"yen"' || fail "--demo sends no users"
+writes | grep partialImport | grep -q 'astra-dev-cli' || fail "--demo sends no client for the scripts"
+writes | grep -q '/groups' || fail "--demo sends no groups"
+ok "with --demo: users, groups and the client of the scripts as well"
+stops "an option that it does not know" "usage:" "$SYNC" --all
+stops "two addresses" "usage:" "$SYNC" http://localhost:8080 http://localhost:9080
+mv "$BIN/curl.off" "$BIN/curl"
+grep -q 'sync-realm.sh --demo' scripts/keycloak-compose-dev.sh || fail "the Compose stack does not ask for the demo users"
+ok "the Compose stack asks for the demo users"
+
+echo "scripts/keycloak-sync-realm.sh, which Keycloak it reaches"
 fresh k3d-astra astra 8080 cafe 9080
 stops "the address of the second cluster with the password of the usual one" "is not the address of the cluster k3d-astra" $SYNC http://localhost:9080
 stops "the name of a second cluster, but the usual kubeconfig" "kubectl talks to 'k3d-astra'" ASTRA_K3D_CLUSTER=cafe $SYNC http://localhost:9080
