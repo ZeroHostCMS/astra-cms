@@ -173,6 +173,10 @@ echo "current-context: k3d-astra" > "$HOME/.kube/config"
 $SYNC > "$ROOT/out" 2>&1 || true
 has 'http://localhost:8080/auth/realms/master'; has 'password=secret'; says 'cluster k3d-astra at http://localhost:8080'
 ok "without variables: the usual cluster, by name"
+# A shell that does not have the folder of k3d in its PATH, with all other stand-ins where it finds them.
+mkdir "$ROOT/without-k3d"; cp "$BIN"/{kubectl,docker,curl,sleep} "$ROOT/without-k3d/"
+: > "$CALLS"; PATH="$ROOT/without-k3d:$(dirname "$(command -v jq)"):/usr/bin:/bin" "$BASH" $SYNC > "$ROOT/out" 2>&1 || true
+has 'http://localhost:8080/auth/realms/master'; ok "k3d is found in ~/.local/bin as well"
 : > "$CALLS"; NO_SECRET=1 $SYNC http://localhost:8180 > "$ROOT/out" 2>&1 || true
 has 'password=astra-local-admin'; ok "no cluster that answers: the password of a local Keycloak, as ever"
 

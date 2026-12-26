@@ -2,6 +2,7 @@
 # cannot be mistaken for each other. Works with the Bash 3.2 of macOS, like scripts/k3d-up.sh.
 #   ASTRA_K3D_CLUSTER   name of the cluster (astra)
 #   ASTRA_KUBECONFIG    file for the access to it, from the root folder on (the usual kubeconfig)
+export PATH="$HOME/.local/bin:$PATH"   # where k3d is often installed
 K3D_CLUSTER="${ASTRA_K3D_CLUSTER:-astra}"
 K3D_CONTEXT="k3d-${K3D_CLUSTER}"
 # The file holds the admin key of the cluster. Every script works in the folder of the repository, where a relative path would lead.
