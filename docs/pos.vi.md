@@ -296,7 +296,7 @@ Với đa số khách thì không phải làm gì: mỗi phiếu bán và phiế
 
 Sau khi bán, không thêm người mua ở máy bán hàng được nữa. Quản lý cửa hàng, kế toán hoặc quản trị viên vẫn sửa được trong Desk, ở mục **Pos Invoice**, miễn là chắc chắn chưa có hóa đơn nào được lập.
 
-Khi đã có hóa đơn, số và mã tra cứu hiện ra khi bạn mở lại phiếu trong *Phiếu đã bán* lúc có mạng. **Khi đang chạy thử với sandbox, ở đó cũng hiện một số, nhưng đó không phải là hóa đơn thật.** Đừng đưa bản in như vậy cho khách.
+Khi hóa đơn thật đã được phát hành, số và mã tra cứu hiện trên phiếu, cả trên màn hình lẫn bản in, khi bạn mở lại phiếu trong *Phiếu đã bán* lúc có mạng. Với hóa đơn từ lần chạy thử với sandbox, màn hình ghi *Hóa đơn thử, không có giá trị pháp lý*, còn bản in không ghi gì về hóa đơn đó. Với mọi trạng thái khác, cả hai đều không nhắc đến hóa đơn điện tử.
 
 ### Kế toán làm gì
 

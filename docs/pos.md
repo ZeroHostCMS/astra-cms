@@ -296,7 +296,7 @@ Nothing for most customers: every sale and every return gets its entry for an in
 
 The buyer cannot be added at the till after the sale. A store manager, an accountant or an admin can still correct it in Desk, under **Pos Invoice**, as long as no invoice can exist.
 
-Once the invoice is there, its number and lookup code show when you open the receipt again under *Receipts* with a connection. **During a trial with the sandbox a number shows there too, and it is not a real invoice.** Do not give such a printout to a customer.
+Once a real invoice is issued, its number and lookup code show on the receipt, on the screen and on paper, when you open it again under *Receipts* with a connection. For an invoice from a trial with the sandbox, the screen says *Test invoice without legal value*, and the paper says nothing about it. With any other status, neither mentions an invoice.
 
 ### What the accountant does
 
