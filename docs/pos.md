@@ -1,0 +1,267 @@
+# Point of sale for a café or a small food shop
+
+<p><b>English</b> · <a href="pos.vi.md">Tiếng Việt</a></p>
+
+Astra has a till that runs in a browser, on a phone, a tablet or a computer. It sells drinks with sizes and toppings, takes cash and VietQR, goes on selling without a connection, and counts the cash at the end of a shift. Every sale takes its ingredients from stock, and every closed shift is posted to the ledger.
+
+This page is for a shop owner, and for whoever installs the till. It describes what runs from this repository today. Astra is pre-release, so read the [limits](#limits) before you use it with real money.
+
+> **Ask your accountant.** The accounts, the tax rates and the tax method on this page are proposals. They are not tax advice. The shop's accountant has to confirm every one of them before the first real sale.
+
+- [Try it with the demo shop](#try-it-with-the-demo-shop)
+- [Set up your own shop](#set-up-your-own-shop)
+- [A day at the till](#a-day-at-the-till)
+- [Without a connection](#without-a-connection)
+- [Returns](#returns)
+- [Counting the cash and closing](#counting-the-cash-and-closing)
+- [Promotions: an agent proposes, a person approves](#promotions-an-agent-proposes-a-person-approves)
+- [Retail invoices](#retail-invoices)
+- [Limits](#limits)
+
+## Try it with the demo shop
+
+```bash
+make k3d-up && make demo-seed             # the whole platform and the demo data, on local Kubernetes
+open http://localhost:8080/pos/           # the till
+open http://localhost:8080/desk/          # Desk, where the shop is set up
+```
+
+`make demo-seed` fills the tenant `saigon-express` with a café: one register, three things to sell, recipes and stock. Everybody's password is `Astra@123`.
+
+| User | Role | Does |
+| --- | --- | --- |
+| `phuc` | store manager | Sign in at the till first and choose the register for this device |
+| `yen` | cashier | Then open a shift and sell |
+| `khoa` | accountant | Accounts, taxes, the bank account |
+| `mai` | admin | Everything above |
+| `aibot` | `release-bot` | The account of an AI agent: it proposes and cannot approve |
+
+The bank account of the demo is fake. Do not send money to it.
+
+## Set up your own shop
+
+It takes three people, or one person with three accounts: the **owner** (`admin`), the **accountant** (`accountant`) and the **store manager** (`store-manager`). Follow the order below, because later steps refer to earlier ones.
+
+Everything after step 1 is entered in Desk, at `/desk/`. Its buttons are in English: **New** opens a form, **Create** saves it, **Submit** approves it. Field names follow the language of your browser.
+
+### 1. The shop, its people and their roles
+
+Whoever runs the platform makes the shop and its first administrator. `$TOKEN` is an access token of a platform administrator (`platform` in the demo).
+
+```bash
+BASE=http://localhost:8080
+ISSUER=$(curl -s "$BASE/api/iam/config" | jq -r .issuer)
+TOKEN=$(curl -s "$ISSUER/protocol/openid-connect/token" -d grant_type=password -d client_id=astra-dev-cli \
+  -d scope=openid -d username=platform -d 'password=Astra@123' | jq -r .access_token)
+
+curl -X POST "$BASE/api/iam/tenants" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"id":"quan-nho","name":"Quán Nhỏ","publicSignup":false}'
+curl -X POST "$BASE/api/iam/tenants/quan-nho/members" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"username":"chuquan","firstName":"Chủ","lastName":"Quán","email":"chuquan@example.com","role":"admin","temporaryPassword":"Tam-thoi-1"}'
+```
+
+The second request adds everybody else too, each with their own role. The owner can send it with their own token. There is no screen for it yet. A new person has to choose a password when they first sign in.
+
+| Role | Who | What they do |
+| --- | --- | --- |
+| `admin` | Owner | Everything, including the company and its settings |
+| `accountant` | Accountant | Accounts, tax rates, the bank account; reads all sales |
+| `store-manager` | Store manager | Menu, stock, registers, promotions, returns, closing any shift |
+| `cashier` | Cashier | Sells in their own shift; reads only their own sales, and no costs |
+| `release-bot` | An AI agent | Proposes promotions and explains shifts; approves nothing |
+
+Give every cashier an account of their own. The cash of a shift is counted against the person who opened it. One person has one role in a shop.
+
+### 2. The company (owner)
+
+1. **Tenant Settings**: language `vi`, time zone `Asia/Ho_Chi_Minh`, currency `VND`. Do this first. Without it the shop's day follows UTC, so in Vietnam it would begin at 7 in the morning. The currency cannot change after the first entry in the ledger.
+2. **Company**: legal name, tax code, address and tax method. `Deduction` puts VAT on receipts and into the ledger. `Direct` leaves it out. Ask the accountant which one applies.
+
+### 3. The accounts (accountant)
+
+Create the accounts first, then the two documents that say what they are for, in this order. The till cannot open a shift without both.
+
+| Document | Field | Account the demo proposes |
+| --- | --- | --- |
+| **Inventory Accounts** | Inventory | 152 |
+| | Cost of goods sold | 632 |
+| | Goods received: paid from or owed to | 1111 |
+| | Goods issued | 642 |
+| | Missing and found in a stock count | 1381 and 3381 |
+| **Pos Accounts** | Cash, bank | 1111, 112 |
+| | Revenue, VAT payable | 511, 33311 |
+| | Cash missing and cash found at closing | 1381 and 3381 |
+| | Largest difference a cashier may close with | 20,000 VND |
+
+These are the numbers that `make demo-seed` enters. They are a proposal that your accountant has to confirm.
+
+You can also add **Stock Reasons**, such as "Owed to supplier" with account 331. Whoever receives goods then picks a reason and never an account.
+
+### 4. The bank account for VietQR (accountant or owner)
+
+**Pos Bank Account**: the six digits of the bank (BIN), the account number and the holder. Leave the store empty to use it for every store. Check all three twice, because customers will pay into this account. The server records who changed it and when, and a store manager cannot change it.
+
+### 5. Taxes (store manager or owner; the accountant can correct them)
+
+A **Tax Category** has a rate, and can have later rates with the day on which each begins.
+
+> **Before 1 January 2027.** As we read the rules on 25 December 2026, the reduced VAT rate of 8% ends on 31 December 2026, and 10% applies from the next day unless a new text appears. Enter it now: rate `8`, and under *Later rates* the first day `2027-01-01` with rate `10`. Then connect every till once, so that it fetches the new price book. From then on a till changes the rate at midnight by itself, also without a connection. A till that never fetched it goes on with 8%. Your accountant has to confirm which goods have which rate.
+
+Prices include VAT and stay the same when the rate changes. If you want to charge more, change the prices yourself.
+
+### 6. The store and its warehouse (store manager)
+
+1. **Store**: a code, a name and the address on the receipt.
+2. **Warehouse**: where the ingredients are, for example the bar. Name the store it belongs to.
+
+### 7. Units, items and options (store manager)
+
+1. **UoM** (units): litre, millilitre, kilogram, gram, cup, bottle. Tick *Allows fractions* for what can be divided.
+2. **Item Group**: coffee, other drinks, ingredients. Groups are the tabs on the till.
+3. **Item**:
+   - An ingredient, such as milk: *Kept in stock*, stock unit litre, and under *Other units* 1 millilitre = 0.001.
+   - A drink made to order, such as a latte: *On sale*, with a price and a tax category, and **not** *Kept in stock*.
+   - Something sold as it is, such as a bottle of water: both *Kept in stock* and *On sale*.
+4. **Modifier Group**: sizes, sugar, toppings. Each option can change the price. *Size code* chooses the recipe of that size, and *Effects on ingredients* says, for example, that "less milk" takes half.
+
+Codes stay for good, because past receipts refer to them. To stop selling something, clear *Active*.
+
+### 8. Recipes and opening stock (store manager)
+
+1. **Recipe**: what one drink is made of, for example 18 g of coffee and 200 ml of milk. Make another one for a size that takes more. Press **Submit**, because a draft is not used.
+2. **Stock Entry** with purpose *Receipt*: what you have now, with its cost per unit. Press **Submit**. Under the deduction method, enter costs without VAT.
+
+A drink without a recipe can still be sold. Nothing then leaves the stock. When the shift is closed, it says how many receipts that concerns and is marked for review.
+
+### 9. The register (store manager)
+
+**Pos Register**: a prefix for receipt numbers (`K1` gives `K1-261231-0042`), the store, the warehouse, and whether it takes cash, VietQR or both. One register belongs to one device.
+
+Then open `/pos/` on that device, sign in as the store manager and choose the register. Sign out. The device is ready for the first cashier.
+
+### For whoever installs it
+
+- **HTTPS.** Browsers give a page what this till needs only over `https://` or on `localhost`. At a plain `http://` network address nobody can sign in.
+- **Address.** Add the address of your installation, ending in `/pos/`, to the redirect addresses of the Keycloak client `astra-pos`, and set the same address, ending in `/desk/`, for `astra-desk`.
+- **An existing Keycloak** gets the client from `scripts/keycloak-sync-realm.sh`.
+- **The realm in this repository is for demos.** Its passwords are public, and its client `astra-dev-cli` exchanges a password for a token. Do not use it for a real shop.
+- **Home screen.** Add the till to the home screen of the device, so that the browser is less likely to clear its data. *Sending status* on the till says whether the browser has promised to keep it.
+- **Before an upgrade, close every shift.** A shift that stays open while the server is upgraded to this version does not hold its register, so somebody could open a second one beside it.
+
+## A day at the till
+
+1. **Sign in** with your own account, and say that the name on the screen is yours.
+2. **Open the shift**: count the cash in the drawer and enter it. This needs a connection.
+3. **Sell**: tap an item, choose its options, then *Add to order*, or *Add and pay* for one drink.
+4. **Take the money**:
+   - *Cash*: tap the amount that the customer hands over. The till shows the change.
+   - *VietQR*: show the code. **Look at the shop's banking app** and tap *I have seen the transfer* only when it has arrived. The till does not know, and no bank tells it.
+   - *Split the payment*: part in cash, part by transfer.
+5. **Print** the receipt, or the ticket for the bar, through the browser. The receipt says that it is not a tax invoice.
+
+If the customer wants an invoice in their name, tap *Customer wants an invoice* before you take the money, and enter the details.
+
+Only the person who opened the shift can sell in it. A new price or promotion reaches a connected till within 15 minutes, when a shift is opened, or when the connection comes back.
+
+## Without a connection
+
+After it was opened once with a connection, the till opens and sells without one. The receipt is stored on the device before the customer gets it. When the connection is back, the till sends every receipt, and each one counts once even if it was sent several times.
+
+| Works without a connection | Needs a connection |
+| --- | --- |
+| Selling, with prices and promotions | Signing in |
+| Cash, and showing the VietQR code | Opening and closing a shift |
+| Printing | Returns |
+
+The header shows how many receipts are waiting. Remember three things:
+
+- **Unsent receipts exist only on that device.** They are lost if the device is lost or broken, or if somebody clears the browser's data.
+- **They are sent only while the page is open and the cashier who made them is signed in.** Keep the page open until nothing is waiting. If the cashier does not come back, a store manager can send them.
+- **You need another connection to see a VietQR payment**, such as a phone with mobile data. Without one, take cash.
+
+If the server refuses a receipt, the till keeps it, shows it as needing attention, and goes on sending the others.
+
+## Returns
+
+Only a store manager or an admin can take goods back. It needs a connection and an open shift.
+
+1. Sign in as the manager, open *Receipts* and find the receipt by its number.
+2. Tap *Return items*, and choose what comes back and how the money is returned.
+3. **Wait until the till says *Return saved*, then hand out the money.** If the connection breaks in between, the till says not to pay.
+
+Packed goods go back into stock, drinks that were made do not. The manager can change that for each line. However many returns a receipt has, the customer never gets back more than they paid. A return cannot be cancelled.
+
+## Counting the cash and closing
+
+1. Send all receipts. Then open *Count cash and close shift*. The till stops selling.
+2. Count all the cash in the drawer, with the opening cash, and enter the sum.
+3. Tap *Close shift*. Only now does the till say what should have been there.
+
+**When it does not match:**
+
+- A small difference, up to the limit in *Pos Accounts*, is accepted and booked as cash missing or cash found.
+- Above the limit the till only says that the cash does not match, and not by how much. The cashier may correct the count **once**.
+- After that a store manager signs in, counts, and closes. A manager can close with any difference.
+- If anything was sold or taken back after the count, the cash has to be counted again.
+
+A closed shift is final. A receipt that arrives later is accepted, gets `-L` behind its number and is posted on its own, and the shift is marked *To be reviewed*. A manager, an accountant or an admin looks into it and submits a **Pos Shift Review** with what they found.
+
+Two receipts can have the same number on paper because of this. Compare the time and the total.
+
+## Promotions: an agent proposes, a person approves
+
+A store manager can enter a **Pos Promotion** in Desk and submit it: a percentage or an amount off, buy N and get M free, or a combo price, for chosen items, stores, days and hours.
+
+An AI agent can prepare one. It gets **its own account** with the role `release-bot`. Never give it the token of a manager or the owner, because with that token it could approve.
+
+```bash
+scripts/mcp-claude.sh aibot saigon-express     # connect Claude Code as the agent of the demo shop
+```
+
+The connection lasts about an hour; run the command again to renew it. In your own shop, first sign in to Desk once with the agent's account and choose its password. The script takes that password from `DEMO_PASSWORD`, and it needs the client `astra-dev-cli`, so it is a tool for trying this out.
+
+1. Ask it, for example: "Would 10% off lattes from 2 to 5 pm have paid off last month? Propose it."
+2. The agent prices past receipts again with the offer (`pos_promotion_backtest`) and saves a draft (`pos_promotion_propose`). The draft is marked as made by an agent.
+3. **A person decides.** Look at the draft in Desk. To see the margin, and whether the offer sells below cost, connect with your own account and run `pos_promotion_backtest` on the draft.
+4. Press **Submit** to approve. Only then do tills apply it. **Cancel** stops it early.
+
+The backtest assumes that customers would have bought exactly the same. **It is no forecast.** It covers at most 90 days and 10,000 receipts.
+
+When an account with the role `release-bot` tries to approve, the server refuses, and no tool can approve for anybody. The agent can also list the facts of a shift (`pos_shift_explain`). It does not say why cash is missing.
+
+## Retail invoices
+
+<!-- retail-invoices: the text of this section comes with the invoice plugin. Keep the heading, other pages link to it. -->
+
+> **To be completed.** The receipt of the till is not a tax invoice. The till stores what a customer enters for an invoice with the sale, and issues no invoice in this version. Until this section says otherwise, issue the invoices that the law requires in the way your accountant tells you.
+
+## Limits
+
+**Sales and money**
+
+- Sales that were not sent are lost with the device, or when the browser's data is cleared.
+- Sales are sent only while the page is open and somebody is signed in: the cashier who made them, or a manager who sends them for that cashier.
+- No bank confirms a VietQR payment. The cashier says that they have seen it.
+- Money given back for an order that was never finished leaves no record, on the device or on the server. If the cash of two shifts differs because of it, the people have to explain it.
+- A shift with more than 20,000 receipts cannot be closed.
+- A cash sale of a drink with two options takes 7 taps through the order, or 6 with *Add and pay*. *New order* is one more.
+
+**Before the new year and before an upgrade**
+
+- The VAT rate of 10% has to be entered before 1 January 2027, and every till has to have fetched the new prices by then.
+- Every shift has to be closed before an upgrade of the server to this version.
+
+**Never tried**
+
+- Safari and iOS, or any real phone or tablet. The till was tried in Chrome on a computer, at the sizes of phones and tablets.
+- A real receipt printer.
+- A screen reader.
+- Scanning the VietQR code with a bank app. The code follows the published format, but no bank has read it. Try it with a small amount first.
+
+**Not there yet**
+
+- Purchase orders and what you owe to suppliers, tables and split bills between guests, loyalty points, delivery platforms, cash drawers and scales.
+- Managers limited to one store: a store manager sees every store of the shop.
+- A screen for adding people.
+
+The full list, with the code and the tests behind it, is in [What runs today](what-runs-today.md). How to run the tests of the till is in [CONTRIBUTING.md](../CONTRIBUTING.md#tests).

@@ -36,7 +36,7 @@ Every demo command is listed in [docs/what-runs-today.md](docs/what-runs-today.m
 | `astra-doctype` | DocType registry, JSONB store, generated REST, lifecycle, ledger |
 | `astra-plugin-host` | Tier 1 host (`jvm`), Tier 2 sandbox (`WasmSandbox`), release and rollout control plane (`rollout`) |
 | `astra-ai`, `astra-iam`, `astra-tx-seata` | MCP server, identity and SCIM, distributed transactions |
-| `astra-apps/*` | Business apps on `astra-spi` only; `express` is the reference app for the plugin tiers |
+| `astra-apps/*` | Business apps on `astra-spi` only; `express` is the reference app for the plugin tiers; `erp-core`, `erp-stock` and `pos` make up the point of sale, whose till is plain JavaScript in `pos` |
 | `astra-apps/express-integrations` | Sample Tier 1 plugin jars (separate Maven build, not in the reactor) |
 | `astra-server` | The Quarkus application that assembles everything; integration tests live here |
 
