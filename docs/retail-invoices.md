@@ -55,17 +55,19 @@ Nobody has done this yet. Do it before the first real invoice.
 6. Compare them with SePay's portal: number, symbol, date, buyer, each line, the VAT and the total, and that the return is an adjustment below zero that names the first invoice.
 7. Sell once more with a buyer who has a tax code, once with a discount and once with a combo, and give a part of each back. Compare again, and show the results to the accountant.
 8. Look for differences from the documentation in `reason`. The plugin has to be corrected when SePay answers otherwise than its pages say.
-9. Find out how long SePay does not find a request that it is working on. Send an invoice through SePay's API with a `reference_code` of your own, and ask for `GET /v1/invoices/{reference_code}` every few seconds until the 404 ends. Then send the same `reference_code` again, once while the 404 lasts and once afterwards, and see whether SePay refuses it with a 409. The plugin relies on both answers [when no answer came](#when-an-invoice-may-exist).
-10. Look at the details of the return's invoice in SePay's API: are `total_amount` and `tax_amount` below zero? SePay's pages do not say so. If they are not, every return gets `to_check`, and the plugin has to be corrected.
+9. Find out how long SePay does not find a request that it is working on. Send an invoice through SePay's API with a `reference_code` of your own, and ask for `GET /v1/invoices/{reference_code}` every few seconds until the 404 ends. Then send the same `reference_code` again, once while the 404 lasts and once afterwards, and see whether SePay refuses it with a 409. Whoever [has an invoice sent again](#when-an-invoice-may-exist) needs to know both.
+10. Look at the details of the return's invoice in SePay's API: are `total_amount` and `tax_amount` below zero? SePay's pages do not say so. If they are not, every return gets `to_check`, and the plugin has to be corrected. Look at `buyer` as well, for a buyer with a tax code and for one without any details: does it say the name and the tax code that were sent? If not, all such invoices get `to_check` with `other-buyer` or `buyer-missing`.
 
 ### Questions for SePay
 
 One trial does not show the longest time that something can take. Ask SePay before you use the plugin for real invoices:
 
 - How long can `GET /v1/invoices/{reference_code}` answer 404 although the request has arrived? Can that take longer than two hours?
+- Can an invoice exist that `GET /v1/invoices/{reference_code}` never finds, for example after a result that SePay could not confirm? How does the shop learn of it?
 - Is a second request with the same `reference_code` always refused with a 409, also while the first one is still being worked on, and after it has failed?
 - Which fields does a buyer with a company's tax code need, and how is the code of a branch written: `0312345678-001` or without the dash?
 - Are the amounts of a decreasing adjustment below zero in the details of the invoice?
+- Which values of `provider_status` mean that the tax authority has rejected an invoice?
 - How is a request worded that failed for want of quota, and can it be recognised by a code?
 
 Only then enter the `production-…` values, and `production` as `environment`.
@@ -92,22 +94,25 @@ These codes come from the plugin. In the document they start with `retail-einvoi
 | `refused` | Read `reason`, correct the buyer or the goods, and save |
 | `buyer-name-missing` | The buyer gave the tax code of a company without its name. Enter the name and save |
 | `quantity-too-fine`, `rate-unknown`, `not-exact` | SePay cannot express this receipt. [Make the invoice in SePay's portal and enter it](#an-invoice-made-in-the-providers-portal) |
-| `not-accepted` | The invoice exists, and the tax authority has not accepted it yet. Look at it in SePay's portal when this lasts |
+| `not-accepted` | Nothing yet. The invoice exists, and the tax authority has not accepted it so far |
+| `never-accepted` | The tax authority has rejected the invoice, or has not accepted it for 130 minutes. Look at it in SePay's portal and [decide](#when-an-invoice-may-exist) |
 | `lost` | Nothing yet. The answer of SePay was lost, and the invoice is looked for |
-| `unconfirmed`, `unknown-answer`, `request-unknown`, `taken`, `not-issued` | [An invoice may exist](#when-an-invoice-may-exist) |
+| `unanswered`, `unconfirmed`, `unknown-answer`, `request-unknown`, `taken`, `not-issued` | [An invoice may exist](#when-an-invoice-may-exist) |
 
 These come from the platform:
 
 | `reason_code` | What to do |
 | --- | --- |
-| `pos.invoice.other-provider`, `pos.invoice.other-account` | [An invoice may exist](#when-an-invoice-may-exist) at another provider, or in another account or environment |
+| `pos.invoice.other-provider`, `pos.invoice.other-account`, `pos.invoice.provider-gone` | [An invoice may exist](#when-an-invoice-may-exist) at another provider, or in another account or environment |
+| `pos.invoice.resend-refused` | It was asked for again and refused, and the earlier request [may have made an invoice](#when-an-invoice-may-exist). `reason` says what was wrong this time |
+| `pos.invoice.too-long` | A request has been under way for more than a day. [An invoice may exist](#when-an-invoice-may-exist) |
 | `pos.invoice.only-test` | The invoice was made in the sandbox. An accountant saves the document to have a real one made |
 | `pos.invoice.original-is-test` | The return waits for a real invoice of its sale |
 | `pos.invoice.original-recorded` | The invoice of the sale was entered by hand. Correct it in the provider's portal, and enter the correction |
 
 What the operator or SePay has put right goes out by itself, **but only on the day of the sale.** SePay takes invoices with today's date only. What still waits at midnight is refused with `another-day`, and an accountant has to decide.
 
-`to_check` is true for an invoice that was issued but does not agree with its receipt, or whose amounts SePay does not say. Compare such an invoice with the receipt in SePay's portal. The plugin checks the amounts before it sends and refuses what would not agree, so this should be rare. List them with `GET /api/doc/PosInvoice?to_check=true`.
+`to_check` is true for an invoice that was issued but does not agree with its receipt: other amounts (`differs`), or another name or tax code of the buyer (`other-buyer`). Spaces and letter case do not count. It is also true when SePay does not say the amounts (`amounts-missing`) or the buyer (`buyer-missing`). Compare such an invoice with the receipt in SePay's portal. The plugin checks the amounts before it sends and refuses what would not agree, so this should be rare. Another buyer can appear when an invoice was sent again with a corrected buyer and the first one turned up after all. List them with `GET /api/doc/PosInvoice?to_check=true`.
 
 ### Another date
 
@@ -117,16 +122,24 @@ The accountant enters today as `invoice_date` in the `PosInvoice` and saves. For
 
 **Nothing is sent a second time by itself**, neither after saving nor with a new version of the plugin. The document is `Unclear`. The plugin counts as refused only what SePay's documentation says has made no invoice. Everything else, also what SePay reports as failed later on, is left to a person. `GET /api/doc/PosInvoice?status=Unclear` lists them.
 
-There is one case in which the plugin sends again without a person. When no answer came at all, it looks for the invoice for 130 minutes, which is longer than SePay says it works on a request. If SePay then answers with a 404, in the same account and environment, the request counts as never received. It is sent again with the same `reference_code`. Should the first request turn up after all, SePay refuses the second one with a 409 according to its documentation, and a person has to look. Neither has been tried with SePay itself.
+This also holds when no answer came at all. The plugin then looks for the invoice for 130 minutes, which is longer than SePay says it works on a request. If SePay still answers with a 404 after that, the document becomes `Unclear`. The 404 does not prove that there is no invoice, because SePay says that it may have made one without being able to confirm it. When SePay says that an invoice exists and does not find it, or the tax authority does not accept it, the document becomes `Unclear` after 130 minutes as well. The plugin goes on looking every ten minutes, and an invoice that turns up is taken over by itself.
+
+While a request is under way, nobody can send again or enter an invoice; the server refuses it until the document is `Issued`, `Refused` or `Unclear`. That lasts a day at most, whatever the provider answers. As long as an invoice may exist, the buyer and the date stay as they were sent.
 
 Ask the provider about the receipt ID, which is the name of the document. Then an accountant or an admin does one of these:
 
-- **There is no invoice.** Write how you know into `resend_reason` and save. The invoice is sent again. If one does exist, do not do this: the receipt would get two.
+- **There is no invoice.** Write how you know into `resend_reason` and save; the buyer and the date can be corrected in the same save. The invoice is sent again. If one does exist, do not do this: the receipt would get two. When the new request is refused, the document is `Unclear` again and not `Refused`, because the first request may still have made an invoice. The plugin does not look by itself any more then. Correct what `reason` says, and enter `resend_reason` once more.
 - **There is one.** Enter it as below.
 
 ### An invoice made in the provider's portal
 
-An accountant or an admin enters `record_series`, `record_number` and `record_reason` in the `PosInvoice` and saves. The receipt then counts as invoiced, and nothing is ever sent for it again. A slip can be corrected by entering all three again. A return of such a sale cannot be sent from here either, because the provider does not find the original under our reference. Correct the invoice in the portal and enter that one too.
+An accountant or an admin enters `record_series`, `record_number` and `record_reason` in the `PosInvoice` and saves. The receipt then counts as invoiced, and nothing is ever sent for it again. A slip can be corrected by entering all three again. One number can be entered for one receipt only. If the invoice carries another date than the sale, enter it as `invoice_date` in the same save; it can be any day from the day of the sale to today. A return of such a sale cannot be sent from here either, because the provider does not find the original under our reference. Correct the invoice in the portal and enter that one too.
+
+**An invoice that was entered for the wrong receipt cannot be taken back.** That receipt now counts as invoiced, and nothing is sent for it any more. The accountant does this:
+
+1. Find out in the provider's portal whether the wrong receipt has an invoice of its own. If not, make one there.
+2. Enter that invoice in the `PosInvoice` of the wrong receipt, all three fields again. Its former number is then free.
+3. Enter the first invoice in the `PosInvoice` of the receipt that it belongs to.
 
 Who decided what, when and why stays in `releases`. A store manager and an AI agent cannot do any of this.
 

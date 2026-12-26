@@ -55,17 +55,19 @@ Chưa ai làm việc này. Hãy làm trước khi phát hành hóa đơn thật 
 6. So sánh với trang của SePay: số, ký hiệu, ngày, người mua, từng dòng, tiền VAT và tổng tiền; phiếu trả phải là hóa đơn điều chỉnh mang số âm và ghi rõ hóa đơn đầu tiên.
 7. Bán thêm một phiếu cho người mua có mã số thuế, một phiếu có giảm giá và một phiếu có combo, rồi nhận trả lại một phần của mỗi phiếu. So sánh lại và đưa kết quả cho kế toán xem.
 8. Đọc `reason` để tìm những điểm khác với tài liệu. Nếu SePay trả lời khác với tài liệu thì phải sửa plugin.
-9. Tìm hiểu SePay không tìm thấy một yêu cầu đang xử lý trong bao lâu. Gửi một hóa đơn qua API của SePay với `reference_code` do bạn tự đặt, rồi gọi `GET /v1/invoices/{reference_code}` vài giây một lần cho đến khi hết lỗi 404. Sau đó gửi lại cùng `reference_code`, một lần khi vẫn còn lỗi 404 và một lần sau đó, và xem SePay có từ chối bằng lỗi 409 hay không. Plugin dựa vào cả hai câu trả lời này [khi không nhận được trả lời](#khi-có-thể-đã-có-hóa-đơn).
-10. Xem chi tiết hóa đơn của phiếu trả qua API của SePay: `total_amount` và `tax_amount` có phải là số âm không? Các trang của SePay không nói rõ. Nếu không phải số âm, mọi phiếu trả đều có `to_check`, và phải sửa plugin.
+9. Tìm hiểu SePay không tìm thấy một yêu cầu đang xử lý trong bao lâu. Gửi một hóa đơn qua API của SePay với `reference_code` do bạn tự đặt, rồi gọi `GET /v1/invoices/{reference_code}` vài giây một lần cho đến khi hết lỗi 404. Sau đó gửi lại cùng `reference_code`, một lần khi vẫn còn lỗi 404 và một lần sau đó, và xem SePay có từ chối bằng lỗi 409 hay không. Người [cho gửi lại một hóa đơn](#khi-có-thể-đã-có-hóa-đơn) cần biết cả hai điều này.
+10. Xem chi tiết hóa đơn của phiếu trả qua API của SePay: `total_amount` và `tax_amount` có phải là số âm không? Các trang của SePay không nói rõ. Nếu không phải số âm, mọi phiếu trả đều có `to_check`, và phải sửa plugin. Hãy xem cả `buyer`, với người mua có mã số thuế và với người mua không cho thông tin gì: có đúng tên và mã số thuế đã gửi không? Nếu không, mọi hóa đơn như vậy đều có `to_check` với `other-buyer` hoặc `buyer-missing`.
 
 ### Những điều cần hỏi SePay
 
 Một lần chạy thử không cho thấy thời gian dài nhất có thể xảy ra. Hãy hỏi SePay trước khi dùng plugin để lập hóa đơn thật:
 
 - `GET /v1/invoices/{reference_code}` có thể trả về lỗi 404 trong bao lâu dù yêu cầu đã đến nơi? Có thể lâu hơn hai giờ không?
+- Có thể có hóa đơn mà `GET /v1/invoices/{reference_code}` không bao giờ tìm thấy không, ví dụ sau một kết quả mà SePay không xác nhận được? Cửa hàng biết điều đó bằng cách nào?
 - Yêu cầu thứ hai với cùng `reference_code` có luôn bị từ chối bằng lỗi 409 không, kể cả khi yêu cầu đầu còn đang được xử lý hoặc đã thất bại?
 - Người mua có mã số thuế của công ty cần những trường nào, và mã số thuế của chi nhánh được viết thế nào: `0312345678-001` hay không có dấu gạch?
 - Trong chi tiết hóa đơn, số tiền của hóa đơn điều chỉnh giảm có phải là số âm không?
+- Những giá trị nào của `provider_status` nghĩa là cơ quan thuế đã từ chối hóa đơn?
 - Yêu cầu thất bại vì hết hạn mức được diễn đạt thế nào, và có mã nào để nhận ra không?
 
 Sau đó mới nhập các giá trị `production-…` và ghi `production` vào `environment`.
@@ -92,22 +94,25 @@ Các mã sau là của plugin. Trong tài liệu, chúng bắt đầu bằng `re
 | `refused` | Đọc `reason`, sửa thông tin người mua hoặc hàng hóa, rồi lưu |
 | `buyer-name-missing` | Người mua cho mã số thuế của công ty nhưng không cho tên. Nhập tên rồi lưu |
 | `quantity-too-fine`, `rate-unknown`, `not-exact` | SePay không thể hiện được phiếu này. [Hãy lập hóa đơn trên trang của SePay rồi nhập vào đây](#hóa-đơn-lập-trên-trang-của-nhà-cung-cấp) |
-| `not-accepted` | Đã có hóa đơn nhưng cơ quan thuế chưa tiếp nhận. Nếu kéo dài, hãy xem hóa đơn trên trang của SePay |
+| `not-accepted` | Chưa cần làm gì. Đã có hóa đơn và cơ quan thuế chưa tiếp nhận |
+| `never-accepted` | Cơ quan thuế đã từ chối hóa đơn, hoặc chưa tiếp nhận sau 130 phút. Hãy xem hóa đơn trên trang của SePay rồi [quyết định](#khi-có-thể-đã-có-hóa-đơn) |
 | `lost` | Chưa cần làm gì. Không nhận được trả lời của SePay, và hệ thống đang tìm hóa đơn |
-| `unconfirmed`, `unknown-answer`, `request-unknown`, `taken`, `not-issued` | [Có thể đã có hóa đơn](#khi-có-thể-đã-có-hóa-đơn) |
+| `unanswered`, `unconfirmed`, `unknown-answer`, `request-unknown`, `taken`, `not-issued` | [Có thể đã có hóa đơn](#khi-có-thể-đã-có-hóa-đơn) |
 
 Các mã sau là của nền tảng:
 
 | `reason_code` | Cần làm gì |
 | --- | --- |
-| `pos.invoice.other-provider`, `pos.invoice.other-account` | [Có thể đã có hóa đơn](#khi-có-thể-đã-có-hóa-đơn) ở nhà cung cấp khác, hoặc ở tài khoản hay môi trường khác |
+| `pos.invoice.other-provider`, `pos.invoice.other-account`, `pos.invoice.provider-gone` | [Có thể đã có hóa đơn](#khi-có-thể-đã-có-hóa-đơn) ở nhà cung cấp khác, hoặc ở tài khoản hay môi trường khác |
+| `pos.invoice.resend-refused` | Hóa đơn được yêu cầu lại và bị từ chối, còn yêu cầu trước [có thể đã tạo hóa đơn](#khi-có-thể-đã-có-hóa-đơn). `reason` cho biết lần này sai ở đâu |
+| `pos.invoice.too-long` | Một yêu cầu chưa có kết quả sau hơn một ngày. [Có thể đã có hóa đơn](#khi-có-thể-đã-có-hóa-đơn) |
 | `pos.invoice.only-test` | Hóa đơn được lập trong sandbox. Kế toán lưu tài liệu để lập hóa đơn thật |
 | `pos.invoice.original-is-test` | Phiếu trả chờ hóa đơn thật của phiếu bán |
 | `pos.invoice.original-recorded` | Hóa đơn của phiếu bán được nhập tay. Hãy điều chỉnh trên trang của nhà cung cấp, rồi nhập hóa đơn điều chỉnh |
 
 Khi người quản trị máy chủ hoặc SePay đã xử lý xong, hệ thống tự gửi các hóa đơn, **nhưng chỉ trong ngày bán.** SePay chỉ nhận hóa đơn mang ngày hôm nay. Hóa đơn còn chờ lúc nửa đêm sẽ bị từ chối với `another-day`, và kế toán phải quyết định.
 
-`to_check` là true với hóa đơn đã phát hành nhưng không khớp với phiếu, hoặc khi SePay không cho biết số tiền của hóa đơn. Hãy so sánh hóa đơn đó với phiếu trên trang của SePay. Plugin kiểm tra số tiền trước khi gửi và từ chối nếu sẽ không khớp, nên trường hợp này hiếm khi xảy ra. Xem danh sách bằng `GET /api/doc/PosInvoice?to_check=true`.
+`to_check` là true với hóa đơn đã phát hành nhưng không khớp với phiếu: khác số tiền (`differs`), hoặc khác tên hay mã số thuế của người mua (`other-buyer`). Khoảng trắng và chữ hoa, chữ thường không được tính là khác. `to_check` cũng là true khi SePay không cho biết số tiền (`amounts-missing`) hoặc người mua (`buyer-missing`). Hãy so sánh hóa đơn đó với phiếu trên trang của SePay. Plugin kiểm tra số tiền trước khi gửi và từ chối nếu sẽ không khớp, nên trường hợp này hiếm khi xảy ra. Người mua có thể khác khi hóa đơn được gửi lại với người mua đã sửa, rồi hóa đơn đầu tiên lại xuất hiện. Xem danh sách bằng `GET /api/doc/PosInvoice?to_check=true`.
 
 ### Ngày khác
 
@@ -117,16 +122,24 @@ Kế toán nhập ngày hôm nay vào `invoice_date` của `PosInvoice` rồi l�
 
 **Hệ thống không tự gửi lần thứ hai**, kể cả sau khi lưu hoặc khi có phiên bản plugin mới. Tài liệu ở trạng thái `Unclear`. Plugin chỉ coi là bị từ chối những trường hợp mà tài liệu của SePay nói rõ là chưa lập hóa đơn. Mọi trường hợp khác, kể cả khi SePay báo thất bại sau đó, đều để con người xem xét. Xem danh sách bằng `GET /api/doc/PosInvoice?status=Unclear`.
 
-Có một trường hợp plugin gửi lại mà không cần con người. Khi không nhận được trả lời nào, plugin tìm hóa đơn trong 130 phút, lâu hơn thời gian SePay nói là cần để xử lý một yêu cầu. Nếu lúc đó SePay trả về lỗi 404, trong cùng tài khoản và môi trường, yêu cầu được coi là chưa từng đến nơi. Yêu cầu được gửi lại với cùng `reference_code`. Nếu sau đó yêu cầu đầu vẫn xuất hiện, theo tài liệu, SePay từ chối yêu cầu thứ hai bằng lỗi 409, và phải có người xem xét. Cả hai điều này chưa được thử với chính SePay.
+Điều này cũng đúng khi không nhận được trả lời nào. Khi đó plugin tìm hóa đơn trong 130 phút, lâu hơn thời gian SePay nói là cần để xử lý một yêu cầu. Nếu sau đó SePay vẫn trả về lỗi 404, tài liệu chuyển sang `Unclear`. Lỗi 404 không chứng minh rằng chưa có hóa đơn, vì SePay nói có thể đã lập hóa đơn mà không xác nhận được. Khi SePay báo đã có hóa đơn nhưng không tìm thấy, hoặc cơ quan thuế không tiếp nhận hóa đơn, tài liệu cũng chuyển sang `Unclear` sau 130 phút. Plugin vẫn tìm mười phút một lần, và hóa đơn nào xuất hiện thì được tự động ghi nhận.
+
+Trong lúc một yêu cầu đang được xử lý, không ai gửi lại hoặc nhập hóa đơn được; máy chủ từ chối cho đến khi tài liệu ở trạng thái `Issued`, `Refused` hoặc `Unclear`. Việc này kéo dài nhiều nhất một ngày, dù nhà cung cấp trả lời thế nào. Khi có thể đã có hóa đơn, người mua và ngày ghi trên hóa đơn giữ nguyên như đã gửi.
 
 Hãy hỏi nhà cung cấp theo mã phiếu, cũng là tên của tài liệu. Sau đó kế toán hoặc quản trị viên làm một trong hai việc:
 
-- **Chưa có hóa đơn.** Ghi vào `resend_reason` vì sao biết chắc điều đó rồi lưu. Hóa đơn được gửi lại. Nếu đã có hóa đơn thì không làm việc này, vì phiếu sẽ có hai hóa đơn.
+- **Chưa có hóa đơn.** Ghi vào `resend_reason` vì sao biết chắc điều đó rồi lưu; trong cùng lần lưu có thể sửa người mua và ngày ghi trên hóa đơn. Hóa đơn được gửi lại. Nếu đã có hóa đơn thì không làm việc này, vì phiếu sẽ có hai hóa đơn. Khi yêu cầu mới bị từ chối, tài liệu trở lại `Unclear` chứ không phải `Refused`, vì yêu cầu đầu tiên vẫn có thể đã tạo hóa đơn. Khi đó plugin không tự tìm nữa. Hãy sửa điều được nêu trong `reason` rồi ghi `resend_reason` một lần nữa.
 - **Đã có hóa đơn.** Nhập hóa đơn đó như dưới đây.
 
 ### Hóa đơn lập trên trang của nhà cung cấp
 
-Kế toán hoặc quản trị viên nhập `record_series`, `record_number` và `record_reason` vào `PosInvoice` rồi lưu. Từ đó phiếu được coi là đã có hóa đơn, và hệ thống không bao giờ gửi gì cho phiếu này nữa. Nếu nhập nhầm, hãy nhập lại cả ba giá trị. Phiếu trả của phiếu bán đó cũng không gửi được từ đây, vì nhà cung cấp không tìm thấy hóa đơn gốc theo mã tham chiếu của hệ thống. Hãy điều chỉnh hóa đơn trên trang của nhà cung cấp, rồi nhập cả hóa đơn điều chỉnh.
+Kế toán hoặc quản trị viên nhập `record_series`, `record_number` và `record_reason` vào `PosInvoice` rồi lưu. Từ đó phiếu được coi là đã có hóa đơn, và hệ thống không bao giờ gửi gì cho phiếu này nữa. Nếu nhập nhầm, hãy nhập lại cả ba giá trị. Mỗi số chỉ nhập được cho một phiếu. Nếu hóa đơn mang ngày khác ngày bán, hãy nhập ngày đó vào `invoice_date` trong cùng lần lưu; ngày này có thể là bất kỳ ngày nào từ ngày bán đến hôm nay. Phiếu trả của phiếu bán đó cũng không gửi được từ đây, vì nhà cung cấp không tìm thấy hóa đơn gốc theo mã tham chiếu của hệ thống. Hãy điều chỉnh hóa đơn trên trang của nhà cung cấp, rồi nhập cả hóa đơn điều chỉnh.
+
+**Không thể gỡ bỏ một hóa đơn đã nhập cho nhầm phiếu.** Phiếu đó được coi là đã có hóa đơn, và hệ thống không gửi gì cho phiếu đó nữa. Kế toán làm như sau:
+
+1. Kiểm tra trên trang của nhà cung cấp xem phiếu bị nhập nhầm đã có hóa đơn riêng chưa. Nếu chưa có, hãy lập ở đó.
+2. Nhập hóa đơn riêng đó vào `PosInvoice` của phiếu bị nhập nhầm, nhập lại cả ba giá trị. Khi đó số cũ dùng lại được.
+3. Nhập hóa đơn đầu tiên vào `PosInvoice` của đúng phiếu của nó.
 
 Ai đã quyết định gì, khi nào và vì sao được giữ trong `releases`. Quản lý cửa hàng và tác tử AI không làm được các việc này.
 
