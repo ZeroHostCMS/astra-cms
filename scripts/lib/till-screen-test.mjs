@@ -460,6 +460,35 @@ await flow('next customer: the last line taken away ends the cart as well', {}, 
   assert.doesNotMatch(await text(page, '[data-focus=buyer]'), /Khách A/);
 });
 
+for (const [locale, asks, query] of [['vi-VN', /Hãy hỏi khách tên công ty/, ''], ['en-GB', /Ask the customer for the company’s name/, '?online=0']]) {
+  await flow(`the tax code of a company is not taken without a name, ${locale}${query && ', without a connection'}`, { locale, query }, async (page) => {
+    const save = () => press(page, 'dialog[open] .primary');
+    await add(page);
+    await toPay(page);
+    await listen(page);
+    await tap(page, 'buyer');
+    for (const company of ['0312345678', '0312345678-001']) {
+      await page.fill('#buyer-taxCode', company);
+      await page.fill('#buyer-name', '  ');
+      await save();
+      assert.match(await text(page, '#buyer-name-error'), asks);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'buyer-name');
+    }
+    await page.fill('#buyer-taxCode', '079123456789');   // a person
+    await save();
+    assert.equal(await count(page, 'dialog[open]'), 0);
+    await tap(page, 'buyer');
+    await page.fill('#buyer-taxCode', '0312345678');
+    await save();
+    assert.match(await text(page, '#buyer-name-error'), asks);
+    await page.fill('#buyer-name', 'Công ty A');
+    await save();
+    assert.equal(await count(page, 'dialog[open]'), 0);
+    await finish(page);
+    assert.deepEqual((await given(page)).buyer, { taxCode: '0312345678', name: 'Công ty A' });
+  });
+}
+
 await flow('the buyer is not written to the device, and is gone after a reload and after signing out', {}, async (page) => {
   await add(page);
   await toPay(page);

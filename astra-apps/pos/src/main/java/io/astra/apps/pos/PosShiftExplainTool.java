@@ -42,6 +42,7 @@ public class PosShiftExplainTool implements McpTool {
     @Override public String description() {
         return "Facts about one point-of-sale shift for whoever looks into it: receipts and totals, expected and counted cash with the difference, how often a count was recorded, returns, "
                 + "sales whose price could not be confirmed (price_check OldBook: right by a menu that had been replaced before the shift was opened, as a till can have that was long without a connection), late sales and sales made after closing, times that do not fit the device's clock or the shift, receipts that somebody other than the cashier sent, receipts never submitted, and stock that was not taken. "
+                + "sold_without_recipe are receipts with goods that are neither kept in stock nor have a recipe: nothing should have been taken for them, and they are no reason for a review. "
                 + "Every figure names the documents behind it; name them when you report it. While the shift is open, amounts that would give away the expected cash "
                 + "are left out; once it is counted, the answer says only whether there is a difference. The tool states facts and no causes: say what is a guess of yours, and do not accuse anybody. recorded_by is the account that saved a count, which does not prove that this person counted the cash.";
     }
@@ -86,9 +87,17 @@ public class PosShiftExplainTool implements McpTool {
                 r -> with(receipt(r, closed), "kind", r.getString("kind"), "sent_by", r.getString("sent_by"))));
         // A return without a payment was only looked at.
         out.put("never_submitted", listed(found.get(1), r -> !PosSaleHook.isReturn(r) || !r.rows("payments").isEmpty(), r -> receipt(r, closed)));
-        List<Document> notTaken = found.get(2).stream().filter(c -> !"Complete".equals(c.getString("stock_check"))).toList();
+        List<Document> notTaken = found.get(2).stream().filter(ShiftPosting::stockOpen).toList();
+        List<Document> withoutRecipe = found.get(2).stream().filter(ShiftPosting::withoutRecipe).toList();
         // What a sale should have taken tells what a drink is made of.
         out.put("stock_not_taken", Pos.readsCosts(caller) ? listed(notTaken, c -> true, PosShiftExplainTool::gaps) : receiptsOnly(notTaken));
+        if (Pos.readsCosts(caller)) {
+            out.put("sold_without_recipe", listed(withoutRecipe, c -> true, PosShiftExplainTool::gaps));
+        } else {
+            Evidence receiptsWithout = new Evidence();
+            withoutRecipe.forEach(c -> receiptsWithout.add(c.getString("sale")));
+            out.put("sold_without_recipe", receiptsWithout.counted());
+        }
         out.put("reviews", found.get(3).stream().map(r -> with(new LinkedHashMap<>(Map.of("review", r.name())), "reviewer", r.getString("reviewer"),
                 "reviewed_at", r.getString("reviewed_at"), "note", Evidence.quoted(r.get("note")))).toList());
         return out;

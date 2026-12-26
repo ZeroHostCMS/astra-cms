@@ -213,7 +213,7 @@ class RecipeTest {
             assertEquals(List.of(second, large), active("LATTE"));
             store.cancel("Recipe", second);
             assertEquals(List.of(large), active("LATTE"));
-            assertEquals(List.of(new Gap("a", "LATTE", Reason.NO_RECIPE)), consumption.of(List.of(line("a", "LATTE", null, 1))).gaps());
+            assertEquals(List.of(new Gap("a", "LATTE", Reason.NO_RECIPE_FOR_SIZE)), consumption.of(List.of(line("a", "LATTE", null, 1))).gaps());
         });
     }
 

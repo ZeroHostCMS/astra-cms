@@ -67,7 +67,9 @@ class PriceCheck {
     /**
      * Whether the menu had already changed from {@code version} to another when the shift was opened. The till asks for the menu
      * just before, so it should have had the other one. A book made during the shift is a change that the till was right to
-     * follow. An older one is right as well when the menu has gone back to it meanwhile, which makes no new book.
+     * follow. An older one is right as well when the menu has gone back to it meanwhile, which makes no new book. That is seen
+     * only while the menu stays there: once it changes again, nothing tells when the older book was last handed out, and a
+     * sale by it is marked although the till was right.
      * Shifts from before they noted their book do not say.
      */
     private boolean replacedBefore(Document shift, String version) {

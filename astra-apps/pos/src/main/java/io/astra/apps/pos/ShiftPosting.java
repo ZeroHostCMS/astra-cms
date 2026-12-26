@@ -63,7 +63,8 @@ class ShiftPosting {
         if (!mayAcceptAnyDifference && difference.abs().compareTo(limit(accounts, shift.getString("store"))) > 0) {
             throw DocValidationException.of("pos.shift.difference-too-large");   // not by how much, or counting again would be guessing
         }
-        long open = costs.stream().filter(c -> !"Complete".equals(c.getString("stock_check"))).count();
+        long open = costs.stream().filter(ShiftPosting::stockOpen).count();
+        long withoutRecipe = costs.stream().filter(ShiftPosting::withoutRecipe).count();   // a shop may work like that every day, and a mark that is always there hides the others
         // A return without payments only shows a manager what would be given back. With them, money may have left the drawer.
         long drafts = read.get(2).stream().filter(d -> !PosSaleHook.isReturn(d) || !d.rows("payments").isEmpty()).count();
         long prices = receipts.stream().filter(ShiftPosting::priceToCheck).count();
@@ -72,7 +73,7 @@ class ShiftPosting {
                 .set("sales_count", totals.sales()).set("sales_total", totals.salesTotal())
                 .set("returns_count", totals.returns()).set("returns_total", totals.returnsTotal())
                 .set("cash_total", totals.cash()).set("vietqr_total", totals.bank())
-                .set("stock_open", open).set("drafts", drafts).set("prices_to_check", prices).set("times_to_check", times)
+                .set("stock_open", open).set("without_recipe", withoutRecipe).set("drafts", drafts).set("prices_to_check", prices).set("times_to_check", times)
                 .set("needs_review", open > 0 || drafts > 0 || prices > 0 || times > 0);
         post(shift, LocalDate.parse(shift.getString("business_date")), totals.voucher(used(accounts), difference),
                 Message.of("pos.ledger.shift", "shift", shift.name(), "register", shift.getString("register")));
@@ -102,6 +103,12 @@ class ShiftPosting {
 
     /** Whether the price of a sale was not found to be right. Returns are priced by the server and have no such check. */
     static boolean priceToCheck(Document receipt) { return !Pos.blank(receipt.get("price_check")) && !"OK".equals(receipt.getString("price_check")); }
+
+    /** Whether a receipt should have taken something from stock, or brought it back, and did not. */
+    static boolean stockOpen(Document cost) { return !"Complete".equals(cost.getString("stock_check")) && !withoutRecipe(cost); }
+
+    /** Whether all that a receipt did not take is goods that are neither kept in stock nor have a recipe. */
+    static boolean withoutRecipe(Document cost) { return SaleStock.UNTRACKED.equals(cost.getString("stock_check")); }
 
     static boolean timeToCheck(Document receipt) { return Pos.yes(receipt.get("time_differs")); }
 
