@@ -317,8 +317,8 @@ Look at **Pos Invoice** in Desk every day before closing time. Nobody is alerted
 
 | Status | What to do |
 | --- | --- |
-| *Issued* | Nothing, unless *For the accountant to check* is set. Then compare it with the receipt in SePay's portal |
-| *Pending*, *Issuing* | Usually wait. If it stays so, *Reason* says what it waits for |
+| *Issued* | Nothing, unless *For the accountant to check* is set: the amounts or the buyer differ from the receipt, or SePay does not say them. Then compare it with the receipt in SePay's portal |
+| *Pending*, *Issuing* | Usually wait. If it stays so, *Reason* says what it waits for. While a request is under way, nobody can send again or enter an invoice; after a day at most it becomes *Unclear* |
 | *Refused* | There is no invoice. Correct what *Reason* says and save; it is sent again |
 | *Unclear* | **There may be an invoice already.** See below |
 | *Issued (test)* | It was made in the sandbox and does not count |
@@ -327,6 +327,8 @@ Look at **Pos Invoice** in Desk every day before closing time. Nobody is alerted
 
 - **The invoice exists:** enter its series, its number and why in the three fields for an invoice *made elsewhere*, and save.
 - **It certainly does not exist:** write how you know into *Send again because*, and save. Finding nothing once is not enough, because SePay may still be working on it. If you are not sure, do not send.
+
+Check the receipt before you save: an invoice that was entered for the wrong receipt [cannot be taken back](retail-invoices.md#an-invoice-made-in-the-providers-portal).
 
 Read [When an invoice may exist](retail-invoices.md#when-an-invoice-may-exist) before the first time. For invoices that missed their day, see [Another date](retail-invoices.md#another-date), and for everything that does not work yet, [What is missing](retail-invoices.md#what-is-missing).
 

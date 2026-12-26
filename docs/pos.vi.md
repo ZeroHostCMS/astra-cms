@@ -317,8 +317,8 @@ Mỗi ngày, hãy xem **Pos Invoice** trong Desk trước giờ đóng cửa. Kh
 
 | Trạng thái | Việc cần làm |
 | --- | --- |
-| *Issued* (đã phát hành) | Không cần làm gì, trừ khi có dấu *Kế toán cần kiểm tra*. Khi đó hãy so với phiếu trên trang của SePay |
-| *Pending* (đang chờ), *Issuing* (đang phát hành) | Thường chỉ cần đợi. Nếu mãi không đổi, *Lý do* cho biết đang chờ gì |
+| *Issued* (đã phát hành) | Không cần làm gì, trừ khi có dấu *Kế toán cần kiểm tra*: số tiền hoặc người mua khác với phiếu, hoặc SePay không cho biết. Khi đó hãy so với phiếu trên trang của SePay |
+| *Pending* (đang chờ), *Issuing* (đang phát hành) | Thường chỉ cần đợi. Nếu mãi không đổi, *Lý do* cho biết đang chờ gì. Khi một yêu cầu đang được xử lý, không ai gửi lại hoặc nhập hóa đơn được; chậm nhất sau một ngày, trạng thái chuyển thành *Unclear* |
 | *Refused* (bị từ chối) | Chưa có hóa đơn. Sửa theo *Lý do* rồi lưu; hóa đơn được gửi lại |
 | *Unclear* (chưa rõ) | **Có thể đã có hóa đơn.** Xem bên dưới |
 | *Issued (test)* (phát hành thử) | Được lập trong sandbox, không có giá trị |
@@ -327,6 +327,8 @@ Mỗi ngày, hãy xem **Pos Invoice** trong Desk trước giờ đóng cửa. Kh
 
 - **Đã có hóa đơn:** nhập ký hiệu, số và lý do vào ba ô dành cho hóa đơn *lập nơi khác*, rồi lưu.
 - **Chắc chắn chưa có hóa đơn:** ghi vào ô *Gửi lại vì* vì sao bạn biết chắc, rồi lưu. Tìm một lần không thấy thì chưa đủ, vì có thể SePay vẫn đang xử lý. Nếu chưa chắc, đừng gửi lại.
+
+Hãy kiểm tra đúng phiếu trước khi lưu: hóa đơn đã nhập cho nhầm phiếu thì [không gỡ bỏ được](retail-invoices.vi.md#hóa-đơn-lập-trên-trang-của-nhà-cung-cấp).
 
 Trước khi làm lần đầu, hãy đọc [Khi có thể đã có hóa đơn](retail-invoices.vi.md#khi-có-thể-đã-có-hóa-đơn). Với hóa đơn bị lỡ ngày, xem [Ngày khác](retail-invoices.vi.md#ngày-khác); những gì chưa làm được nằm ở [Những gì còn thiếu](retail-invoices.vi.md#những-gì-còn-thiếu).
 
