@@ -199,8 +199,7 @@ export class FakeServer {
 
   open(tenant, body, me) {
     const register = this.get(tenant, 'PosRegister', body.register);
-    const { device } = register.data;   // one that was bound before there were fingerprints still has the name
-    if (!device || (device.startsWith('sha256:') ? device : fingerprint(device)) !== fingerprint(body.device)) return refusal('pos.shift.device-other', 'device');
+    if (!register.data.device || register.data.device !== fingerprint(body.device)) return refusal('pos.shift.device-other', 'device');
     if (this.all(tenant, 'PosShift').some((s) => s.docstatus === 0 && s.data.register === body.register)) return refusal('pos.shift.already-open', 'register');
     const day = new Date(this.clock() + 7 * 3600_000).toISOString().slice(0, 10);
     const counters = this.receipts(tenant).filter((s) => s.data.register === body.register && s.data.business_date === day).map((s) => Number(s.data.printed_number.split('-')[2]));
@@ -255,7 +254,7 @@ export class FakeServer {
       if (late) for (let i = 1; number === body.receipt_number || taken(number); i++) number = `${body.receipt_number}-L${i === 1 ? '' : i}`;
       else if (taken(number)) return refusal('pos.sale.receipt-number-taken', 'receipt_number');
     }
-    const doc = this.put(tenant, 'PosSale', body.receipt_id, { ...data, kind: body.kind ?? 'Sale', receipt_number: number, printed_number: body.receipt_number, late, register: shift.data.register,
+    const doc = this.put(tenant, 'PosSale', body.receipt_id, { ...data, kind: body.kind ?? 'Sale', receipt_number: number, printed_number: body.receipt_number, late, cashier: shift.owner, register: shift.data.register,
       business_date: shift.data.business_date }, back ? me.id : shift.owner, submit ? 1 : 0);
     if (submit) this.keys.set(`${tenant}/${key}`, text);
     return { status: 201, body: FakeServer.view(doc) };

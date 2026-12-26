@@ -326,10 +326,10 @@ export function settleScreen(app, { param: then }) {
     const other = app.paidElsewhere;
     fill(root, h('h1', { tabindex: '-1' }, t.settleTitle(money(paidSoFar(paid)))),
       note('warn', other ? t.settleOther : t.settleText),
-      other && taken && taken.by !== app.state.user?.id && taken.shift === app.state.shift?.name ? note('info', t.settleSignOut(taken.name)) : null,
-      taken ? h('dl', { class: 'facts-list' }, h('div', null, h('dt', null, t.settleBy), h('dd', null, taken.name)), h('div', null, h('dt', null, t.settleShift), h('dd', null, taken.shift))) : null,
+      other && taken.by !== app.state.user?.id && taken.shift === app.state.shift?.name ? note('info', t.settleSignOut(taken.name)) : null,
+      h('dl', { class: 'facts-list' }, h('div', null, h('dt', null, t.settleBy), h('dd', null, taken.name)), h('div', null, h('dt', null, t.settleShift), h('dd', null, taken.shift))),
       h('ul', { class: 'plain' }, lines.map((l) => h('li', null, `${l.qty} × ${l.title}`))),
-      h('ul', { class: 'settle' }, paid.map((p, i) => h('li', { class: 'card' }, h('span', null, p.method === 'Cash' ? t.cash : t.vietqr, p.at ? h('small', null, dateTime(p.at)) : null), h('strong', null, money(p.amount)),
+      h('ul', { class: 'settle' }, paid.map((p, i) => h('li', { class: 'card' }, h('span', null, p.method === 'Cash' ? t.cash : t.vietqr, h('small', null, dateTime(p.at))), h('strong', null, money(p.amount)),
         button(p.method === 'Cash' ? t.settleCash : t.settleTransfer, { kind: 'big', iconName: 'returned', 'data-focus': 'given-' + i, onclick: () => given(i) })))),
       h('p', { class: 'hint' }, t.settleEnds),
       other ? null : button(t.settlePay, { kind: 'quiet', iconName: 'cash', 'data-focus': 'go-on', onclick: () => app.go('pay', { replace: true }) }));

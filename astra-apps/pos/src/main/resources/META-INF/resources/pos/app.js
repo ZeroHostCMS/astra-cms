@@ -68,7 +68,7 @@ const app = {
   get paidElsewhere() {
     const { taken, tenant, paid } = this.draft;
     const { user, shift } = this.state;
-    return paid.length > 0 && Boolean((taken && (taken.by !== user?.id || taken.shift !== shift?.name)) || (tenant && user?.tenant && tenant !== user.tenant));
+    return paid.length > 0 && Boolean(taken.by !== user?.id || taken.shift !== shift?.name || (tenant && user?.tenant && tenant !== user.tenant));
   },
 
   /** What to say when a cart ends whose code may have been paid; empty when none was shown. */
@@ -238,7 +238,7 @@ function openMenu() {
 async function signOut() {
   const { t, state } = app;
   // Whoever has the money settles it first. Anybody else must be able to leave, so that the one who has it can sign in.
-  if (app.draft.paid.length && (app.draft.taken?.by ?? state.user?.id) === state.user?.id) { app.go('settle'); toast(t.settleFirst, { kind: 'bad' }); return; }
+  if (app.draft.paid.length && app.draft.taken.by === state.user?.id) { app.go('settle'); toast(t.settleFirst, { kind: 'bad' }); return; }
   const notes = [state.online ? null : t.signOutOffline, state.outbox.waiting ? t.signOutUnsent(state.outbox.waiting) : null, state.shift ? t.signOutShift : null, app.draft.lines.length ? t.signOutCart : null].filter(Boolean);
   if (notes.length && !(await confirm({ title: t.signOutTitle, text: notes.map((n) => h('span', { class: 'para' }, n)), yes: t.signOut, no: t.cancel, closeLabel: t.close }))) return;
   await app.run('sign-out', () => app.till.signOut());
