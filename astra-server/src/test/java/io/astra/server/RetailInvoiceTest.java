@@ -8,9 +8,11 @@ import io.astra.apps.pos.PriceBooks;
 import io.astra.apps.pos.Priced;
 import io.astra.doctype.jobs.TenantJobRunner;
 import io.astra.doctype.store.DocumentStore;
+import io.astra.doctype.store.TenantTransactions;
 import io.astra.pluginhost.jvm.IsolatedJvmHost;
 import io.astra.pluginhost.jvm.LoadedPlugin;
 import io.astra.pluginhost.jvm.TestPlugins;
+import io.astra.kernel.tenant.RequestCaller;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.integration.EInvoiceProvider;
@@ -19,6 +21,7 @@ import io.astra.spi.integration.RetailInvoiceProvider.Invoice;
 import io.astra.spi.release.Releases;
 import io.astra.spi.tenant.TenantContext;
 import io.astra.spi.time.BusinessClock;
+import io.quarkus.test.junit.QuarkusMock;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.security.TestSecurity;
 import io.restassured.response.ValidatableResponse;
@@ -45,6 +48,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -81,6 +85,7 @@ class RetailInvoiceTest {
     private static final Path PLUGINS = Path.of("../astra-apps/express-integrations");
 
     @Inject DocumentStore store;
+    @Inject TenantTransactions tx;
     @Inject TenantJobRunner jobs;
     @Inject BusinessClock clock;
     @Inject ObjectMapper json;
@@ -1120,6 +1125,103 @@ class RetailInvoiceTest {
         assertTrue(!service.asked.contains(back.name()) && service.asked.subList(asked, service.asked.size()).stream().noneMatch(refused.name()::equals), service.asked.toString());
         in(t).body(made.formatted("78")).put(url + back.name()).then().statusCode(200).body("data.status", equalTo("Issued"));
         in(t).get("/api/doc/PosInvoice?open=true").then().body("name", contains(second.name()));
+    }
+
+    // --- Years of invoices ---
+
+    /** The receipt is locked while its invoice is made, and the job looks every few seconds: neither may read what was issued long ago. */
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-history/accountant")
+    void invoicesIssuedLongAgoAreNotReadAgain() {
+        String t = "inv-history";
+        shop(t, "VND", "Deduction");
+        String shift = shift(t, "K1", AN);
+        Document sale = sell(t, shift, Map.of(), "LATTE 5 54000 8 20000");
+        List<Document> returns = List.of(giveBack(t, shift, sale, 1, 54_000), giveBack(t, shift, sale, 1, 54_000));
+        Document byHand = latte(t, shift);
+        LocalDate today = TenantContext.call(t, () -> clock.today());
+        // Of the same shop and environment, every fourth one of a return
+        TenantContext.run(t, () -> tx.inTenantTx(conn -> {
+            try (var st = conn.createStatement()) {
+                st.execute("INSERT INTO astra_doc (tenant_id, doctype, name, docstatus, owner, created_at, modified_at, data) SELECT '" + t + "', 'PosInvoice', 'OLD' || n, 0, 'u', "
+                        + "now() - n * interval '1 hour', now() - n * interval '1 hour', (SELECT data FROM astra_doc WHERE doctype = 'PosInvoice' AND name = '" + byHand.name() + "') "
+                        + "|| jsonb_build_object('receipt', 'OLD' || n, 'receipt_number', 'OLD' || n, 'status', 'Issued', 'open', false, 'environment', 'Production', 'series', 'OLD', 'number', n::text, "
+                        + "'correction', 1, 'business_date', (current_date - 2 - n / 100)::text) || CASE WHEN n % 4 = 0 THEN jsonb_build_object('kind', 'Return', 'original', 'OLD' || (n - 1)) ELSE '{}' END "
+                        + "FROM generate_series(1, 8000) n");
+                st.execute("ANALYZE astra_doc");   // as autovacuum does after so many new rows
+            }
+            return null;
+        }));
+        Map<String, Runnable> work = new LinkedHashMap<>();
+        work.put("sale", () -> latte(t, shift));
+        work.put("return", () -> giveBack(t, shift, sale, 1, 54_000));
+        work.put("next correction", () -> assertEquals(returns.get(1).name(), receipts.correction(sale.name(), 2).orElseThrow().name()));
+        work.put("no correction", () -> assertTrue(receipts.correction(byHand.name(), 1).isEmpty()));
+        work.put("what waits", () -> assertEquals(4, receipts.waiting("Pending", "Pending (no provider)", "Issuing", "Refused", "Unclear").size()));
+        work.put("entered by hand", () -> store.update("PosInvoice", byHand.name(), Map.of("record_series", "NEW", "record_number", "77", "record_reason", "made in the portal")).orElseThrow());
+        work.put("another date for a day", () -> {
+            String name = store.insert("PosInvoiceDate", Map.of("business_date", today.toString(), "invoice_date", today.toString(), "store", "S1", "note", "x"), BINH).name();
+            assertEquals("4", store.submit("PosInvoiceDate", name).orElseThrow().getString("changed"));
+        });
+        Map<String, Long> read = new LinkedHashMap<>();
+        work.forEach((name, call) -> {
+            if (name.equals("entered by hand")) {
+                QuarkusMock.installMockForType(new RequestCaller() {   // as if signed in; the rows are counted inside one transaction, which no request can share
+                    @Override public String userId() { return BINH; }
+                    @Override public Set<String> roles() { return Set.of("accountant"); }
+                }, RequestCaller.class);
+            }
+            for (String rebuilt : List.of("", "original", "number", "environment", "business_date", "store", "open", "status")) {
+                read.put(rebuilt.isEmpty() ? name : name + ", index of " + rebuilt + " new", rowsRead(t, rebuilt, call));
+            }
+        });
+        System.out.println("rows read with 8,000 old invoices: " + read);
+        read.values().removeIf(rows -> rows <= 200);
+        assertEquals(Map.of(), read);
+    }
+
+    /** Ends a transaction without keeping what it did, and carries out what it read. */
+    private static final class Read extends RuntimeException {
+        private final long rows;
+
+        private Read(long rows) {
+            super(null, null, false, false);
+            this.rows = rows;
+        }
+    }
+
+    /**
+     * Documents that {@code work} reads, by PostgreSQL's own count; what it changes is taken back.
+     *
+     * @param rebuilt a field whose index is made anew first, or empty. Of two indexes that seem equally good PostgreSQL takes
+     *                one by their age, so work that asks for two fields at once is only safe if it is with either of them new.
+     */
+    private long rowsRead(String tenant, String rebuilt, Runnable work) {
+        return assertThrows(Read.class, () -> TenantContext.run(tenant, () -> tx.inTenantTx(conn -> {
+            if (!rebuilt.isEmpty()) rebuild(conn, "astra_doc_pf_" + rebuilt);
+            long before = counted(conn);   // what earlier transactions of this connection read may still be among it
+            work.run();
+            throw new Read(counted(conn) - before);
+        }))).rows;
+    }
+
+    private static void rebuild(java.sql.Connection conn, String index) throws java.sql.SQLException {
+        try (var st = conn.createStatement()) {
+            String definition;
+            try (var rs = st.executeQuery("SELECT pg_get_indexdef('" + index + "'::regclass)")) {
+                rs.next();
+                definition = rs.getString(1);
+            }
+            st.execute("DROP INDEX " + index);
+            st.execute(definition);
+        }
+    }
+
+    private static long counted(java.sql.Connection conn) throws java.sql.SQLException {
+        try (var rs = conn.createStatement().executeQuery("SELECT coalesce(sum(seq_tup_read + coalesce(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables WHERE relname LIKE 'astra\\_doc%'")) {
+            rs.next();
+            return rs.getLong(1);
+        }
     }
 
     // --- What was sold for less ---
