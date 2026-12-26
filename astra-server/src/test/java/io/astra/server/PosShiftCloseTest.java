@@ -840,8 +840,8 @@ class PosShiftCloseTest {
         String shift = shift("close-after", "K1", AN);
         close("close-after", shift, OPENING);
         OffsetDateTime closed = OffsetDateTime.parse(shiftNow("close-after", shift).getString("closed_at"));
-        // Seconds after closing on the device's clock, seconds that this clock was ahead, and whether the sale is marked
-        long[][] cases = {{-60, 0, 0}, {600, 0, 0}, {601, 0, 1}, {3600 + 600, 3600, 0}, {3600 + 601, 3600, 1}, {600 - 3600, -3600, 0}, {601 - 3600, -3600, 1}};
+        // Seconds after closing, seconds that the device's clock was ahead and that are already taken off, and whether the sale is marked
+        long[][] cases = {{-60, 0, 0}, {600, 0, 0}, {601, 0, 1}, {600, 3600, 0}, {601, 3600, 1}, {600, -3600, 0}, {601, -3600, 1}};
         int number = 0;
         for (long[] c : cases) {
             Map<String, Object> sale = late(water("close-after", shift, ++number));

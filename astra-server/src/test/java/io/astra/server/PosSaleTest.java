@@ -726,11 +726,13 @@ class PosSaleTest {
         for (int offset : new int[] {-601, -600, 0, 600, 601}) {
             Map<String, Object> sale = sale("sale-time", shift, "WATER 1 10000");
             sale.put("clock_offset", offset);
+            OffsetDateTime at = OffsetDateTime.parse(sale.get("device_time").toString());
             send("sale-time", sale).then().statusCode(201).body("data.time_differs", equalTo(Math.abs(offset) > 600)).body("data.clock_offset", equalTo(offset));
+            assertEquals(at.atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDateTime(), FakePriceBooks.PRICED_AT.get("S1"));   // the offset is taken off already
             send("sale-time", sale).then().statusCode(200).header("Idempotent-Replay", equalTo("true"));
         }
         Map<String, Object> lost = sale("sale-time", shift, "WATER 1 10000");
-        lost.putAll(Map.of("device_time", "1970-01-01T00:00:00Z", "clock_offset", -1_780_000_000));   // a device that lost its clock still sells
+        lost.put("clock_offset", -1_780_000_000);   // a device that lost its clock still sells
         send("sale-time", lost).then().statusCode(201).body("data.time_differs", equalTo(true));
     }
 
