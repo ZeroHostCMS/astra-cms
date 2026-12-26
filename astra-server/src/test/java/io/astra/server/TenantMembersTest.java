@@ -1,8 +1,12 @@
 package io.astra.server;
 
+import com.sun.net.httpserver.HttpServer;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.TestProfile;
+import io.restassured.RestAssured;
+import io.restassured.parsing.Parser;
 import io.restassured.response.Response;
+import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.ConfigProvider;
 import org.junit.jupiter.api.Test;
@@ -11,6 +15,15 @@ import org.keycloak.admin.client.resource.RealmResource;
 import org.keycloak.representations.idm.GroupRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +48,7 @@ class TenantMembersTest {
     /** The platform knows this role, and Keycloak cannot store a group with such a long name. */
     private static final String IMPOSSIBLE = "r".repeat(300);
     private static final String PASSWORD = "Tam-thoi-1";
+    private static final String LOST = "Lost-on-the-way-1";
 
     public static class WithAnImpossibleRole extends KeycloakProfile {
         @Override
@@ -42,6 +56,53 @@ class TenantMembersTest {
             Map<String, String> config = new HashMap<>(super.getConfigOverrides());
             config.put("astra.iam.tenant-roles", "admin,editor,author,reader,accountant,release-bot,cashier,store-manager," + IMPOSSIBLE);
             return config;
+        }
+
+        @Override
+        public List<TestResourceEntry> testResources() { return List.of(new TestResourceEntry(KeycloakBehindALine.class)); }
+    }
+
+    /** A real Keycloak that the server reaches through a line which breaks whenever {@link #LOST} is to be set as a password. */
+    public static class KeycloakBehindALine extends KeycloakResource {
+
+        private HttpServer line;
+
+        @Override
+        public Map<String, String> start() {
+            Map<String, String> config = new HashMap<>(super.start());
+            URI keycloak = URI.create(config.get(URL_PROPERTY));
+            HttpClient client = HttpClient.newHttpClient();
+            try {
+                line = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            line.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+            line.createContext("/", exchange -> {
+                try (exchange) {
+                    byte[] body = exchange.getRequestBody().readAllBytes();
+                    if (new String(body, StandardCharsets.UTF_8).contains(LOST)) return;   // closes the connection without an answer
+                    HttpRequest.Builder request = HttpRequest.newBuilder(keycloak.resolve(exchange.getRequestURI())).method(exchange.getRequestMethod(), HttpRequest.BodyPublishers.ofByteArray(body));
+                    for (String name : List.of("Authorization", "Content-Type", "Accept")) {
+                        if (exchange.getRequestHeaders().containsKey(name)) request.header(name, exchange.getRequestHeaders().getFirst(name));
+                    }
+                    HttpResponse<byte[]> answer = client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+                    for (String name : List.of("Content-Type", "Location")) answer.headers().firstValue(name).ifPresent(value -> exchange.getResponseHeaders().set(name, value));
+                    exchange.sendResponseHeaders(answer.statusCode(), answer.body().length == 0 ? -1 : answer.body().length);
+                    if (answer.body().length > 0) exchange.getResponseBody().write(answer.body());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            line.start();
+            config.put("quarkus.keycloak.admin-client.server-url", "http://localhost:" + line.getAddress().getPort() + "/auth");
+            return config;
+        }
+
+        @Override
+        public void stop() {
+            if (line != null) line.stop(0);
+            super.stop();
         }
     }
 
@@ -67,9 +128,11 @@ class TenantMembersTest {
                 .then().statusCode(200).extract().path("access_token");
     }
 
-    private static Response add(String token, String tenant, String username, String role) {
+    private static Response add(String token, String tenant, String username, String role) { return add(token, tenant, username, role, PASSWORD); }
+
+    private static Response add(String token, String tenant, String username, String role, String password) {
         return given().auth().oauth2(token).contentType("application/json")
-                .body(Map.of("username", username, "firstName", "A", "lastName", "B", "email", username + "@shop.test", "role", role, "temporaryPassword", PASSWORD))
+                .body(Map.of("username", username, "firstName", "A", "lastName", "B", "email", username + "@shop.test", "role", role, "temporaryPassword", password))
                 .post("/api/iam/tenants/{tenant}/members", tenant);
     }
 
@@ -147,6 +210,47 @@ class TenantMembersTest {
         add(platform, "hanoi-express", name, "boss").then().statusCode(400);
         assertEquals(500, add(platform, "hanoi-express", name, IMPOSSIBLE).statusCode());
         assertEquals(List.of("/tenants/hanoi-express/accountant"), groups(name));
+    }
+
+    /** The step that the upgrade notes ask for where an identity provider manages the people. */
+    @Test
+    void anIdentityProviderCanAssignANewRoleOnceSomebodyHasIt() {
+        String scim = ScimTest.clientToken("scim-globex");   // globex has no role of a shop in the realm file
+        String user = "urn:ietf:params:scim:schemas:core:2.0:User";
+        String name = someone();
+        String id = scim(scim).body(Map.of("schemas", List.of(user), "userName", name, "active", true)).post("/scim/v2/Users").then().statusCode(201).extract().path("id");
+        cashiers(scim).then().statusCode(200).body("totalResults", equalTo(0));
+
+        add(token("platform", "Astra@123"), "globex", someone(), "cashier").then().statusCode(201);
+        String group = cashiers(scim).then().statusCode(200).body("totalResults", equalTo(1)).extract().path("Resources[0].id");
+        scim(scim).body(Map.of("schemas", List.of("urn:ietf:params:scim:api:messages:2.0:PatchOp"), "Operations", List.of(Map.of("op", "add", "path", "members", "value", List.of(Map.of("value", id))))))
+                .patch("/scim/v2/Groups/" + group).then().statusCode(200);
+        assertTrue(groups(name).contains("/tenants/globex/cashier"));
+    }
+
+    private static RequestSpecification scim(String token) {
+        RestAssured.registerParser("application/scim+json", Parser.JSON);
+        return given().auth().oauth2(token).contentType("application/scim+json; charset=UTF-8").accept("application/scim+json");
+    }
+
+    private static Response cashiers(String token) { return scim(token).queryParam("filter", "displayName eq \"cashier\"").get("/scim/v2/Groups"); }
+
+    @Test
+    void aRoleIsNoTenantThatCouldBeChanged() {
+        given().auth().oauth2(token("platform", "Astra@123")).contentType("application/json").body(Map.of("name", "Changed", "publicSignup", true))
+                .put("/api/iam/tenants/{tenant}", "hanoi-express/admin").then().statusCode(404).body("code", equalTo("iam.tenant.not-found"));
+        Map<String, List<String>> attributes = realm().getGroupByPath("/tenants/hanoi-express/admin").getAttributes();
+        assertTrue(attributes == null || attributes.isEmpty(), "written: " + attributes);
+    }
+
+    @Test
+    void anAccountWhosePasswordWasLostOnTheWayDoesNotStay() {
+        String platform = token("platform", "Astra@123");
+        String name = someone();
+        assertEquals(500, add(platform, "demo-cafe", name, "accountant", LOST).statusCode());
+        assertEquals(List.of(), accounts(name));
+        add(platform, "demo-cafe", name, "accountant").then().statusCode(201);   // made anew, and with a password
+        assertEquals(List.of("password"), realm().users().get(accounts(name).getFirst().getId()).credentials().stream().map(c -> c.getType()).toList());
     }
 
     @Test
