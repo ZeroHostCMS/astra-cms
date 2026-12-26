@@ -33,7 +33,7 @@ kubectl -n astra create secret generic astra-partners --from-file=. --dry-run=cl
   | kubectl -n astra apply --server-side --force-conflicts -f -
 ```
 
-The same command replaces the Secret later. Keep the files of all shops together, because what is missing in the directory is removed from the Secret. The server needs no restart: Kubernetes brings a change into the running pods, usually within about a minute, and every call reads the files again.
+The same command replaces the Secret later. Keep the files of all shops together, because what is missing in the directory is removed from the Secret. Only the test access of the demo tenant `demo-cafe`, which `make k3d-up` enters on a local cluster, stays. The server needs no restart: Kubernetes brings a change into the running pods, usually within about a minute, and every call reads the files again.
 
 The platform hands a plugin only its own values, and only those of the tenant it is called for. The server keeps them out of logs, error texts, the API and the answers to AI agents. They are not in the database. Whoever may read Secrets in the namespace, or run commands in the pod, can read them, so restrict both, and have the cluster encrypt its Secrets at rest.
 

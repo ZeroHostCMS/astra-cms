@@ -199,7 +199,7 @@ Keep no per-tenant state in fields: one instance serves every tenant that runs t
 
 | What | Command | Notes |
 | --- | --- | --- |
-| Everything in the reactor | `./mvnw test` | PostgreSQL, Redis and Seata through Dev Services; 180 tests |
+| Everything in the reactor | `./mvnw test` | PostgreSQL, Redis and Seata through Dev Services |
 | Tier 1 host only (fast, no Docker) | `./mvnw -pl astra-plugin-host -am test` | `PartnerSettingsTest`: whose settings a plugin gets, and where they never appear. `IsolatedJvmHostTest`: isolation, hot swap under load, leak, bulkhead and breaker per tenant, zip bomb |
 | Release and rollout end to end | `./mvnw -pl astra-server -am test -Dtest=ReleaseRolloutTest` | canary by pod, promote, rollback, pins, approval rules, no code before approval |
 | Rules | `./mvnw -pl astra-kernel test` and `-Dtest=StandardTariffRulesTest` in `astra-server` | validator attacks; the rule set reproduces the old tariff on 864 cases |

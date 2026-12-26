@@ -32,7 +32,7 @@ The scripts under `scripts/` need Bash 5, and the benchmarks also need `jq` and 
 | `astra-iam/` | Keycloak integration, tenant roles, SCIM |
 | `astra-tx-seata/` | Seata AT and TCC integration |
 | `astra-cdc-rust/` | Rust worker that decodes the PostgreSQL WAL into replica tables |
-| `astra-apps/` | First-party apps on the SPI: `cms`, `erp-core` (shared master data), `erp-stock` (recipes and stock documents), `express` (courier demo), `express-integrations`, `hrm`, `pos` (shifts, sales and promotions of a shop, and the browser till at `/pos/`), `stms` |
+| `astra-apps/` | First-party apps on the SPI: `cms`, `erp-core` (shared master data), `erp-stock` (recipes and stock documents), `express` (courier demo), `express-integrations` (Tier 1 plugins: carriers, and electronic invoices, also for the point of sale), `hrm`, `pos` (shifts, sales, promotions and invoices of a shop, and the browser till at `/pos/`), `stms` |
 | `astra-server/` | The Quarkus server packaging, the Desk UI, and the test suite |
 | `deploy/`, `scripts/` | Docker Compose, k3d, Keycloak realm, demo and seed scripts |
 | `tenants/` | Per-tenant overlays |

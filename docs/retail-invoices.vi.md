@@ -33,7 +33,7 @@ kubectl -n astra create secret generic astra-partners --from-file=. --dry-run=cl
   | kubectl -n astra apply --server-side --force-conflicts -f -
 ```
 
-Sau này cũng dùng lệnh này để thay Secret. Hãy giữ tệp của mọi cửa hàng trong cùng thư mục, vì tệp nào thiếu thì giá trị đó bị xóa khỏi Secret. Không cần khởi động lại máy chủ: Kubernetes đưa thay đổi vào các pod đang chạy, thường trong khoảng một phút, và mỗi lần gọi đều đọc lại các tệp.
+Sau này cũng dùng lệnh này để thay Secret. Hãy giữ tệp của mọi cửa hàng trong cùng thư mục, vì tệp nào thiếu thì giá trị đó bị xóa khỏi Secret. Riêng quyền truy cập thử của tenant demo `demo-cafe`, do `make k3d-up` nhập trên cụm ở máy bạn, thì vẫn còn. Không cần khởi động lại máy chủ: Kubernetes đưa thay đổi vào các pod đang chạy, thường trong khoảng một phút, và mỗi lần gọi đều đọc lại các tệp.
 
 Nền tảng chỉ đưa cho plugin các giá trị của chính nó, và chỉ của tenant đang được phục vụ. Máy chủ không để các giá trị này xuất hiện trong nhật ký, thông báo lỗi, API và câu trả lời cho tác tử AI. Chúng không nằm trong cơ sở dữ liệu. Người có quyền đọc Secret trong namespace, hoặc chạy lệnh trong pod, vẫn đọc được; vì vậy hãy giới hạn cả hai quyền này và bật mã hóa Secret khi lưu trữ trong cụm.
 
