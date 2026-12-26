@@ -55,7 +55,7 @@ if [[ -n ${ASTRA_KUBECONFIG:-} ]]; then
   OWN_KUBECONFIG=(--kubeconfig-update-default=false --kubeconfig-switch-context=false)
 fi
 
-if ! k3d cluster list 2>/dev/null | grep -q "^${CLUSTER} "; then
+if [[ -z $(k3d cluster list 2>/dev/null | grep "^${CLUSTER} ") ]]; then
   sed -e "s/^  name: astra\$/  name: ${CLUSTER}/" -e "s/port: 8080:80 /port: ${PORT}:80 /" deploy/k3d/k3d-config.yaml > "$WORK/k3d-config.yaml"
   k3d cluster create --config "$WORK/k3d-config.yaml" ${OWN_KUBECONFIG[@]+"${OWN_KUBECONFIG[@]}"}
 else
@@ -111,7 +111,8 @@ kube -n astra rollout restart deployment/partner-sandbox   # it reads its script
 kube -n astra rollout status deployment/partner-sandbox --timeout=180s
 kube -n astra rollout restart deployment/keycloak       # pick up a re-imported image or a new public URL
 kube -n astra rollout status deployment/keycloak --timeout=420s
-ASTRA_REALM_FILE="$KC_DIR/realm/astra-realm.json" scripts/keycloak-sync-realm.sh --demo "${PUBLIC_URL}"   # the realm persists; add what the realm file gained since
+# The realm persists; add what the realm file gained since. The password is that of this cluster, not one left over in the shell.
+env -u KC_ADMIN_PASSWORD ASTRA_REALM_FILE="$KC_DIR/realm/astra-realm.json" scripts/keycloak-sync-realm.sh --demo "${PUBLIC_URL}"
 kube -n astra rollout restart deployment/astra-server   # pick up a re-imported image with the same tag
 kube -n astra rollout status deployment/astra-server --timeout=300s
 scripts/db-setup.sh k3d                                    # now the CDC publication, on the migrated schema

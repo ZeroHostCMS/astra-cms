@@ -4,12 +4,13 @@
 #   scripts/keycloak-sync-realm.sh [--demo] [BASE]   (default http://localhost:8080, Keycloak under /auth)
 #
 # Without --demo, for a realm that real people use: adds the clients that people sign in with (Desk, till, mobile app), with
-# their mappers, and the realm roles, when they are missing. An existing client gets the attributes that it lacks and keeps
-# its own. No user, group or tenant is added, and nothing whose password or secret stands in this repository.
+# their mappers, and the realm roles, when they are missing. An existing client gets the attributes that it lacks, except
+# addresses, and keeps its own. No user, group or tenant is added, and nothing whose password or secret stands in this repository.
 #
 # --demo, for the local stacks only: everything in the file, so also the demo tenants and their groups, users with a public
 # password, a client that exchanges a password for a token, clients with public secrets, and the demo SAML identity provider
 # with its realm; the attributes of existing clients follow the file, and SAML brokering is pointed at the public origin BASE.
+# It changes a Keycloak on this machine only: at BASE when that is http://localhost:PORT, else at the port of the k3d cluster.
 if (( BASH_VERSINFO[0] < 5 )); then
   for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [[ -x $b ]] && exec "$b" "$0" "$@"; done
   echo "Bash 5+ is required: brew install bash" >&2; exit 1
@@ -22,10 +23,16 @@ if [[ ${1:-} == -* || $# -gt 1 ]]; then echo "usage: scripts/keycloak-sync-realm
 BASE="${1:-http://localhost:8080}"; BASE="${BASE%/}"
 REALM_FILE="${ASTRA_REALM_FILE:-deploy/keycloak/realm/astra-realm.json}"   # scripts/k3d-up.sh has a copy for another port
 source scripts/lib/k3d-context.sh
-find_keycloak_password "$BASE"
 # BASE is what browsers use. The changes to a second stack go to its own port on this machine, which no other stack can have.
+# So do those of --demo: a public address can be that of a real installation, left over in a variable.
 ORIGIN="$BASE"
-if second_stack; then ORIGIN="http://localhost:$(k3d_port)"; fi
+if second_stack || [[ -n $DEMO && ! $BASE =~ ^http://(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]]; then
+  require_stack "$BASE"
+  PORT="$(k3d_port)"
+  [[ -n $PORT ]] || { echo "The cluster ${K3D_CONTEXT} has no port on this machine. Nothing was changed." >&2; exit 1; }
+  ORIGIN="http://localhost:${PORT}"
+fi
+find_keycloak_password "$BASE"
 KC="${ORIGIN}/auth/admin/realms/astra"
 ADMIN_TOKEN=""
 
@@ -62,11 +69,17 @@ kc POST "${KC}/partialImport" "$(jq -c --argjson clients "$CLIENTS" '{ifResource
   | jq -r '"clients and roles: \(.added) added, \(.skipped) already present"'
 
 # Client attributes the file sets (for example token lifespans) are merged into existing clients too. Without --demo those
-# that somebody has set stay, such as the addresses of the installation.
+# that somebody has set stay, and no address is added for signing out: without one Keycloak takes those for signing in.
+LOCAL_ONLY=()
 while IFS= read -r c; do
   id="$(kc GET "${KC}/clients?clientId=$(jq -r .clientId <<<"$c")" | jq -r '.[0].id // empty')"
   [[ -n $id ]] || continue
-  kc PUT "${KC}/clients/${id}" "$(kc GET "${KC}/clients/${id}" | jq -c --argjson a "$(jq -c '.attributes // {}' <<<"$c")" --arg demo "$DEMO" 'if $demo != "" then .attributes += $a else .attributes = $a + (.attributes // {}) end')" >/dev/null
+  now="$(kc GET "${KC}/clients/${id}")"
+  kc PUT "${KC}/clients/${id}" "$(jq -c --argjson a "$(jq -c '.attributes // {}' <<<"$c")" --arg demo "$DEMO" \
+    'if $demo != "" then .attributes += $a else .attributes = ($a | del(.["post.logout.redirect.uris"])) + (.attributes // {}) end' <<<"$now")" >/dev/null
+  if [[ $(jq '[.redirectUris[]?, .attributes["post.logout.redirect.uris"]?] | any(. != null and contains("://localhost"))' <<<"$now") == true ]]; then
+    LOCAL_ONLY+=("$(jq -r .clientId <<<"$c")")
+  fi
 done < <(jq -c '.[]' <<<"$CLIENTS")
 echo "client attributes: $([[ -n $DEMO ]] && echo "in step with the realm file" || echo "added where they were missing")"
 
@@ -76,6 +89,13 @@ if [[ -z $DEMO ]]; then
   echo "  $(jq '[.users[] | select(.serviceAccountClientId == null)] | length' "$REALM_FILE") users with a public password, the demo tenants with their groups, and the demo SAML identity provider"
   kc GET "${KC}/clients?clientId=astra-server" | jq -e 'length > 0' >/dev/null \
     || echo "The realm has no client astra-server, which the server needs. Create it with a secret of your own; the one in this repository is public" >&2
+  if (( ${#LOCAL_ONLY[@]} )); then
+    echo "These clients allow addresses at localhost, as every new one does: ${LOCAL_ONLY[*]}. In Keycloak put those of your installation in their place,"
+    echo "  under \"Valid redirect URIs\" and under \"Valid post logout redirect URIs\"; until then nobody can sign in and out there"
+  fi
+  if kc GET "${KC}/clients?clientId=astra-dev-cli" | jq -e 'length > 0' >/dev/null; then
+    echo "The realm has the client astra-dev-cli, so somebody added the demo to it. If real people use it, delete the demo users (their password is public), the clients astra-dev-cli, scim-acme and scim-globex and the identity provider acme-corp with the realm acme-corp-idp, and change the secret of astra-server if it is the one in this repository" >&2
+  fi
   exit 0
 fi
 
