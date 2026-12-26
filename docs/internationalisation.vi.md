@@ -186,6 +186,8 @@ Những gì thay đổi:
 
 Trước phiên bản này, `scripts/keycloak-sync-realm.sh` thêm người dùng demo của repository vào mọi realm mà nó chạy trên đó, với mật khẩu ai cũng biết là `Astra@123`. Nếu bạn từng chạy script, hoặc chạy với `--demo`, trên realm có người dùng thật, hãy xóa những người dùng này. Người đầu tiên, `platform`, quản trị mọi tenant.
 
+Script không xóa gì. Khi chạy không có `--demo`, nay script cảnh báo nếu realm có client `astra-dev-cli`, vốn đi kèm với demo. Không có cảnh báo không có nghĩa là không còn người dùng demo: có thể ai đó chỉ xóa client này.
+
 Hãy chạy lệnh sau trong bản mã nguồn của phiên bản này, với mật khẩu của người dùng `admin` trong Keycloak đặt ở `KC_ADMIN_PASSWORD`. Lệnh không thay đổi gì. Nó liệt kê những người dùng trùng tên với người dùng demo, kèm địa chỉ email và ngày tạo:
 
 ```bash

@@ -186,6 +186,8 @@ What changes:
 
 Until this version `scripts/keycloak-sync-realm.sh` added the demo users of this repository to every realm it was run on, with the public password `Astra@123`. If you ever ran it, or ran it with `--demo`, on a realm that real people use, remove them. The first one, `platform`, administers every tenant.
 
+The script deletes nothing. Without `--demo` it now warns when the realm has the client `astra-dev-cli`, which comes with the demo. No warning does not mean that the users are gone: somebody may have deleted only the client.
+
 Run this in a checkout of this version, with the password of the Keycloak user `admin` in `KC_ADMIN_PASSWORD`. It changes nothing. It lists the users that have the name of a demo user, with their email address and the day they were created:
 
 ```bash
