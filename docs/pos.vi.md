@@ -133,6 +133,8 @@ Mã đã đặt thì không đổi được, vì phiếu cũ còn dùng. Không 
 
 Món chưa có công thức vẫn bán được, nhưng kho không bị trừ gì. Khi đóng ca, ca cho biết có bao nhiêu phiếu như vậy (*Số phiếu có món không có công thức*). Riêng điều này không làm ca bị đánh dấu cần xem lại, nên quán không dùng công thức sẽ không bị nhắc mỗi ngày. Món chỉ có công thức cho cỡ khác thì vẫn làm ca bị đánh dấu, vì khi đó còn thiếu công thức.
 
+Công thức bị quên hoặc đã bị hủy chỉ thể hiện ở con số này. Nếu quán có công thức cho mọi món, hãy kiểm tra mỗi khi con số khác 0: mở **Pos Sale Cost** trong Desk, nhập ca, chọn *NoRecipe* ở ô *Kiểm tra kho*, bấm **Filter** rồi mở một phiếu. Bảng *Chưa ghi sổ kho* liệt kê mã của các món đó. Sau đó duyệt công thức cho từng món; công thức có hiệu lực từ phiếu bán tiếp theo.
+
 ### 9. Quầy (quản lý cửa hàng)
 
 **Pos Register** (quầy thu ngân): tiền tố của số phiếu (`K1` cho ra số `K1-261231-0042`), cửa hàng, kho, và quầy nhận tiền mặt, VietQR hay cả hai. Mỗi quầy gắn với một máy.
