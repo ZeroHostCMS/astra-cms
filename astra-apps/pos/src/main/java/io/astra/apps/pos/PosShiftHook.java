@@ -109,8 +109,6 @@ public class PosShiftHook implements DocLifecycleHook {
             errors.add(Message.of("pos.shift.already-open", "field", "register", "register", name));
         }
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
-        // A register that was bound before fingerprints still shows the code: its hook replaces it.
-        if (!DeviceCode.isFingerprint(register.getString("device"))) docs.update(Pos.REGISTER, name, Map.of("device", shift.getString("device"))).orElseThrow();
         shift.set("device", DeviceCode.fingerprint(shift.getString("device")));
         shift.set("price_book", currentBook());
         for (String field : List.of("store", "warehouse")) shift.set(field, register.getString(field));

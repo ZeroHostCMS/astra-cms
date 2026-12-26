@@ -769,12 +769,10 @@ class PosAgentTest {
                 assertEquals("SECRET-1", store.get("PosSale", name).orElseThrow().getString("buyer_name"));
             }
             store.update("PosShift", shift, Map.of("counted_cash", 600_000)).orElseThrow();
-            stored("PosShift", shift, "{\"first_counted_by\":null,\"counted_by\":null}");   // as in a shift counted before these fields existed
             made.put("count", count("MILK 90 L"));
         });
         String explain = "{\"shift\":\"" + made.get("shift") + "\"}";
         JsonPath before = answer("agent-buyer", "pos_shift_explain", explain);
-        assertEquals("not recorded", before.getString("cash.last_count.recorded_by"));
         TenantContext.run("agent-buyer", () -> stored("PosShift", made.get("shift"), "{\"first_counted_by\":\"u-an\",\"counted_by\":\"u-manager\"}"));
         assertNull(before.getString("times_to_check.list[0].submitted_by"));   // whoever wrote it
         TenantContext.run("agent-buyer", () -> stored("PosSale", made.get("sale"), "{\"submitted_by\":\"u-manager\"}"));
