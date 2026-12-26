@@ -5,6 +5,13 @@ quarkus:
     port: 8080
     static-resources:
       caching-enabled: false            # the Desk is a few small files; always serve the deployed version
+    filter:
+      # The till keeps tokens in the tab, so its page runs no code but its own and talks to nobody but this server and Keycloak.
+      # Inline styles only: the paper size of the printer is one.
+      pos:
+        matches: /pos/.*
+        header:
+          Content-Security-Policy: "default-src 'none'; script-src 'self' 'sha256-svwEHD+R46CJOxDbnYuSVIq49M8dQKQr4IRVtMrlAdM='; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self' ${astra.iam.issuer}/; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     auth:
       permission:
         public:
@@ -97,6 +104,8 @@ astra:
     self-join-role: reader
     desk:
       client-id: astra-desk               # browser Desk at /desk/, Authorization Code + PKCE
+    pos:
+      client-id: astra-pos                # browser till at /pos/, Authorization Code + PKCE
     mobile:
       client-id: astra-mobile
       redirect-uri: io.astra.mobile:/oauthredirect

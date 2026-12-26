@@ -17,13 +17,16 @@ fields:
   # Sent only after the server answered pos.shift.closed. The sale then keeps its printed number with -L behind it,
   # or -L2 and so on when that is taken, and posts a voucher of its own. Said of a shift that is still open it is ignored, and a return is never late.
   - { name: late,           type: Check,    projected: true, label: Arrived after the shift was closed }
-  # The customer paid more than 10 minutes after the shift was closed, by the device's clock less clock_offset: nobody
-  # counted that cash. Such a sale is late as well.
+  # The customer paid more than 10 minutes after the shift was closed, by device_time: nobody counted that cash. Such a
+  # sale is late as well.
   - { name: after_closing,  type: Check,    read-only: true, projected: true, label: Sold after the shift was closed }
   - { name: original,       type: Link,     options: PosSale, projected: true, label: Receipt returned }
+  # The moment that was priced and printed: the device's clock less clock_offset, or as it is when no offset is known. The
+  # server prices the sale again at this moment and corrects nothing.
   - { name: device_time,    type: Datetime, required: true, in-list: true, label: Time on the device }
   # Seconds that the device's clock was ahead of the server's, below zero when behind, at their last contact before the
-  # sale. Stored with the sale when it is rung up and not measured again, because a repeated request must be identical.
+  # sale. Already taken off device_time; left out when it was not known. Stored with the sale when it is rung up and not
+  # measured or added later, because a repeated request must be identical and the price belongs to that moment.
   - { name: clock_offset,   type: Int,      label: Device clock ahead by (seconds) }
   - { name: price_book,     type: Data,     label: Price book version }
   - { name: lines,          type: Table,    options: PosSaleLine, required: true, label: Lines }

@@ -26,6 +26,8 @@ import org.junit.jupiter.api.TestMethodOrder;
 
 import java.lang.management.ManagementFactory;
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
@@ -649,15 +651,17 @@ class PosAgentTest {
 
     // --- The work follows the period, not the history ---
 
-    /** Documents that a call reads from the table, by PostgreSQL's own count. */
+    /** Rows that a call reads, by PostgreSQL's own count. */
     private long rowsRead(String tenant, io.astra.spi.ai.McpTool tool, Map<String, Object> arguments) {
         return TenantContext.call(tenant, () -> tx.inTenantTx(conn -> {
+            long earlier = counted(conn);   // the connection may not have reported what it read before this transaction
             tool.call(arguments);
-            try (var rs = conn.createStatement().executeQuery("SELECT sum(seq_tup_read + coalesce(idx_tup_fetch, 0)) FROM pg_stat_xact_user_tables WHERE relname LIKE 'astra_doc%' OR relname LIKE 'astra_stock%'")) {
-                rs.next();
-                return rs.getLong(1);
-            }
+            return counted(conn) - earlier;
         }));
+    }
+
+    private static long counted(Connection conn) throws SQLException {
+        return PosHistoryTest.counted(conn).values().stream().mapToLong(Long::longValue).sum();
     }
 
     @Test
@@ -694,7 +698,7 @@ class PosAgentTest {
         calls.forEach((tool, arguments) -> {
             long after = rowsRead(t, tool, arguments);
             System.out.println("rows read by " + tool.name() + ": " + before.get(tool) + ", with 17,200 old documents " + after);
-            assertTrue(after <= 2 * before.get(tool) + 100, tool.name() + " read " + before.get(tool) + " rows and now " + after);
+            assertTrue(before.get(tool) > 0 && after <= before.get(tool) + 20, tool.name() + " read " + before.get(tool) + " rows and now " + after);
         });
     }
 
