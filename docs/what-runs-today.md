@@ -21,7 +21,7 @@ open http://localhost:8080/desk/                  # metadata-driven Desk UI (+ /
 make demo-express    # 15 scenes; SCENES="4 5" PAUSE=0 to pick and skip pauses
 make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM
 make demo-tiers      # plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
-make demo-pos        # a day at the till of the café in a browser (pos.md); HEADED=1, PAUSE=0
+make demo-pos        # a day at the till of the café in a browser, on k3d with test invoices from a stand-in (pos.md); HEADED=1, PAUSE=0
 scripts/mcp-claude.sh tuan saigon-express          # register Astra's MCP server with Claude Code
 
 # Benchmarks (docs/benchmark.md)
@@ -50,7 +50,7 @@ make demo-seed BASE=http://localhost:18080    # and BASE for every demo
 make demo-reset && make k3d-down              # with the same variables, or they mean the usual cluster
 ```
 
-The café demo and the other demos ran on a new cluster next to the usual one. The checks that tell the clusters apart were changed after that. They are tested by `scripts/k3d-context-test.sh`, which uses stand-ins for `k3d`, `kubectl` and Docker, and have not run on a cluster in their last version.
+On 26 December 2026, `k3d-up`, the seed, the plugin tiers demo, the order traffic, the café demo and the reset ran in this way on a new cluster next to the usual one. Three things have run only in `scripts/k3d-context-test.sh`, which uses stand-ins for `k3d`, `kubectl` and Docker: stopping at the wrong cluster, using an existing cluster again, and `make k3d-down`.
 
 ## The mechanisms
 
