@@ -1127,6 +1127,27 @@ class RetailInvoiceTest {
         in(t).get("/api/doc/PosInvoice?open=true").then().body("name", contains(second.name()));
     }
 
+    // --- When it was sold ---
+
+    @Test
+    void anInvoiceCarriesTheTimeOfTheSaleAndNotOfItsArrival() {
+        String t = "inv-time";
+        shop(t, "VND", "Deduction");
+        String shift = shift(t, "K1", AN);
+        OffsetDateTime now = TenantContext.call(t, () -> clock.now().toOffsetDateTime());
+        // Without internet since yesterday, on a device whose clock is two hours ahead and which knows that
+        Document late = sell(t, shift, Map.of("device_time", now.minusDays(1).toString(), "clock_offset", 7200), "LATTE 1 54000 8 4000");
+        assertEquals("true", late.getString("time_differs"));
+        assertEquals(now.minusDays(1).toInstant(), toldTime(t, late));
+        Document alittle = sell(t, shift, Map.of("device_time", now.plusMinutes(9).toString()), "LATTE 1 54000 8 4000");
+        assertEquals(now.plusMinutes(9).toInstant(), toldTime(t, alittle));
+        // Its clock is ahead, and nobody knew: it cannot have been sold after it arrived.
+        Document ahead = sell(t, shift, Map.of("device_time", now.plusHours(2).toString()), "LATTE 1 54000 8 4000");
+        assertEquals(OffsetDateTime.parse(ahead.getString("received_at")).toInstant(), toldTime(t, ahead));
+    }
+
+    private java.time.Instant toldTime(String tenant, Document sale) { return TenantContext.call(tenant, () -> receipts.of(sale, invoice(tenant, sale)).time().toInstant()); }
+
     // --- Years of invoices ---
 
     /** The receipt is locked while its invoice is made, and the job looks every few seconds: neither may read what was issued long ago. */

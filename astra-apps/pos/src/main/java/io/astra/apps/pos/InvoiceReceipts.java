@@ -13,6 +13,7 @@ import io.astra.spi.money.Money;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -28,6 +29,9 @@ import java.util.stream.Collectors;
  */
 @ApplicationScoped
 class InvoiceReceipts {
+
+    /** As for a sale that is flagged because of its device's clock. */
+    private static final Duration CLOCKS_MAY_DIFFER = Duration.ofMinutes(10);
 
     @Inject DocumentService docs;
 
@@ -67,8 +71,15 @@ class InvoiceReceipts {
                 sale.rows("payments").stream().map(p -> new Payment(p.getString("method"), amount(p.money("amount")))).toList(), false, destination);
     }
 
-    /** The device's time, unless its clock was found to be wrong. */
-    static OffsetDateTime time(Document sale) { return OffsetDateTime.parse(sale.getString(Pos.yes(sale.get("time_differs")) ? "received_at" : "device_time")); }
+    /**
+     * When the sale was made: as the device says, which has taken the known error of its clock off already. A receipt may arrive
+     * days later, but not before it was made. Then nobody knows the right time, and the one of its arrival is the best there is.
+     */
+    static OffsetDateTime time(Document sale) {
+        OffsetDateTime made = OffsetDateTime.parse(sale.getString("device_time"));
+        OffsetDateTime received = OffsetDateTime.parse(sale.getString("received_at"));
+        return made.isAfter(received.plus(CLOCKS_MAY_DIFFER)) ? received : made;
+    }
 
     private static Buyer buyer(Document invoice) {
         if (PosInvoiceHook.BUYER.stream().allMatch(f -> Pos.blank(invoice.get(f)))) return null;
