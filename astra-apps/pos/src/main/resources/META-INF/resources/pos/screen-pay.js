@@ -4,7 +4,7 @@
 import { bare, emailLooksRight, paidSoFar, pieces, quickAmounts, taxCodeLooksRight } from './cart.js';
 import { qrMatrix, qrPath } from './qr.js';
 import { vietQr } from './vietqr.js';
-import { amount, announce, button, confirm, currencyDigits, dateTime, dialog, fill, h, icon, iconButton, money, moneyField, note, spinner, toast, viewChanged, SETTLE } from './ui.js';
+import { amount, announce, button, confirm, currencyDigits, dateTime, dialog, fill, h, icon, iconButton, money, moneyField, note, spinner, toast, tooSoonAfter, viewChanged } from './ui.js';
 
 export function payScreen(app) {
   const { t, till } = app;
@@ -230,7 +230,7 @@ export function payScreen(app) {
 
   function take() {
     // The second half of a double tap, or of Enter pressed twice, was meant for the amount before: nobody has seen this one paid.
-    if (performance.now() - changedAt < SETTLE) return;
+    if (tooSoonAfter(changedAt)) return;
     if (finish.disabled || selling || !stillTheSame()) return;
     const sum = due();
     if (buyerLost() && sum === left()) { askForBuyer(); return; }
