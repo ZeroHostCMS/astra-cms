@@ -1,5 +1,6 @@
 package io.astra.apps.pos;
 
+import io.astra.spi.i18n.Message;
 import io.astra.spi.security.Caller;
 
 import java.math.BigDecimal;
@@ -46,6 +47,11 @@ final class Pos {
 
     /** Whether the caller runs a store. Outside a request the system itself is at work, which nobody restricts. */
     static boolean manages(Caller caller) { return caller.userId() == null || MANAGERS.stream().anyMatch(caller.roles()::contains); }
+
+    /** A device that works never sends more, and nobody may fill the database with one request. */
+    static void checkLength(String field, Object text, int max, List<Message> errors) {
+        if (text != null && text.toString().length() > max) errors.add(Message.of("pos.text.too-long", "field", field, "max", max));
+    }
 
     static boolean blank(Object v) { return v == null || v.toString().isBlank(); }
 

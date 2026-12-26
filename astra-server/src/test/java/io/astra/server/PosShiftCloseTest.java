@@ -143,6 +143,15 @@ class PosShiftCloseTest {
 
     // --- Receipts ---
 
+    /** Stores the menu as it is now, as a till does that asks for it, and returns its version. */
+    private static String priceBook(String tenant) { return in(tenant).body("{}").post("/api/doc/PosPriceBook").then().statusCode(201).extract().path("name"); }
+
+    /** The sale by a book that the server knows, so that it can confirm the price. */
+    private static Map<String, Object> by(String book, Map<String, Object> sale) {
+        sale.put("price_book", book);
+        return sale;
+    }
+
     /** {@code item quantity price-of-one vat-rate vat discount}; a rate of {@code -} is an item without VAT. */
     private static Map<String, Object> line(String text) {
         String[] p = text.split(" ");
@@ -322,7 +331,7 @@ class PosShiftCloseTest {
         sellAndReturn("close-direct", shift, false);
         close("close-direct", shift, OPENING + 62_000);
         assertEquals(List.of("1111 debit 62000", "1121 debit 41000", "152 credit 66000", "5111 credit 103000", "632 debit 66000"), voucher("close-direct", shift));
-        figures(shiftNow("close-direct", shift), "cash_difference 0", "drafts 0", "needs_review false");
+        figures(shiftNow("close-direct", shift), "cash_difference 0", "drafts 0", "prices_to_check 4", "needs_review true");   // these sales name no price book
         assertBooksAgree("close-direct");
     }
 
@@ -358,24 +367,112 @@ class PosShiftCloseTest {
     @TestSecurity(user = AN, roles = "/tenants/close-stock/store-manager")
     void inventoryAccountsFollowTheStock() {
         shop("close-stock");
+        menu("close-stock");
+        String menu = priceBook("close-stock");   // every price is confirmed, so only the stock can mark a shift
         String one = shift("close-stock", "K1", AN);
         String two = shift("close-stock", "K3", AN);
         // W2 is empty: three bottles leave at no value, on account 156
-        Map<String, Object> early = sale("close-stock", two, 1, 30_000, 0, "WATER 3 10000 8 2222 0");
+        Map<String, Object> early = by(menu, sale("close-stock", two, 1, 30_000, 0, "WATER 3 10000 8 2222 0"));
         Document sold = sold("close-stock", early);
         assertEquals("0 156", TenantContext.call("close-stock", () -> store.get("PosSaleCost", (String) early.get("receipt_number"))).map(c -> plain(c.get("value")) + " " + c.getString("account")).orElseThrow());
         TenantContext.run("close-stock", () -> receive("W2", "WATER", 10, 4500));   // the three that were missing get their value now
         sold("close-stock", giveBack("close-stock", two, 2, sold, 10_000, 0, true));
-        sold("close-stock", water("close-stock", two, 3));
-        sold("close-stock", water("close-stock", one, 1));
+        sold("close-stock", by(menu, water("close-stock", two, 3)));
+        sold("close-stock", by(menu, water("close-stock", one, 1)));
         // An item that is unknown to the stock ledger by now: sold, and nothing taken
-        TenantContext.run("close-stock", () -> store.insert("Item", Map.of("code", "TEA", "title", "TEA", "group", "G", "stock_unit", "PC", "stocked", false), "fixture"));
-        sold("close-stock", sale("close-stock", two, 4, 20_000, 0, "TEA 1 20000 - 0 0"));
+        TenantContext.run("close-stock", () -> store.insert("Item", Map.of("code", "TEA", "title", "TEA", "group", "G", "stock_unit", "PC", "stocked", false,
+                "sellable", true, "sale_price", 20_000, "tax_category", "NONE"), "fixture"));
+        sold("close-stock", by(priceBook("close-stock"), sale("close-stock", two, 4, 20_000, 0, "TEA 1 20000 - 0 0")));
         close("close-stock", one, OPENING + 10_000);
         close("close-stock", two, OPENING + 30_000 - 10_000 + 10_000 + 20_000);
-        figures(shiftNow("close-stock", one), "stock_open 0", "needs_review false");
-        figures(shiftNow("close-stock", two), "stock_open 1", "needs_review true");
+        figures(shiftNow("close-stock", one), "stock_open 0", "without_recipe 0", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review false");
+        figures(shiftNow("close-stock", two), "stock_open 0", "without_recipe 1", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review false");
         assertBooksAgree("close-stock");
+    }
+
+    /** Water at 10,000 with VAT is on the menu, so that a book can confirm prices. */
+    private void menu(String tenant) {
+        TenantContext.run(tenant, () -> {
+            store.insert("Company", Map.of("legal_name", "Cafe", "tax_code", "0100000000", "address", "x", "tax_method", "Deduction"), "fixture");
+            store.insert("TaxCategory", Map.of("code", "VAT8", "receipt_label", "VAT 8%", "rate_percent", 8), "fixture");
+            store.insert("TaxCategory", Map.of("code", "NONE", "receipt_label", "No VAT", "treatment", "Exempt"), "fixture");
+            store.update("Item", "WATER", Map.of("sellable", true, "sale_price", 10_000, "tax_category", "VAT8")).orElseThrow();
+        });
+    }
+
+    /** Something made to order for 20,000 without VAT. */
+    private void drink(String code) {
+        store.insert("Item", Map.of("code", code, "title", code, "group", "G", "stock_unit", "PC", "stocked", false, "sellable", true, "sale_price", 20_000, "tax_category", "NONE"), "fixture");
+    }
+
+    private void recipe(String item, String size, String ingredient, String unit) {
+        store.submit("Recipe", store.insert("Recipe", Map.of("item", item, "size", size, "ingredients", List.of(Map.of("item", ingredient, "quantity", 1, "unit", unit))), "fixture").name()).orElseThrow();
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-norecipe/store-manager")
+    void aShopWithoutRecipesIsNotToldToReviewEveryShift() {
+        shop("close-norecipe");
+        menu("close-norecipe");
+        TenantContext.run("close-norecipe", () -> List.of("TEA", "COFFEE").forEach(this::drink));
+        String book = priceBook("close-norecipe");
+        String shift = shift("close-norecipe", "K1", AN);
+        Document tea = sold("close-norecipe", by(book, sale("close-norecipe", shift, 1, 20_000, 0, "TEA 1 20000 - 0 0")));
+        sold("close-norecipe", by(book, sale("close-norecipe", shift, 2, 50_000, 0, "TEA 1 20000 - 0 0", "COFFEE 1 20000 - 0 0", "WATER 1 10000 8 741 0")));
+        sold("close-norecipe", by(book, water("close-norecipe", shift, 3)));
+        sold("close-norecipe", giveBack("close-norecipe", shift, 4, tea, 20_000, 0, true));
+        close("close-norecipe", shift, OPENING + 60_000);
+        figures(shiftNow("close-norecipe", shift), "without_recipe 3", "stock_open 0", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review false");
+        assertBooksAgree("close-norecipe");
+    }
+
+    /** One shift for each kind of goods that should have left the stock and did not; every price is confirmed. */
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-gaps/store-manager")
+    void goodsThatShouldHaveBeenTakenMarkTheShift() {
+        String t = "close-gaps";
+        shop(t);
+        menu(t);
+        TenantContext.run(t, () -> {
+            List.of("TEA", "OLD", "UNIT", "SIZED", "TOPPED").forEach(this::drink);
+            for (String ingredient : List.of("SYRUP", "CREAM", "JELLY")) {
+                store.insert("Item", Map.of("code", ingredient, "title", ingredient, "group", "G", "stock_unit", "PC", "stocked", true), "fixture");
+            }
+            store.insert("UoM", Map.of("code", "BOX", "title", "Box"), "fixture");
+            store.update("Item", "CREAM", Map.of("units", List.of(Map.of("unit", "BOX", "factor", 10)))).orElseThrow();
+            recipe("OLD", "", "SYRUP", "PC");
+            recipe("UNIT", "", "CREAM", "BOX");
+            recipe("SIZED", "L", "WATER", "PC");
+            recipe("TOPPED", "", "WATER", "PC");
+            store.insert("ModifierGroup", Map.of("code", "TOP", "title", "Topping", "applies_to", List.of(Map.of("item", "TOPPED")), "options", List.of(Map.of("code", "J", "title", "Jelly")),
+                    "effects", List.of(Map.of("option", "J", "item", "JELLY", "quantity", 1, "unit", "PC"))), "fixture");
+            // Changed after they were used
+            store.update("Item", "SYRUP", Map.of("stocked", false)).orElseThrow();
+            store.update("Item", "CREAM", Map.of("units", List.of())).orElseThrow();
+            store.update("Item", "JELLY", Map.of("stocked", false)).orElseThrow();
+        });
+        String book = priceBook(t);
+        int number = 0;
+        for (String kind : List.of("OLD NotStocked", "UNIT UnknownUnit", "SIZED NoRecipeForSize", "TOPPED NoRecipe", "WATER Refused")) {
+            String item = kind.split(" ")[0];
+            String shift = shift(t, "K1", AN);
+            boolean refused = item.equals("WATER");
+            if (refused) TenantContext.run(t, () -> store.update("Warehouse", "W1", Map.of("active", false)).orElseThrow());   // nothing leaves it any more
+            // Goods without a recipe on the same receipt do not hide what is missing
+            Map<String, Object> sale = by(book, refused ? sale(t, shift, ++number, 30_000, 0, "WATER 1 10000 8 741 0", "TEA 1 20000 - 0 0")
+                    : sale(t, shift, ++number, 40_000, 0, item + " 1 20000 - 0 0", "TEA 1 20000 - 0 0"));
+            if (item.equals("TOPPED")) sale.put("lines", List.of(withOption(line("TOPPED 1 20000 - 0 0"), "TOP:J"), line("TEA 1 20000 - 0 0")));
+            sold(t, sale);
+            List<String> reasons = TenantContext.call(t, () -> store.get("PosSaleCost", (String) sale.get("receipt_number"))).orElseThrow().rows("gaps").stream().map(g -> g.getString("reason")).toList();
+            assertTrue(reasons.contains(kind.split(" ")[1]), kind + " in " + reasons);
+            close(t, shift, OPENING + (refused ? 30_000 : 40_000));
+            figures(shiftNow(t, shift), "stock_open 1", "without_recipe 0", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review true");
+        }
+    }
+
+    private static Map<String, Object> withOption(Map<String, Object> line, String options) {
+        line.put("options", options);
+        return line;
     }
 
     @Test
@@ -879,7 +976,7 @@ class PosShiftCloseTest {
         List<Map<String, Object>> sales = IntStream.rangeClosed(1, 100).mapToObj(i -> water("close-race", shift, i)).toList();
         CountDownLatch some = new CountDownLatch(20);
         List<Map<String, Object>> refused = Collections.synchronizedList(new ArrayList<>());
-        // Two senders that pause between sales: sales that overlap without any gap would hold up the closing until the last one
+        // Two senders that pause between sales: with a receipt after every count, the shift could not be closed before the last one
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
             List<Future<?>> all = new ArrayList<>();
             for (Map<String, Object> sale : sales) {
@@ -985,6 +1082,133 @@ class PosShiftCloseTest {
         }
         assertEquals(plain(-58 * 9_259), balance("close-mix", "5111"));
         assertBooksAgree("close-mix");
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-turn/store-manager")
+    void aCountHasItsTurnBeforeSalesThatCameLater() throws Exception {
+        shop("close-turn");
+        String shift = shift("close-turn", "K1", AN);
+        Map<String, Object> first = water("close-turn", shift, 1);
+        Map<String, Object> later = sale("close-turn", shift, 2, 21_000, 0, "BREAD 1 21000 5 1000 0");   // for one item they would wait for each other in the stock ledger
+        CountDownLatch holds = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        SaleGate.AT.put("close-turn", () -> {
+            SaleGate.AT.remove("close-turn");   // only the first sale stops
+            holds.countDown();
+            try {
+                assertTrue(release.await(60, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try (ExecutorService pool = Executors.newFixedThreadPool(3)) {
+            try {
+                Future<Integer> one = pool.submit(() -> send("close-turn", first).statusCode());
+                assertTrue(holds.await(60, TimeUnit.SECONDS));
+                Future<Integer> count = pool.submit(() -> count("close-turn", shift, OPENING + 10_000).extract().statusCode());
+                awaitWaiting(1, count);
+                Future<Integer> two = pool.submit(() -> send("close-turn", later).statusCode());
+                awaitWaiting(2, two);   // behind the count, though the first sale would share the shift with it
+                release.countDown();
+                assertEquals(List.of(201, 200, 201), List.of(one.get(60, TimeUnit.SECONDS), count.get(60, TimeUnit.SECONDS), two.get(60, TimeUnit.SECONDS)));
+            } finally {
+                release.countDown();
+            }
+        }
+        submit("close-turn", shift).then().statusCode(422).body("details.code", contains("pos.shift.receipts-after-count"));   // it had seen neither
+        close("close-turn", shift, OPENING + 31_000);
+        figures(shiftNow("close-turn", shift), "sales_count 2", "cash_difference 0");
+        assertBooksAgree("close-turn");
+    }
+
+    /** Waits until so many transactions wait for another one, and fails when {@code last} gets its answer without waiting. */
+    private void awaitWaiting(int expected, Future<Integer> last) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (true) {
+            int waiting = TenantContext.call("close-turn", () -> tx.inTenantTx(conn -> {
+                try (var rs = conn.createStatement().executeQuery("SELECT count(*) FROM pg_stat_activity WHERE usename = current_user AND cardinality(pg_blocking_pids(pid)) > 0")) {
+                    rs.next();
+                    return rs.getInt(1);
+                }
+            }));
+            if (waiting >= expected) return;
+            assertFalse(last.isDone(), "did not wait");
+            assertTrue(System.nanoTime() < end, waiting + " wait");
+            Thread.sleep(20);
+        }
+    }
+
+    /** Holds for any change to the order of locks: with a late sale that takes the register before the shift, it fails. */
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-all/store-manager")
+    void everythingThatHoldsAShiftAtOnceNeverDeadlocks() throws Exception {
+        shop("close-all");
+        String closed = shift("close-all", "K1", AN);
+        sold("close-all", water("close-all", closed, 1));
+        close("close-all", closed, OPENING + 10_000);
+        long before = deadlocks("close-all");
+        for (int round = 1; round <= 6; round++) {
+            List<Callable<Integer>> work = new ArrayList<>();
+            String old = closed;
+            for (String shift : List.of(shift("close-all", "K1", AN), shift("close-all", "K2", AN))) {
+                Document original = sold("close-all", water("close-all", shift, round * 100));
+                for (int i = 1; i <= 3; i++) {
+                    Map<String, Object> sale = water("close-all", shift, round * 100 + i);
+                    work.add(() -> {
+                        Response r = send("close-all", sale);
+                        return answer(r, "pos.shift.closed") == 422 ? answer(send("close-all", late(sale)), "none") : 201;
+                    });
+                }
+                for (int i = 4; i <= 5; i++) {   // two for one bottle: one of them comes too late in any case
+                    Map<String, Object> back = giveBack("close-all", shift, round * 100 + i, original, 10_000, 0, true);
+                    work.add(() -> {
+                        answer(send("close-all", back), "pos.shift.closed", "pos.return.too-many-pieces");
+                        return 201;
+                    });
+                }
+                work.add(() -> closeBetweenSales("close-all", shift, OPENING) + 1);
+                closed = shift;
+            }
+            for (int i = 6; i <= 7; i++) {
+                Map<String, Object> sale = late(water("close-all", old, round * 100 + i));
+                work.add(() -> answer(send("close-all", sale), "none"));
+            }
+            work.add(() -> {
+                Response review = in("close-all").body("{\"shift\":\"" + old + "\",\"note\":\"seen\"}").post("/api/doc/PosShiftReview");
+                if (answer(review, "pos.review.not-needed") == 201) {
+                    answer(in("close-all").post("/api/doc/PosShiftReview/" + review.path("name") + "/submit"), "pos.review.sales-arrived");
+                }
+                return 201;
+            });
+            String account = round % 2 == 0 ? "157" : "156";
+            work.add(() -> TenantContext.call("close-all", () -> {
+                store.update("InventoryAccounts", "inventory-accounts", Map.of("warehouses", List.of(Map.of("warehouse", "W2", "inventory_account", account)))).orElseThrow();
+                return 201;
+            }));
+            assertEquals(Collections.nCopies(work.size(), 201), atOnce(work));
+        }
+        assertEquals(before, deadlocks("close-all"));
+        assertBooksAgree("close-all");
+    }
+
+    /** The status, which must be a success or a refusal with one of {@code codes}. */
+    private static int answer(Response r, String... codes) {
+        if (r.statusCode() / 100 == 2) return r.statusCode();
+        assertEquals(422, r.statusCode(), r.asString());
+        List<String> refused = r.path("details.code");
+        assertTrue(Arrays.asList(codes).containsAll(refused), r.asString());
+        return 422;
+    }
+
+    private long deadlocks(String tenant) throws Exception {
+        Thread.sleep(1_500);   // the database counts them a moment later
+        return TenantContext.call(tenant, () -> tx.inTenantTx(conn -> {
+            try (var rs = conn.createStatement().executeQuery("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()")) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }));
     }
 
     /** Copies a document of the tenant {@code copies} times, past every rule of the app. */

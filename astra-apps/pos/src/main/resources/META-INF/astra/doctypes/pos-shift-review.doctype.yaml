@@ -4,7 +4,7 @@ kind: transaction
 submittable: true
 naming: { series: "SRV-.YYMM.-.#####" }
 
-# Somebody looked at a closed shift with late sales, open stock or drafts, and says what they found. Submitting it clears
+# Somebody looked at a closed shift with late sales, open stock, drafts, or prices or times to check, and says what they found. Submitting it clears
 # needs_review on the shift; a sale that arrives later sets the mark again, which takes another review. It is final.
 fields:
   - { name: shift,       type: Link,     options: PosShift, required: true, in-list: true, projected: true, label: Shift }
@@ -13,6 +13,11 @@ fields:
   # nobody has looked at that sale. Save it again after looking.
   - { name: late_sales,  type: Int,      read-only: true, label: Late sales seen }
   - { name: after_sales, type: Int,      read-only: true, label: Sales made after closing seen }
+  # Why else the shift is marked, as it was then; pos_shift_explain and the list of sales name the receipts.
+  - { name: prices_to_check, type: Int,  read-only: true, label: Receipts whose price was not confirmed }
+  - { name: times_to_check,  type: Int,  read-only: true, label: Receipts whose time does not fit }
+  - { name: stock_open,  type: Int,      read-only: true, label: Receipts whose stock is not complete }
+  - { name: drafts,      type: Int,      read-only: true, label: Receipts never submitted }
   - { name: reviewer,    type: Data,     read-only: true, in-list: true, label: Reviewed by }   # whoever submitted it
   - { name: reviewed_at, type: Datetime, read-only: true, in-list: true, label: Reviewed at }
 
@@ -30,5 +35,9 @@ translations:
       note: Đã thấy gì và xử lý ra sao
       late_sales: Số phiếu gửi trễ đã xem
       after_sales: Số phiếu bán sau khi đóng ca đã xem
+      prices_to_check: Số phiếu chưa xác nhận được giá
+      times_to_check: Số phiếu có giờ không khớp
+      stock_open: Số phiếu chưa trừ đủ kho
+      drafts: Số phiếu chưa duyệt
       reviewer: Người xem lại
       reviewed_at: Xem lại lúc

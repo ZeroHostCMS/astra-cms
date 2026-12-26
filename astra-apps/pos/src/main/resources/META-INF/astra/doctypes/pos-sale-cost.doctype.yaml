@@ -9,7 +9,8 @@ fields:
   - { name: receipt_number, type: Data,   required: true, in-list: true, label: Receipt number }
   - { name: sale,           type: Link,   options: PosSale, required: true, projected: true, label: Sale or return }
   - { name: shift,          type: Link,   options: PosShift, required: true, in-list: true, projected: true, label: Shift }
-  - { name: stock_check,    type: Select, options: [Complete, Incomplete, Refused], required: true, in-list: true, projected: true, label: Stock check }
+  # NoRecipe: all was taken but for items that are neither kept in stock nor have a recipe, so nothing is missing.
+  - { name: stock_check,    type: Select, options: [Complete, NoRecipe, Incomplete, Refused], required: true, in-list: true, projected: true, label: Stock check }
   # The sum of the rows, so that closing a shift need not read them. Below zero when the stock lost value.
   - { name: value,          type: Currency, label: Value that the stock gained }
   - { name: account,        type: Link,   options: Account, label: Inventory account }   # of the shift's warehouse at that moment
@@ -30,7 +31,7 @@ translations:
       receipt_number: Số phiếu
       sale: Phiếu bán hoặc trả
       shift: Ca
-      stock_check: { label: Kiểm tra kho, options: { Complete: Đủ, Incomplete: Thiếu, Refused: Bị từ chối } }
+      stock_check: { label: Kiểm tra kho, options: { Complete: Đủ, NoRecipe: Có món không có công thức, Incomplete: Thiếu, Refused: Bị từ chối } }
       value: Giá trị tồn kho tăng thêm
       account: Tài khoản hàng tồn kho
       refusal: Lý do sổ kho từ chối

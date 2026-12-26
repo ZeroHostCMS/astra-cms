@@ -1,0 +1,14 @@
+commit: 6d26d93
+machine: Apple M1 Pro, 10 cores, 32 GB, macOS 15.8.4
+docker: 29.9.2, 10 CPUs, 16745824256 bytes of memory
+other containers running: 5
+java: OpenJDK Runtime Environment Temurin-25.0.2+10 (build 25.0.2+10-LTS)
+database: postgres (PostgreSQL) 16.15 (Debian 16.15-1.pgdg12+2), settings of the image
+measured: menus of 30 300 items, 1 4 8 senders for 20 s, shifts of 1000 5000 sales, 3 repeats
+before: 2026-12-26 11:24:46 +0700
+  load averages: 8.32 6.28 5.98
+  swap: total = 7168.00M  used = 5585.44M  free = 1582.56M  (encrypted)
+after: 2026-12-26 11:34:42 +0700
+  load averages: 11.15 10.60 8.25
+  swap: total = 7168.00M  used = 5585.44M  free = 1582.56M  (encrypted)
+log of the server: 0 errors, 0 warnings

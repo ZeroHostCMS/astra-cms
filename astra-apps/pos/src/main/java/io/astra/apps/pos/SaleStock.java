@@ -37,6 +37,9 @@ class SaleStock {
 
     private static final Logger LOG = Logger.getLogger(SaleStock.class);
 
+    /** The {@code stock_check} of a receipt that took all it should and has goods nobody tracks: no reason to look at its shift. */
+    static final String UNTRACKED = "NoRecipe";
+
     /** Seconds after which it is worth sending a sale again. */
     private static final int RETRY_AFTER = 2;
     private static final int QUANTITY_DECIMALS = 6;
@@ -69,7 +72,25 @@ class SaleStock {
             gaps.add(gap);
         }
 
-        String check() { return refusal != null ? "Refused" : gaps.isEmpty() ? "Complete" : "Incomplete"; }
+        /**
+         * {@code NoRecipe} when nothing is missing but goods that the shop does not track, see {@link #untracked}. A receipt
+         * from which anything else is missing as well is {@code Incomplete}.
+         *
+         * @param sold the item of each line of the receipt
+         */
+        String check(Map<String, String> sold) {
+            if (refusal != null) return "Refused";
+            if (gaps.isEmpty()) return "Complete";
+            return gaps.stream().allMatch(g -> untracked(g, sold)) ? UNTRACKED : "Incomplete";
+        }
+
+        /**
+         * Whether the gap is an item sold as it is, neither kept in stock nor with any recipe: nothing should have been taken.
+         * What an option adds is another matter. Somebody entered it as an effect on the stock, so there something is wrong.
+         */
+        private static boolean untracked(Map<String, Object> gap, Map<String, String> sold) {
+            return "NoRecipe".equals(gap.get("reason")) && gap.get("item").equals(sold.get(gap.get("line")));
+        }
     }
 
     /** @param line the receipt's line that a movement belongs to */
@@ -201,7 +222,7 @@ class SaleStock {
         cost.put("receipt_number", sale.getString("receipt_number"));
         cost.put("sale", sale.name());
         cost.put("shift", sale.getString("shift"));
-        cost.put("stock_check", outcome.check());
+        cost.put("stock_check", outcome.check(sale.rows("lines").stream().collect(Collectors.toMap(Document.Row::id, l -> l.getString("item")))));
         if (outcome.refusal != null) cost.put("refusal", outcome.refusal);
         if (outcome.account != null) {
             cost.put("value", outcome.value.setScale(tenant.baseCurrency().getDefaultFractionDigits(), RoundingMode.UNNECESSARY));
@@ -230,6 +251,7 @@ class SaleStock {
         return switch (reason) {
             case UNKNOWN_ITEM -> "UnknownItem";
             case NO_RECIPE -> "NoRecipe";
+            case NO_RECIPE_FOR_SIZE -> "NoRecipeForSize";
             case NOT_STOCKED -> "NotStocked";
             case UNKNOWN_UNIT -> "UnknownUnit";
             case OUT_OF_RANGE -> "OutOfRange";

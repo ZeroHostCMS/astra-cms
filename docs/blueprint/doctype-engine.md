@@ -141,7 +141,7 @@ curl -X POST "$BASE/api/doc/Attendance?submit=true" -H "Idempotency-Key: 0194f1c
 
 A repeat that arrives while the first request is still running waits for it, for at most about ten seconds. A request that failed leaves its key free. A key belongs to one tenant and one DocType, and is deleted after 90 days; after that the same request creates a new document, unless the DocType is named by a field whose value is taken.
 
-A hook that must not run beside another one on the same document takes `DocumentService.lock(doctype, name, SHARED | EXCLUSIVE)`, which lasts until the transaction ends.
+A hook that must not run beside another one on the same document takes `DocumentService.lock(doctype, name, SHARED | EXCLUSIVE)`, which lasts until the transaction ends. Where a steady stream of `SHARED` holders could keep an `EXCLUSIVE` one waiting, everybody first calls `takeTurn`, which serves them in order of arrival.
 
 ## 4. Customisation as overlays that survive upgrades
 

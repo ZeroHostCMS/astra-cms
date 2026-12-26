@@ -28,11 +28,11 @@ import java.util.Optional;
  * when it is malformed, and whatever else is wrong with it (its prices, its promotion, the stock) is written down for
  * the manager instead.
  *
- * <p><b>Order of locks.</b> InventoryAccounts shared; the shift, shared for a receipt and exclusively to close it or for a
+ * <p><b>Order of locks.</b> InventoryAccounts shared; the turn at the shift and then the shift, shared for a receipt and exclusively to close it or for a
  * late sale; for a late sale the register; the receipt itself, and for a return the original sale; the stock ledger; the
  * receipt number, which the name of PosSaleCost claims; and for a late sale or a closing the general ledger. Documents
  * that move stock take the accounts and then the two ledgers, and so fit in. Whoever opens a shift holds the register and
- * waits for none of the others. Before it has its locks, a sale holds nothing that any of them waits for:
+ * waits for none of the others. Whoever counts takes the turn and the shift alone and nothing else. Before it has its locks, a sale holds nothing that any of them waits for:
  * only its idempotency key and its own new row, which a repeat of the same sale waits for with empty hands.
  */
 @ApplicationScoped
@@ -74,7 +74,9 @@ public class PosSaleHook implements DocLifecycleHook {
         if (!Pos.blank(sale.get("shift"))) {
             // From here until the sale is committed the shift cannot be closed: a sale is in the totals or refused, never
             // missed. A late sale is counted on the shift, so it needs it alone.
-            docs.lock(Pos.SHIFT, sale.getString("shift"), late ? LockMode.EXCLUSIVE : LockMode.SHARED);
+            LockMode mode = late ? LockMode.EXCLUSIVE : LockMode.SHARED;
+            docs.takeTurn(Pos.SHIFT, sale.getString("shift"), mode);   // or sales without a pause would keep a count or a closing waiting
+            docs.lock(Pos.SHIFT, sale.getString("shift"), mode);
         }
         // Late sales of two shifts of one register and day can have one number, and must not claim the same new one.
         if (late) docs.lock(Pos.REGISTER, sale.getString("register"), LockMode.EXCLUSIVE);
@@ -91,7 +93,7 @@ public class PosSaleHook implements DocLifecycleHook {
             SaleForm.requirePaid(sale);
             stamp(sale, shift);
             Optional<PriceBook> book = prices.book(sale.getString("price_book"));
-            prices.check(sale, book);
+            prices.check(sale, shift, book);
             if (late) {
                 sale.set("receipt_number", lateNumber(sale.getString("receipt_number")));
                 posting.late(sale, shift, stock.take(sale, shift, book, clock.today()));
@@ -164,12 +166,22 @@ public class PosSaleHook implements DocLifecycleHook {
         sale.set("printed_number", sale.getString("receipt_number"));   // before a late sale is given another one
         sale.set("late", shift.docstatus() != 0);   // said of an open shift it means nothing
         sale.set("after_closing", shift.docstatus() != 0 && madeAfter(sale, OffsetDateTime.parse(shift.getString("closed_at"))));
-        sale.set("time_differs", clockIsWrong(sale));
+        sale.set("time_differs", timeDoesNotFit(sale, shift));
     }
 
     /** Whether the sale was made after {@code closed}, by more than clocks may differ. Its time is already less {@code clock_offset}. */
     private static boolean madeAfter(Document sale, OffsetDateTime closed) {
         return OffsetDateTime.parse(sale.getString("device_time")).isAfter(closed.plus(CLOCKS_MAY_DIFFER));
+    }
+
+    /**
+     * Whether the time of the sale has to be looked at. Nothing is sold before the shift is opened, which takes a connection,
+     * so the device knew the server's time by then. Promotions and prices are those of {@code device_time}: an earlier one
+     * could claim an offer that was over.
+     */
+    private static boolean timeDoesNotFit(Document sale, Document shift) {
+        return clockIsWrong(sale)
+                || OffsetDateTime.parse(sale.getString("device_time")).isBefore(OffsetDateTime.parse(shift.getString("opened_at")).minus(CLOCKS_MAY_DIFFER));
     }
 
     /**

@@ -713,6 +713,15 @@ class PosSaleTest {
         cafe("sale-time");
         TenantContext.run("sale-time", () -> store.insert("TenantSettings", Map.of("time_zone", "Asia/Ho_Chi_Minh"), "fixture"));
         String shift = shift("sale-time", "K1", AN);
+        TenantContext.run("sale-time", () -> {   // opened well before the sales below, and the one that says otherwise is marked
+            Document s = store.get("PosShift", shift).orElseThrow();
+            store.updateSystemFields("PosShift", shift, s.version(), Map.of("opened_at", OffsetDateTime.now(ZoneId.of("UTC")).minusHours(11).toString())).orElseThrow();
+        });
+        for (int[] c : new int[][] {{-651, 0}, {-669, 0}, {-671, 1}}) {
+            Map<String, Object> sale = sale("sale-time", shift, "WATER 1 10000");
+            sale.put("device_time", OffsetDateTime.now(ZoneId.of("UTC")).plusMinutes(c[0]).toString());
+            send("sale-time", sale).then().statusCode(201).body("data.time_differs", equalTo(c[1] == 1));
+        }
         for (int minutes : new int[] {-600, -11, 9, 11}) {   // sold ten hours before it arrived, or after
             OffsetDateTime at = OffsetDateTime.now(ZoneId.of("UTC")).plusMinutes(minutes);
             Map<String, Object> sale = sale("sale-time", shift, "WATER 1 10000");
@@ -761,7 +770,7 @@ class PosSaleTest {
         Map<String, Object> sale = sale("sale-gaps", shift, "TEA 1 20000", "WATER 1 10000");
         assertFalse(send("sale-gaps", sale).then().statusCode(201).extract().asString().contains("NoRecipe"));
         Document cost = cost("sale-gaps", sale);
-        assertEquals("Incomplete", cost.getString("stock_check"));
+        assertEquals("NoRecipe", cost.getString("stock_check"));
         assertEquals(List.of("TEA NoRecipe"), gaps(cost));
         assertEquals(List.of("WATER -1 -4333 152"), rows(cost));
         for (int i = 0; i < 5; i++) sold("sale-gaps", sale("sale-gaps", shift, "WATER 50 10000"));   // more than there is
@@ -1310,6 +1319,7 @@ class PosSaleTest {
             assertTrue(some.await(60, TimeUnit.SECONDS));
             int counted = TenantContext.call("sale-close", () -> tx.inTenantTx(conn -> {   // in the order that closing has to take
                 store.lock("InventoryAccounts", "inventory-accounts", LockMode.SHARED);
+                store.takeTurn("PosShift", shift, LockMode.EXCLUSIVE);   // before the row, as every sale does
                 store.lock("PosShift", shift, LockMode.EXCLUSIVE);   // so that no sale follows the count
                 close(shift);
                 int found = store.find("PosSale", Map.of("shift", shift, "docstatus", "1"), 5000).size();

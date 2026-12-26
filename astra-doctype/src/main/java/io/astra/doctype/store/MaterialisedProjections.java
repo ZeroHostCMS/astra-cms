@@ -29,7 +29,9 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -175,12 +177,14 @@ public class MaterialisedProjections {
                 st.execute("RESET lock_timeout");
                 st.execute("SELECT pg_advisory_unlock(hashtext('astra_materialised'))");
             }
+            Set<String> changed = new LinkedHashSet<>();
             for (Map<String, Column> cols : columns.values()) {
                 for (Column c : cols.values()) {
                     OnlineIndexes.ensure(conn, c.table(), indexName(c.table(), c.field(), c.type()),
-                            "(tenant_id, doctype, " + c.name() + ") WHERE " + c.name() + " IS NOT NULL");
+                            "(tenant_id, doctype, " + c.name() + ") WHERE " + c.name() + " IS NOT NULL", changed);
                 }
             }
+            OnlineIndexes.analyze(conn, changed);
             refreshReady(conn);
         } catch (SQLException e) {
             // Without the column or trigger, filters keep reading data: slower, never wrong.

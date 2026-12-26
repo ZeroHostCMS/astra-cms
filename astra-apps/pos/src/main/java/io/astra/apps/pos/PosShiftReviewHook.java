@@ -31,6 +31,9 @@ public class PosShiftReviewHook implements DocLifecycleHook {
 
     private static final List<String> ARRIVED = List.of("late_sales", "after_sales");
 
+    /** Why the shift is marked, besides what arrived: shown to whoever reviews it. These change only when a late sale arrives. */
+    private static final List<String> REASONS = List.of("prices_to_check", "times_to_check", "stock_open", "drafts");
+
     @Inject DocumentService docs;
     @Inject BusinessClock clock;
     @Inject Caller caller;
@@ -44,6 +47,7 @@ public class PosShiftReviewHook implements DocLifecycleHook {
         docs.get(Pos.SHIFT, review.getString("shift")).ifPresent(shift -> {   // the kernel reports a Link that leads nowhere
             requireMarked(shift);
             for (String field : ARRIVED) review.set(field, count(shift, field));
+            for (String field : REASONS) review.set(field, count(shift, field));
         });
     }
 
@@ -51,6 +55,7 @@ public class PosShiftReviewHook implements DocLifecycleHook {
     public void onSubmit(Document review) {
         if (Pos.isAgent(caller)) throw new LocalizedException(403, Message.of("pos.review.agent-reviews"));
         String name = review.getString("shift");
+        docs.takeTurn(Pos.SHIFT, name, LockMode.EXCLUSIVE);
         docs.lock(Pos.SHIFT, name, LockMode.EXCLUSIVE);
         Document shift = docs.get(Pos.SHIFT, name).orElseThrow();
         requireMarked(shift);

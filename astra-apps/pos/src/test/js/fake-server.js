@@ -19,6 +19,9 @@ const USERS = {
 const refusal = (code, field) => ({ status: 422, body: { error: 'validation', code: 'validation.failed', errors: [code], details: [{ code, field, message: `sentence of ${code}` }] } });
 const problem = (status, code, params = {}, headers = {}) => ({ status, headers, body: { error: `sentence of ${code}`, code, params } });
 
+/** What the server stores and tells of a device, whose name opens a shift at its register. */
+export const fingerprint = (device) => (device ? 'sha256:' + createHash('sha256').update(device).digest('hex') : null);
+
 export class FakeServer {
   /** What happens to a request before it arrives, or to its answer: 'down', 'lost', an answer to give instead, or nothing. */
   fault = () => null;
@@ -178,6 +181,7 @@ export class FakeServer {
       }
     }
     const changed = { ...doc.data, ...structuredClone(body) };
+    if (doctype === 'PosRegister' && 'device' in body) changed.device = fingerprint(body.device);
     if (doctype === 'PosSale') {
       const wrong = this.fillReturn(tenant, changed);
       if (wrong) return wrong;
@@ -195,11 +199,12 @@ export class FakeServer {
 
   open(tenant, body, me) {
     const register = this.get(tenant, 'PosRegister', body.register);
-    if (register.data.device !== body.device) return refusal('pos.shift.device-other', 'device');
+    const { device } = register.data;   // one that was bound before there were fingerprints still has the name
+    if (!device || (device.startsWith('sha256:') ? device : fingerprint(device)) !== fingerprint(body.device)) return refusal('pos.shift.device-other', 'device');
     if (this.all(tenant, 'PosShift').some((s) => s.docstatus === 0 && s.data.register === body.register)) return refusal('pos.shift.already-open', 'register');
     const day = new Date(this.clock() + 7 * 3600_000).toISOString().slice(0, 10);
     const counters = this.receipts(tenant).filter((s) => s.data.register === body.register && s.data.business_date === day).map((s) => Number(s.data.printed_number.split('-')[2]));
-    return { status: 201, body: FakeServer.view(this.put(tenant, 'PosShift', `SHF-${++this.sequence}`, { ...body, open_register: body.register, cashier: me.id, store: 'S1', business_date: day, opened_at: new Date(this.clock()).toISOString(),
+    return { status: 201, body: FakeServer.view(this.put(tenant, 'PosShift', `SHF-${++this.sequence}`, { ...body, device: fingerprint(body.device), open_register: body.register, cashier: me.id, store: 'S1', business_date: day, opened_at: new Date(this.clock()).toISOString(),
       first_counter: Math.max(0, ...counters) + 1, takes_cash: true, takes_vietqr: true }, me.id)) };
   }
 

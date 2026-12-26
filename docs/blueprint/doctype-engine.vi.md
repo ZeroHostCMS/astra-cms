@@ -141,7 +141,7 @@ curl -X POST "$BASE/api/doc/Attendance?submit=true" -H "Idempotency-Key: 0194f1c
 
 Yêu cầu gửi lại trong lúc yêu cầu đầu còn chạy sẽ chờ yêu cầu đó, tối đa khoảng mười giây. Yêu cầu bị lỗi không giữ khóa. Khóa thuộc về một tenant và một DocType, và bị xóa sau 90 ngày; sau đó cùng yêu cầu ấy tạo tài liệu mới, trừ khi DocType đặt tên theo một trường mà giá trị đã có.
 
-Hook không được chạy cùng lúc với một hook khác trên cùng tài liệu thì gọi `DocumentService.lock(doctype, name, SHARED | EXCLUSIVE)`; khóa này giữ tới khi transaction kết thúc.
+Hook không được chạy cùng lúc với một hook khác trên cùng tài liệu thì gọi `DocumentService.lock(doctype, name, SHARED | EXCLUSIVE)`; khóa này giữ tới khi transaction kết thúc. Ở nơi mà nhiều transaction giữ khóa `SHARED` nối tiếp nhau có thể bắt một khóa `EXCLUSIVE` chờ mãi, mọi bên gọi `takeTurn` trước; lượt được cấp theo đúng thứ tự yêu cầu.
 
 ## 4. Tùy biến dạng overlay, sống qua nâng cấp
 
