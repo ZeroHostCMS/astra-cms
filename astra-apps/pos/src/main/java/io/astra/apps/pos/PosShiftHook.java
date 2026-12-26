@@ -37,6 +37,9 @@ public class PosShiftHook implements DocLifecycleHook {
     /** All that a cashier may write on a shift once it is open. */
     private static final String COUNT = "counted_cash";
 
+    /** The register as long as the shift is open. Asked with register and docstatus, every shift the register ever had is read to find none open. */
+    private static final String OPEN_REGISTER = "open_register";
+
     /** One count and one correction. With more, a cashier could find out by trying which difference is accepted. */
     private static final int MOST_COUNTS = 2;
 
@@ -77,6 +80,7 @@ public class PosShiftHook implements DocLifecycleHook {
         posting.close(shift, manager);
         shift.set("closed_by", caller.userId() == null ? shift.owner() : caller.userId());
         shift.set("closed_at", now());
+        shift.set(OPEN_REGISTER, null);
     }
 
     @Override
@@ -98,12 +102,13 @@ public class PosShiftHook implements DocLifecycleHook {
         // Nor could it be closed without these, and that must not come out at the end of the day.
         if (docs.get(PosAccountsHook.DOCTYPE, PosAccountsHook.NAME).isEmpty()) errors.add(Message.of("pos.shift.pos-accounts-missing"));
         if (!Pos.blank(shift.get("counted_cash"))) errors.add(Message.of("pos.shift.count-too-early", "field", "counted_cash"));
-        if (!docs.find(Pos.SHIFT, Map.of("register", name, "docstatus", "0"), 1).isEmpty()) {
+        if (!docs.find(Pos.SHIFT, Map.of(OPEN_REGISTER, name), 1).isEmpty()) {
             errors.add(Message.of("pos.shift.already-open", "field", "register", "register", name));
         }
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
         for (String field : List.of("store", "warehouse")) shift.set(field, register.getString(field));
         for (String field : List.of("takes_cash", "takes_vietqr")) shift.set(field, Pos.yes(register.get(field)));
+        shift.set(OPEN_REGISTER, name);
         shift.set("cashier", shift.owner());
         shift.set("business_date", clock.today().toString());
         shift.set("first_counter", firstCounter(name, clock.today()));
@@ -118,11 +123,16 @@ public class PosShiftHook implements DocLifecycleHook {
      * still free. The caller has the register alone and found no open shift. Every earlier shift is therefore closed, and a
      * sale that still arrives for one is kept under another number. Those that did arrive count here all the same, so that
      * no number is printed twice without need.
+     *
+     * <p>Asked by way of the shifts of the day, whose sales have its register and date. Given both of those at once,
+     * PostgreSQL may take the index of the register and read all it ever sold.
      */
     private int firstCounter(String register, LocalDate day) {
         String start = ReceiptNumber.start(register, day);
-        Selection receipts = new Selection(Pos.SALE, Map.of("register", register, "business_date", day.toString(), "docstatus", "1"), List.of("receipt_number"), Pos.MOST_RECEIPTS);
-        int highest = docs.findTogether(List.of(receipts)).getFirst().stream()
+        Selection today = new Selection(Pos.SHIFT, Map.of("business_date", day.toString()), List.of("register"), Pos.MOST_RECEIPTS);
+        List<Selection> receipts = docs.findTogether(List.of(today)).getFirst().stream().filter(s -> register.equals(s.getString("register")))
+                .map(s -> new Selection(Pos.SALE, Map.of("shift", s.name(), "docstatus", "1"), List.of("receipt_number"), Pos.MOST_RECEIPTS)).toList();
+        int highest = docs.findTogether(receipts).stream().flatMap(List::stream)
                 .mapToInt(s -> ReceiptNumber.counter(ReceiptNumber.printed(s.getString("receipt_number")), start).orElse(0)).max().orElse(0);
         return highest + 1;
     }
