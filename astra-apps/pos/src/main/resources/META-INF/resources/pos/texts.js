@@ -215,6 +215,8 @@ const vi = {
   syncLate: 'Gửi sau khi đóng ca',
   invoice: 'Hóa đơn điện tử',
   invoiceLookup: 'Mã tra cứu',
+  invoiceTest: 'Hóa đơn thử, không có giá trị pháp lý.',
+  invoiceTestText: 'Phiếu này chưa có hóa đơn thật. Bản in không ghi hóa đơn thử.',
   // Paper
   paperSale: 'PHIẾU TÍNH TIỀN',
   paperReturn: 'PHIẾU TRẢ HÀNG',
@@ -587,6 +589,8 @@ const en = {
   syncLate: 'Sent after closing',
   invoice: 'Electronic invoice',
   invoiceLookup: 'Lookup code',
+  invoiceTest: 'Test invoice without legal value.',
+  invoiceTestText: 'This receipt has no real invoice yet. The printed receipt does not mention the test.',
   paperSale: 'RECEIPT',
   paperReturn: 'RETURN',
   paperTicket: 'BAR TICKET',

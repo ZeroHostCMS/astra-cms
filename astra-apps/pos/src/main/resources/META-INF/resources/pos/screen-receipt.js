@@ -1,6 +1,7 @@
 // One receipt: right after a sale with the change in large figures, later to look at it, print it again or take goods back.
 
 import { announce, button, fill, h, icon, money, note, spinner } from './ui.js';
+import { isTestInvoice, realInvoice } from './cart.js';
 import { printPaper, receiptPaper, ticketPaper } from './print.js';
 
 /** Where a receipt is on its way to the server, with a picture and a word. */
@@ -84,6 +85,7 @@ export function receiptScreen(app, { param: id }) {
     const r = receipt;
     const change = r.payments.reduce((sum, p) => sum + (p.change ?? 0), 0);
     const isReturn = r.kind === 'Return';
+    const invoice = realInvoice(r);
     fill(root,
       h('section', { class: 'receipt-main' },
         fresh ? [
@@ -94,7 +96,8 @@ export function receiptScreen(app, { param: id }) {
         ] : h('h1', { tabindex: '-1' }, t.receiptTitle(r.printedNumber)),
         h('div', { class: 'tags' }, fresh ? h('span', { class: 'tag' }, r.printedNumber) : null, isReturn && !fresh ? h('span', { class: 'tag' }, icon('returned'), t.kindReturn) : null, syncTag(app, r), r.late ? h('span', { class: 'tag warn' }, icon('clock'), t.syncLate) : null),
         r.onServer ? note('bad', differsBlock(app, r)) : r.sync === 'attention' && r.error ? note('bad', app.message(r.error), ' ', button(t.goStatus, { kind: 'quiet', onclick: () => app.go('status') })) : null,
-        r.invoice?.number ? note('ok', `${t.invoice}: ${r.invoice.number}`, r.invoice.lookup ? h('div', null, `${t.invoiceLookup}: ${r.invoice.lookup}`) : null) : null,
+        invoice ? note('ok', `${t.invoice}: ${invoice.number}`, invoice.lookup ? h('div', null, `${t.invoiceLookup}: ${invoice.lookup}`) : null) : null,
+        isTestInvoice(r) ? note('warn', h('strong', null, t.invoiceTest), ' ', t.invoiceTestText) : null,
         h('div', { class: 'receipt-actions' },
           button(t.printReceipt, { kind: 'big', iconName: 'print', 'data-focus': 'print', onclick: () => printPaper(receiptPaper(app, receipt)) }),
           isReturn ? null : button(t.printTicket, { kind: 'big', iconName: 'cup', 'data-focus': 'ticket', onclick: () => printPaper(ticketPaper(app, receipt)) }),
