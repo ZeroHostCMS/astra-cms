@@ -6,7 +6,7 @@ import { createTill } from './till.js';
 import { TEXTS, firstLanguage, textsFor } from './texts.js';
 import { bare, paidSoFar, pieces } from './cart.js';
 import { claimDraft, newDraft } from './draft.js';
-import { announce, button, closeDialogs, confirm, dateTime, dialog, fill, guardDoubleTaps, h, icon, iconButton, money, setFormat, spinner, time, toast, viewChanged } from './ui.js';
+import { announce, appeared, button, closeDialogs, confirm, dateTime, dialog, fill, guardDoubleTaps, h, icon, iconButton, money, setFormat, spinner, time, toast, viewChanged } from './ui.js';
 import * as start from './screen-start.js';
 import { sellScreen } from './screen-sell.js';
 import { payScreen, settleScreen } from './screen-pay.js';
@@ -278,6 +278,7 @@ function renderBanner() {
     banner.action && button(banner.action, { 'data-focus': 'banner', onclick: banner.run }),
     banner.hide && iconButton('close', t.dismiss, { onclick: () => { hidden.add(banner.id); renderBanner(); } })));
   if (element('banner').offsetHeight !== height) viewChanged();   // everything below it has moved
+  else appeared(element('banner'));   // another one may stand in the same place
 }
 
 /* ---------- start ---------- */

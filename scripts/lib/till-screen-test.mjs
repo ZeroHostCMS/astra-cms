@@ -7,7 +7,7 @@ import { serveRealTill } from './till-screen-server.mjs';
 
 const { chromium } = createRequire(path.join(process.env.PLAYWRIGHT_DIR, 'here.js'))('playwright-core');
 const only = process.argv[2] ?? '';
-const SIZES = { phone: { width: 360, height: 740 }, tablet: { width: 768, height: 1024 }, wide: { width: 1280, height: 800 } };
+const SIZES = { phone: { width: 360, height: 740 }, tablet: { width: 768, height: 1024 }, landscape: { width: 1024, height: 768 }, wide: { width: 1280, height: 800 } };
 /** The screen ignores a second tap on one spot for a moment, and a person needs as long to see what has changed. */
 const LOOK = 700;
 /** Between the two taps of a double tap. */
@@ -344,6 +344,29 @@ await flow('double tap: a refund is asked about first', { size: 'tablet', query:
   await doubleTap(page, named('refund'));
   assert.equal(await count(page, 'dialog[open]'), 1);
   assert.equal(await page.evaluate(() => fakeTill.stored.filter((r) => r.kind === 'Return').length), 0);
+});
+
+await flow('double tap: the cross of a banner does not dismiss the next one', { size: 'tablet' }, async (page) => {
+  await set(page, { storageSafe: false, clockAhead: 900_000 });
+  const height = () => page.locator('.banner').evaluate((node) => node.offsetHeight);
+  const [first, tall] = [await text(page, '.banner'), await height()];
+  await doubleTap(page, '.banner .icon-btn');
+  assert.equal(await count(page, '.banner'), 1);
+  assert.notEqual(await text(page, '.banner'), first);
+  assert.equal(await height(), tall, 'only banners of one height show this');
+});
+
+await flow('double tap: undo does not reach the item under the message', { size: 'landscape', query: '?items=300' }, async (page) => {
+  await add(page);
+  await tap(page, 'clear');
+  const undo = page.locator('#toast button');
+  await undo.waitFor();
+  const [x, y] = await middleOf(undo);
+  assert.ok(await page.evaluate(([left, top]) => document.elementsFromPoint(left, top).some((node) => node.matches('.tile')), [x, y]), 'an item lies under it');
+  await doubleTap(page, '#toast button');
+  assert.equal(await count(page, 'dialog[open]'), 0);
+  assert.equal(await count(page, '.cart .lines > li'), 1);
+  assert.match(await text(page, '.cart-foot'), /18\.000/);
 });
 
 for (const how of ['taken away by the first tap', 'running out']) {
