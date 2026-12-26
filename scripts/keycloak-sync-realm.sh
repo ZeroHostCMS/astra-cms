@@ -13,7 +13,7 @@ fi
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BASE="${1:-http://localhost:8080}"; BASE="${BASE%/}"
-REALM_FILE=deploy/keycloak/realm/astra-realm.json
+REALM_FILE="${ASTRA_REALM_FILE:-deploy/keycloak/realm/astra-realm.json}"   # scripts/k3d-up.sh has a copy for another port
 KC="${BASE}/auth/admin/realms/astra"
 KC_ADMIN_PASSWORD="${KC_ADMIN_PASSWORD:-$(kubectl -n astra get secret astra-keycloak -o jsonpath='{.data.admin-password}' 2>/dev/null | base64 -d || echo astra-local-admin)}"
 ADMIN_TOKEN=""
@@ -90,7 +90,7 @@ echo "service accounts: realm roles in step with the realm file"
 
 # Other realm files (the acme-corp-idp demo SAML IdP): created whole when the realm is missing.
 for f in deploy/keycloak/realm/*.json; do
-  [[ $f == "$REALM_FILE" ]] && continue
+  [[ $f == deploy/keycloak/realm/astra-realm.json ]] && continue
   name="$(jq -r .realm "$f")"
   kc GET "${BASE}/auth/admin/realms/${name}" >/dev/null
   if [[ $KC_CODE == 404 ]]; then kc POST "${BASE}/auth/admin/realms" "$(jq -c . "$f")" >/dev/null; echo "realm ${name}: created"

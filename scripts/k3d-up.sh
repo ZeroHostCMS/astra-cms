@@ -4,32 +4,59 @@
 # ASTRA_PUBLIC_URL is the origin clients use for both the API and the login page (default
 # http://localhost:8080). It becomes the token issuer, so set it to your LAN address when a physical
 # phone on Wi-Fi must sign in, for example: ASTRA_PUBLIC_URL=http://192.168.1.20:8080 make k3d-up
+#
+# A second stack next to the usual one needs names of its own; without these variables nothing differs from before:
+#   ASTRA_K3D_CLUSTER   name of the cluster (astra)
+#   ASTRA_K3D_PORT      port on this machine (8080)
+#   ASTRA_IMAGE_TAG     tag of the three images (dev)
+#   ASTRA_KUBECONFIG    file for the access to the cluster, instead of adding it to your kubeconfig and switching to it.
+#                       Set KUBECONFIG to the same file for the other scripts, or they talk to the usual cluster.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export PATH="$HOME/.local/bin:$PATH"
 # The build targets Java 25; on macOS prefer an installed JDK 25 over an older JAVA_HOME.
 if JDK25=$(/usr/libexec/java_home -v 25 2>/dev/null); then export JAVA_HOME="$JDK25"; fi
-CLUSTER=astra
-IMAGE=astra/server:dev
-KC_IMAGE=astra/keycloak:dev
-CDC_IMAGE=astra/cdc:dev
-PUBLIC_URL="${ASTRA_PUBLIC_URL:-http://localhost:8080}"
+CLUSTER="${ASTRA_K3D_CLUSTER:-astra}"
+PORT="${ASTRA_K3D_PORT:-8080}"
+TAG="${ASTRA_IMAGE_TAG:-dev}"
+IMAGE="astra/server:${TAG}"
+KC_IMAGE="astra/keycloak:${TAG}"
+CDC_IMAGE="astra/cdc:${TAG}"
+PUBLIC_URL="${ASTRA_PUBLIC_URL:-http://localhost:${PORT}}"
 PUBLIC_URL="${PUBLIC_URL%/}"
 
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+OWN_KUBECONFIG=()
+if [[ -n ${ASTRA_KUBECONFIG:-} ]]; then
+  export KUBECONFIG="$ASTRA_KUBECONFIG"
+  OWN_KUBECONFIG=(--kubeconfig-update-default=false --kubeconfig-switch-context=false)
+fi
+
 if ! k3d cluster list 2>/dev/null | grep -q "^${CLUSTER} "; then
-  k3d cluster create --config deploy/k3d/k3d-config.yaml
+  sed -e "s/^  name: astra\$/  name: ${CLUSTER}/" -e "s/port: 8080:80 /port: ${PORT}:80 /" deploy/k3d/k3d-config.yaml > "$WORK/k3d-config.yaml"
+  k3d cluster create --config "$WORK/k3d-config.yaml" ${OWN_KUBECONFIG[@]+"${OWN_KUBECONFIG[@]}"}
 else
   echo "k3d cluster '${CLUSTER}' already exists; reusing"
+fi
+if [[ -n ${ASTRA_KUBECONFIG:-} ]]; then (umask 077; k3d kubeconfig get "$CLUSTER" > "$KUBECONFIG"); fi
+
+# The realm allows signing in to the Desk and the till at port 8080 only, so another port gets its own copy of it.
+KC_DIR=deploy/keycloak
+if [[ $PORT != 8080 ]]; then
+  KC_DIR="$WORK/keycloak"
+  cp -R deploy/keycloak "$KC_DIR"
+  sed -E "s#http://localhost:8080/(desk|pos)/#http://localhost:${PORT}/\1/#g" deploy/keycloak/realm/astra-realm.json > "$KC_DIR/realm/astra-realm.json"
 fi
 
 ./mvnw -q -DskipTests package
 docker build -q -f astra-server/src/main/docker/Dockerfile.jvm -t "${IMAGE}" .
-docker build -q -t "${KC_IMAGE}" deploy/keycloak
+docker build -q -t "${KC_IMAGE}" "$KC_DIR"
 docker build -q -t "${CDC_IMAGE}" astra-cdc-rust
 k3d image import "${IMAGE}" "${KC_IMAGE}" "${CDC_IMAGE}" -c "${CLUSTER}"
 
-kubectl apply -k deploy/k8s/base
+kubectl kustomize deploy/k8s/base | sed -E "s#image: astra/(server|keycloak|cdc):dev\$#image: astra/\1:${TAG}#" | kubectl apply -f -
 kubectl -n astra create configmap astra-public \
   --from-literal=public-url="${PUBLIC_URL}" \
   --from-literal=oidc-issuer="${PUBLIC_URL}/auth/realms/astra" \
@@ -42,7 +69,7 @@ kubectl -n astra rollout status deployment/seata-server --timeout=180s
 kubectl -n astra rollout status deployment/redis --timeout=120s
 kubectl -n astra rollout restart deployment/keycloak       # pick up a re-imported image or a new public URL
 kubectl -n astra rollout status deployment/keycloak --timeout=420s
-scripts/keycloak-sync-realm.sh "${PUBLIC_URL}"           # the realm persists; add what the realm file gained since
+ASTRA_REALM_FILE="$KC_DIR/realm/astra-realm.json" scripts/keycloak-sync-realm.sh "${PUBLIC_URL}"           # the realm persists; add what the realm file gained since
 kubectl -n astra rollout restart deployment/astra-server   # pick up a re-imported image with the same tag
 kubectl -n astra rollout status deployment/astra-server --timeout=300s
 scripts/db-setup.sh k3d                                    # now the CDC publication, on the migrated schema
