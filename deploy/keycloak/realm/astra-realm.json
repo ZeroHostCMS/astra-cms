@@ -64,6 +64,11 @@
           "name": "angkor-express",
           "attributes": { "display-name": ["Angkor Express (Cambodia)"], "public-signup": ["false"] },
           "subGroups": [ { "name": "admin" }, { "name": "sales" }, { "name": "ops" }, { "name": "accountant" }, { "name": "release-bot" }, { "name": "cashier" }, { "name": "store-manager" } ]
+        },
+        {
+          "name": "demo-cafe",
+          "attributes": { "display-name": ["Cà phê Demo"], "public-signup": ["false"] },
+          "subGroups": [ { "name": "admin" }, { "name": "accountant" }, { "name": "release-bot" }, { "name": "cashier" }, { "name": "store-manager" } ]
         }
       ]
     }
@@ -602,6 +607,42 @@
       "username": "demo", "email": "demo@express.test", "firstName": "Demo", "lastName": "Astra",
       "enabled": true, "emailVerified": true,
       "realmRoles": ["default-roles-astra"], "groups": ["/tenants/saigon-express/admin", "/tenants/hanoi-express/admin"],
+      "credentials": [ { "type": "password", "value": "Astra@123", "temporary": false } ]
+    },
+    {
+      "username": "quan", "email": "quan@cafe.test", "firstName": "Quân", "lastName": "Đinh",
+      "enabled": true, "emailVerified": true,
+      "realmRoles": ["default-roles-astra"], "groups": ["/tenants/demo-cafe/admin"],
+      "credentials": [ { "type": "password", "value": "Astra@123", "temporary": false } ]
+    },
+    {
+      "username": "vy", "email": "vy@cafe.test", "firstName": "Vy", "lastName": "Lâm",
+      "enabled": true, "emailVerified": true,
+      "realmRoles": ["default-roles-astra"], "groups": ["/tenants/demo-cafe/store-manager"],
+      "credentials": [ { "type": "password", "value": "Astra@123", "temporary": false } ]
+    },
+    {
+      "username": "bao", "email": "bao@cafe.test", "firstName": "Bảo", "lastName": "Hồ",
+      "enabled": true, "emailVerified": true,
+      "realmRoles": ["default-roles-astra"], "groups": ["/tenants/demo-cafe/cashier"],
+      "credentials": [ { "type": "password", "value": "Astra@123", "temporary": false } ]
+    },
+    {
+      "username": "tam", "email": "tam@cafe.test", "firstName": "Tâm", "lastName": "Châu",
+      "enabled": true, "emailVerified": true,
+      "realmRoles": ["default-roles-astra"], "groups": ["/tenants/demo-cafe/cashier"],
+      "credentials": [ { "type": "password", "value": "Astra@123", "temporary": false } ]
+    },
+    {
+      "username": "nga", "email": "nga@cafe.test", "firstName": "Nga", "lastName": "Tạ",
+      "enabled": true, "emailVerified": true,
+      "realmRoles": ["default-roles-astra"], "groups": ["/tenants/demo-cafe/accountant"],
+      "credentials": [ { "type": "password", "value": "Astra@123", "temporary": false } ]
+    },
+    {
+      "username": "cafebot", "email": "cafebot@cafe.test", "firstName": "AI", "lastName": "Café Bot",
+      "enabled": true, "emailVerified": true,
+      "realmRoles": ["default-roles-astra"], "groups": ["/tenants/demo-cafe/release-bot"],
       "credentials": [ { "type": "password", "value": "Astra@123", "temporary": false } ]
     }
   ]

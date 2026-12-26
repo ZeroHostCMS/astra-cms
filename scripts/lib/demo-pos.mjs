@@ -10,9 +10,9 @@ import { LOOK, tillAt, WATER } from './till-page.mjs';
 
 const { chromium } = createRequire(path.join(process.env.PLAYWRIGHT_DIR, 'here.js'))('playwright-core');
 const BASE = process.argv[2].replace(/\/$/, '');
-const TENANT = 'saigon-express';
+const TENANT = 'demo-cafe';
 const REGISTER = 'K1';
-const [CASHIER, MANAGER, AGENT] = ['yen', 'phuc', 'aibot'];
+const [CASHIER, MANAGER, AGENT] = ['bao', 'vy', 'cafebot'];
 const OPENING_CASH = 500_000;
 const LARGE_LATTE = 55_000;
 const TEA = { item: 'TRADAO', size: 'M', price: 45_000, percent: 20 };
@@ -86,6 +86,7 @@ async function closeShift(page, shift, cash) {
   const { docstatus, data } = await api(MANAGER, 'GET', `/api/doc/PosShift/${shift}`);
   assert.equal(docstatus, 1);
   assert.deepEqual([Number(data.expected_cash), Number(data.cash_difference), Number(data.drafts)], [OPENING_CASH + cash, 0, 0]);
+  assert.deepEqual([data.needs_review, Number(data.stock_open), Number(data.prices_to_check), Number(data.times_to_check)], [false, 0, 0, 0], 'the shift is marked to be looked at');
   return data;
 }
 

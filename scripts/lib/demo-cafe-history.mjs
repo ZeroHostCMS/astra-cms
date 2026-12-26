@@ -1,10 +1,11 @@
-// Sales of the last days for the demo café, through the public API as the cashier (yen) and the store manager (phuc).
+// Sales of the last days for the demo café, through the public API as the cashier of each store and the store manager.
 // Started by scripts/demo-seed.sh. Usage: node demo-cafe-history.mjs BASE ISSUER TENANT DAYS
 //
 // The server dates every shift with its own today, and the receipt number, the stock and the ledger follow the shift. Only
 // the time of a sale comes from the till. So there is one shift for every past day and store, all with today's business
 // date, and the sales in it have the time of that past day, as from a till that was offline until now. Prices, VAT and the
-// backtest of a promotion go by that time.
+// backtest of a promotion go by that time. The server marks such a shift to be looked at, because nothing can be sold before
+// a shift is opened. That is right, so the mark is not avoided: the manager reviews each shift and says why.
 //
 // Sales are priced by the modules of the till itself, so the server finds nothing to correct.
 import assert from 'node:assert/strict';
@@ -19,10 +20,11 @@ const ZONE = 'Asia/Ho_Chi_Minh';
 const AHEAD = 7 * 3600_000;   // of ZONE, which has no summer time
 const DAY = 86_400_000;
 const OPENING_CASH = 1_000_000;
-const CASHIER = 'yen';
-const MANAGER = 'phuc';
+const MANAGER = 'vy';
+// A tool shows only its first 200 characters.
+const REVIEW = 'Dữ liệu demo: giờ bán rải ra những ngày đã qua, còn ca mở và đóng vào ngày nạp dữ liệu. / Demo data: the sales lie in past days, but the shift was opened and closed on the day of the seed.';
 /** Sales on a weekday; a weekend day has more. */
-const REGISTERS = [{ name: 'K1', store: 'CAFE1', sales: 38, seed: 11 }, { name: 'K2', store: 'CAFE2', sales: 26, seed: 23 }];
+const REGISTERS = [{ name: 'K1', store: 'CAFE1', cashier: 'bao', sales: 38, seed: 11 }, { name: 'K2', store: 'CAFE2', cashier: 'tam', sales: 26, seed: 23 }];
 /** How busy each hour is, from 7:00 to 21:59. */
 const HOURS = [7, 9, 7, 4, 3, 4, 4, 3, 5, 6, 5, 3, 3, 3, 2];
 /** How often each item is chosen; what is not named here counts 2. */
@@ -98,19 +100,20 @@ function momentsOf(random, midnight, count) {
 
 /* ---------- one shift for each day ---------- */
 
-async function priceBook() {
-  const answer = await call(CASHIER, 'POST', '/api/doc/PosPriceBook', {}, { accept: [409] });
-  const doc = answer.name ? answer : await call(CASHIER, 'GET', `/api/doc/PosPriceBook/${answer.params.version}`);
+async function priceBook(cashier) {
+  const answer = await call(cashier, 'POST', '/api/doc/PosPriceBook', {}, { accept: [409] });
+  const doc = answer.name ? answer : await call(cashier, 'GET', `/api/doc/PosPriceBook/${answer.params.version}`);
   return { ...doc.data.content, version: doc.name };
 }
 
-async function sellDay({ name: register, store, sales }, device, book, midnight, random, sums) {
-  const { name: shiftName, data } = await call(CASHIER, 'POST', '/api/doc/PosShift', { register, device, opening_cash: OPENING_CASH });
-  const shift = { name: shiftName, timeZone: ZONE, cashier: { name: CASHIER } };
+async function sellDay({ name: register, store, cashier, sales }, device, book, midnight, random, sums) {
+  const { name: shiftName, data } = await call(cashier, 'POST', '/api/doc/PosShift', { register, device, opening_cash: OPENING_CASH });
+  const shift = { name: shiftName, timeZone: ZONE, cashier: { name: cashier } };
   let counter = Number(data.first_counter);
   let cash = 0;
+  let receipts = 0;
   const head = (at) => ({ id: uuidV7(Date.now(), (bytes) => crypto.getRandomValues(bytes)), number: receiptNumber(register, data.business_date, counter++), shift, at });
-  const send = (user, body) => call(user, 'POST', '/api/doc/PosSale?submit=true', body, { headers: { 'Idempotency-Key': body.receipt_id } });
+  const send = (user, body) => (receipts++, call(user, 'POST', '/api/doc/PosSale?submit=true', body, { headers: { 'Idempotency-Key': body.receipt_id } }));
 
   const weekday = new Date(midnight + AHEAD).getUTCDay();
   const count = Math.round(sales * (weekday === 0 || weekday === 6 ? 1.4 : 1) * (0.9 + random() * 0.2));
@@ -120,7 +123,7 @@ async function sellDay({ name: register, store, sales }, device, book, midnight,
     const priced = price(book, { store, at: shopTime(at, ZONE).slice(0, 19), lines });
     const payment = paymentOf(random, priced.total);
     const { body } = saleOf({ ...head(at), book, lines, priced, payments: [payment] });
-    const doc = await send(CASHIER, body);
+    const doc = await send(cashier, body);
     assert.equal(doc.data.price_check, 'OK', `the server prices ${body.receipt_number} differently`);
     if (payment.method === 'Cash') cash += priced.total;
     sums.sales++;
@@ -139,9 +142,11 @@ async function sellDay({ name: register, store, sales }, device, book, midnight,
   }
   // Now and then the drawer is a little off, less than what a cashier may close with.
   const off = pick(random, [0, -5000, 2000], (n) => (n === 0 ? 6 : 1));
-  await call(CASHIER, 'PUT', `/api/doc/PosShift/${shiftName}`, { counted_cash: OPENING_CASH + cash + off });
-  const closed = await call(CASHIER, 'POST', `/api/doc/PosShift/${shiftName}/submit`);
+  await call(cashier, 'PUT', `/api/doc/PosShift/${shiftName}`, { counted_cash: OPENING_CASH + cash + off });
+  const closed = await call(cashier, 'POST', `/api/doc/PosShift/${shiftName}/submit`);
   assert.deepEqual([Number(closed.data.cash_difference), Number(closed.data.sales_count), Number(closed.data.drafts), Number(closed.data.stock_open)], [off, count, 0, 0], `shift ${shiftName} does not add up`);
+  assert.deepEqual([closed.data.needs_review, Number(closed.data.times_to_check), Number(closed.data.prices_to_check)], [true, receipts, 0], `shift ${shiftName} is marked for another reason than its times`);
+  await call(MANAGER, 'POST', '/api/doc/PosShiftReview?submit=true', { shift: shiftName, note: REVIEW });
   sums.shifts++;
 }
 
@@ -153,7 +158,7 @@ async function sellAll(register, days) {
     await call(MANAGER, 'PUT', `/api/doc/PosRegister/${register.name}`, { device: to }, { headers: { 'If-Match': `"${version}"` } });
   };
   await bind(device);
-  const book = await priceBook();
+  const book = await priceBook(register.cashier);
   const random = randomFrom(register.seed);
   const today = Math.floor((Date.now() + AHEAD) / DAY) * DAY - AHEAD;
   const sums = { shifts: 0, sales: 0, total: 0, returns: 0, returned: 0 };

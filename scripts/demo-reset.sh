@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Deletes the Astra Express demo tenants so scripts/demo-seed.sh can run again.
+# Deletes the demo tenants (Astra Express and the café) so scripts/demo-seed.sh can run again.
 #   scripts/demo-reset.sh [compose|k3d]   (default: k3d when its PostgreSQL pod exists, else Docker Compose)
 # Uses the bootstrap superuser of the local database; never point this at real data.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TARGET="${1:-$(kubectl -n astra get pod postgres-0 >/dev/null 2>&1 && echo k3d || echo compose)}"
-TENANTS="'saigon-express','hanoi-express','angkor-express'"
+TENANTS="'saigon-express','hanoi-express','angkor-express','demo-cafe'"
 # The ledgers refuse DELETE for every role; a local reset lifts that guard inside one transaction only.
 # The naming counters (astra_series) are deliberately kept: each kernel pod reserves blocks of numbers from them
 # (gapless: false) and caches the block in memory, so wiping the table while the pods run resets the counter under
