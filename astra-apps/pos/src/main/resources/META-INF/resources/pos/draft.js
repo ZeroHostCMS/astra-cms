@@ -31,7 +31,8 @@ export function uuid() {
 
 const usable = (d) => d && typeof d.key === 'string' && Array.isArray(d.lines) && Array.isArray(d.paid)
   && d.lines.every((l) => typeof l.row === 'string' && typeof l.item === 'string' && Number.isInteger(l.qty) && l.qty > 0 && Array.isArray(l.options))
-  && d.paid.every((p) => Number.isSafeInteger(p.amount) && p.amount > 0);
+  && d.paid.every((p) => Number.isSafeInteger(p.amount) && p.amount > 0 && typeof p.at === 'string')
+  && (!d.paid.length || typeof d.taken?.by === 'string');
 
 /** Resolves with true when the lock is ours, and keeps it until the window is gone. */
 function hold(locks, name) {

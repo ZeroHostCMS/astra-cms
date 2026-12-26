@@ -134,9 +134,8 @@ export function sameContent({ receipt_id: _, receipt_number: number, late: __, .
 export function receiptFrom(doc, { currency, timeZone, book, people }, originalNumber = null) {
   const data = doc.data;
   const money = (amount) => fromServer(amount, currency);
-  const cashier = data.cashier ?? doc.owner;
-  return { id: doc.name, printedNumber: data.printed_number ?? data.receipt_number, kind: data.kind === 'Return' ? 'Return' : 'Sale',
-    time: shopTime(Date.parse(data.device_time), timeZone), cashier: people[cashier] ?? cashier, late: data.late === true,
+  return { id: doc.name, printedNumber: data.printed_number, kind: data.kind === 'Return' ? 'Return' : 'Sale',
+    time: shopTime(Date.parse(data.device_time), timeZone), cashier: people[data.cashier] ?? data.cashier, late: data.late === true,
     original: data.kind === 'Return' ? { id: data.original, printedNumber: originalNumber } : null,
     lines: (data.lines ?? []).map((l) => {
       const options = optionsOf(l.options);
