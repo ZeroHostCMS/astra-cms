@@ -496,7 +496,8 @@ class RetailInvoiceTest {
         service.slow.put(sale.name(), 2500);
         jobs.runFor(t);
         approve(t, vietnam("other-einvoice-vn")).statusCode(200);   // on this pod at once, as a canary
-        due(t, sale);
+        staysUnderWayForAWhile(t, sale);
+        assertEquals(1, service.asked.size());
         jobs.runFor(t);
         assertEquals("Unclear pos.invoice.other-provider", status(t, sale) + " " + invoice(t, sale).getString("reason_code"));
         assertTrue(invoice(t, sale).getString("reason").contains("test.retail-vn@1.0.0"), invoice(t, sale).getString("reason"));
@@ -1011,6 +1012,7 @@ class RetailInvoiceTest {
             for (String[] now : new String[][] {{"production-client-id", "another", "production-client-secret", "another-secret"}, {"environment", "sandbox", "environment", "sandbox"}}) {
                 enter(t, now[0], now[1]);
                 enter(t, now[2], now[3]);
+                if (status(t, sale).equals("Pending")) staysUnderWayForAWhile(t, sale);
                 for (Document r : List.of(sale, lost)) {
                     due(t, r);
                     jobs.runFor(t);
@@ -1160,6 +1162,19 @@ class RetailInvoiceTest {
         jobs.runFor(t);
         assertEquals("Issued", said(t, sale, "status"));
         assertEquals(1, service.issued.size());
+    }
+
+    /** Whoever was asked last may still be working on it, so nobody may have it sent again yet. Afterwards the time for that is over. */
+    private void staysUnderWayForAWhile(String tenant, Document receipt) {
+        OffsetDateTime now = TenantContext.call(tenant, () -> clock.now()).toOffsetDateTime();
+        String url = "/api/doc/PosInvoice/" + receipt.name();
+        for (int minutes : List.of(1, 128)) {
+            set(tenant, receipt, Map.of("next_attempt", now.minusMinutes(minutes).toString()));
+            jobs.runFor(tenant);
+            assertEquals("Pending", status(tenant, receipt));
+            in(tenant).body("{\"resend_reason\":\"x\"}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.under-way"));
+        }
+        set(tenant, receipt, Map.of("next_attempt", now.minusMinutes(131).toString()));
     }
 
     // --- What accountants decide ---

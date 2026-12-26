@@ -72,7 +72,7 @@ public class RetailInvoiceJob implements TenantJob {
     private static final Duration LONGEST_PAUSE = Duration.ofMinutes(10);
     /** After this nobody waits for the provider alone any more. Providers that know their service better give up earlier. */
     private static final Duration LONGEST_WORK = Duration.ofDays(1);
-    /** Longer than a service works on a request. Without a provider to ask, a request counts as under way for this long after the last call. */
+    /** Longer than a service works on a request. When it cannot be asked any more, a request counts as under way for this long after the last call. */
     private static final Duration LONGEST_UNASKED = Duration.ofMinutes(130);
     /** While the provider takes no calls, and for an invoice that waits for something else, which wakes it when it can. */
     private static final Duration WAIT = Duration.ofSeconds(30);
@@ -133,8 +133,7 @@ public class RetailInvoiceJob implements TenantJob {
             database(() -> {
                 for (Document waiting : waiting(List.of(PosInvoiceHook.PENDING, PosInvoiceHook.ISSUING))) {
                     boolean asked = PosInvoiceHook.attempts(waiting) > 0;
-                    // The next attempt was set by the last call, to some minutes after it. The service may still be working on that one.
-                    if (asked && next(waiting).isAfter(clock.now().minus(LONGEST_UNASKED).toOffsetDateTime())) continue;
+                    if (asked && mayBeWorkedOn(waiting)) continue;
                     // Nobody is left who could find out what became of it.
                     Map<String, Object> left = !asked ? fields("status", PosInvoiceHook.NO_PROVIDER, "reason", null, "reason_code", null)
                             : because(Message.of("pos.invoice.provider-gone", "former", text(waiting.get("provider"))), "status", PosInvoiceHook.UNCLEAR, "next_attempt", null);
@@ -180,7 +179,7 @@ public class RetailInvoiceJob implements TenantJob {
 
     /**
      * Whether an earlier call for this invoice went to another app, account or environment, where one may exist. It is then
-     * marked for a person, and taken up again by itself as soon as this pod asks there again.
+     * marked for a person once nobody can be working on it any more, and taken up again by itself as soon as this pod asks there again.
      */
     private boolean elsewhere(Document d, Desk desk) {
         if (PosInvoiceHook.attempts(d) == 0) return false;
@@ -188,7 +187,7 @@ public class RetailInvoiceJob implements TenantJob {
         String place = text(d.get("sent_to"));
         boolean sameApp = former.startsWith(desk.provider().app() + "@");
         if (sameApp && place.equals(text(desk.to().id()))) return false;
-        if (!PosInvoiceHook.UNCLEAR.equals(d.getString("status"))) {
+        if (!PosInvoiceHook.UNCLEAR.equals(d.getString("status")) && !mayBeWorkedOn(d)) {
             Message why = sameApp ? Message.of("pos.invoice.other-account", "former", place, "current", desk.to().id())
                     : Message.of("pos.invoice.other-provider", "former", former, "current", desk.release());
             Map<String, Object> marked = because(why, "status", PosInvoiceHook.UNCLEAR, "next_attempt", null);
@@ -196,6 +195,9 @@ public class RetailInvoiceJob implements TenantJob {
         }
         return true;
     }
+
+    /** The next attempt was set by the last call, to some minutes after it. The service may still be working on that one. */
+    private boolean mayBeWorkedOn(Document asked) { return next(asked).isAfter(clock.now().minus(LONGEST_UNASKED).toOffsetDateTime()); }
 
     /** Refused after an earlier request may have made one. To ask again would send again. */
     private static boolean onlyAPerson(Document d) { return PosInvoiceHook.UNCLEAR.equals(d.getString("status")) && PosInvoiceHook.attempts(d) == 0; }

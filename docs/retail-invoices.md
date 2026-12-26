@@ -41,7 +41,7 @@ The platform hands a plugin only its own values, and only those of the tenant it
 
 ### When you change the account or the environment
 
-An invoice that is under way belongs to the client ID and the environment it was sent to. After a change it becomes `Unclear`, because the new account would not know it. Enter the former values again and it goes on by itself, or look there first and decide as described [below](#when-an-invoice-may-exist). Decide only 130 minutes after the change, because SePay may still be working on the last request; here the server does not hold you back. To avoid this, wait until no invoice in `GET /api/doc/PosInvoice?open=true` has `attempts` above zero. A new secret for the same client ID changes nothing.
+An invoice that is under way belongs to the client ID and the environment it was sent to. After a change it becomes `Unclear` a little over two hours after the last call, because the new account would not know it. Enter the former values again and it goes on by itself, or look there first and decide as described [below](#when-an-invoice-may-exist). To avoid this, wait until no invoice in `GET /api/doc/PosInvoice?open=true` has `attempts` above zero. A new secret for the same client ID changes nothing.
 
 ## Try it once against SePay's own sandbox
 
@@ -124,9 +124,7 @@ The accountant enters today as `invoice_date` in the `PosInvoice` and saves. For
 
 This also holds when no answer came at all. The plugin then looks for the invoice for 130 minutes, which is longer than SePay says it works on a request. If SePay still answers with a 404 after that, the document becomes `Unclear`. The 404 does not prove that there is no invoice, because SePay says that it may have made one without being able to confirm it. When SePay says that an invoice exists and does not find it, or the tax authority does not accept it, the document becomes `Unclear` after 130 minutes as well. The plugin goes on looking every ten minutes, and an invoice that turns up is taken over by itself.
 
-While a request is under way, nobody can send again or enter an invoice; the server refuses it until the document is `Issued`, `Refused` or `Unclear`. That lasts a day at most, whatever the provider answers. When the shop has no provider any more, it ends a little over two hours after the last call. As long as an invoice may exist, the buyer and the date stay as they were sent.
-
-After a change of provider, account or environment the document becomes `Unclear` at once. Decide only 130 minutes after the change then, because the former provider may still be working on the last request.
+While a request is under way, nobody can send again or enter an invoice; the server refuses it until the document is `Issued`, `Refused` or `Unclear`. That lasts a day at most, whatever the provider answers. When the one that was asked cannot be asked any more, because the shop has another provider, account or environment or no provider at all, it ends a little over two hours after the last call, and the document becomes `Unclear`. As long as an invoice may exist, the buyer and the date stay as they were sent.
 
 Ask the provider about the receipt ID, which is the name of the document. Then an accountant or an admin does one of these:
 
