@@ -73,12 +73,14 @@ class InvoiceReceipts {
 
     /**
      * When the sale was made: as the device says, which has taken the known error of its clock off already. A receipt may arrive
-     * days later, but not before it was made. Then nobody knows the right time, and the one of its arrival is the best there is.
+     * days later, but it was made neither after it arrived nor before its shift was opened. Then nobody knows the right time, and
+     * the one of its arrival is the best there is.
      */
-    static OffsetDateTime time(Document sale) {
+    private OffsetDateTime time(Document sale) {
         OffsetDateTime made = OffsetDateTime.parse(sale.getString("device_time"));
         OffsetDateTime received = OffsetDateTime.parse(sale.getString("received_at"));
-        return made.isAfter(received.plus(CLOCKS_MAY_DIFFER)) ? received : made;
+        OffsetDateTime opened = OffsetDateTime.parse(docs.get(Pos.SHIFT, sale.getString("shift")).orElseThrow().getString("opened_at"));
+        return made.isAfter(received.plus(CLOCKS_MAY_DIFFER)) || made.isBefore(opened.minus(CLOCKS_MAY_DIFFER)) ? received : made;
     }
 
     private static Buyer buyer(Document invoice) {
