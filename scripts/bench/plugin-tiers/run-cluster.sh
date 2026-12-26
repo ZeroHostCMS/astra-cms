@@ -27,6 +27,8 @@ PLUGINS=astra-apps/express-integrations/plugins
 RULES=astra-apps/express/src/main/resources/META-INF/astra/rules
 LABEL="${BENCH_LABEL:-$(sysctl -n machdep.cpu.brand_string 2>/dev/null | tr ' ' '-' | tr -cd 'A-Za-z0-9-' || hostname)-k3d-$(date +%Y%m%d)}"
 OUT="$HERE/results/$LABEL"
+source scripts/lib/k3d-context.sh
+require_stack "$BASE"   # it restarts the server and writes to its Redis
 mkdir -p "$OUT"
 source scripts/lib/demo-common.sh
 command -v k6 >/dev/null || { echo "k6 is required: brew install k6" >&2; exit 1; }
@@ -35,17 +37,17 @@ command -v k6 >/dev/null || { echo "k6 is required: brew install k6" >&2; exit 1
 log() { printf '%s %s\n' "$(date +%T)" "$*" | tee -a "$OUT/run.log"; }
 now() { printf '%s' "$EPOCHREALTIME"; }
 since() { awk -v a="$1" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.1f", b - a }'; }
-redis_cli() { kubectl -n astra exec -i deploy/redis -- redis-cli "$@" 2>/dev/null; }
+redis_cli() { kube -n astra exec -i deploy/redis -- redis-cli "$@" 2>/dev/null; }
 b64() { base64 < "$1" | tr -d '\n'; }
 
 # The courier's daily pickup pool (200 slots) is a real product limit; the benchmark measures the platform,
 # so the pool is kept open while it runs, exactly as scripts/demo-tiers.sh does, and restored on exit.
 DAY=$(TZ=Asia/Ho_Chi_Minh date +%F)
-kubectl -n astra exec -i deploy/redis -- sh -c "while :; do redis-cli MSET astra:$T:pickup:$DAY:reserved 0 astra:$T:pickup:$DAY:booked 0 >/dev/null; sleep 0.2; done" &
+kubectl --context "$K3D_CONTEXT" -n astra exec -i deploy/redis -- sh -c "while :; do redis-cli MSET astra:$T:pickup:$DAY:reserved 0 astra:$T:pickup:$DAY:booked 0 >/dev/null; sleep 0.2; done" &
 POOL_PID=$!
 cleanup() {
   kill "$POOL_PID" "${K6_PID:-}" 2>/dev/null
-  kubectl -n astra exec deploy/redis -- sh -c 'pkill -f "while :; do redis-cli" 2>/dev/null; true' >/dev/null 2>&1
+  kube -n astra exec deploy/redis -- sh -c 'pkill -f "while :; do redis-cli" 2>/dev/null; true' >/dev/null 2>&1
   redis_cli MSET "astra:$T:pickup:$DAY:reserved" 0 "astra:$T:pickup:$DAY:booked" 0 >/dev/null
 }
 trap cleanup EXIT
@@ -58,10 +60,10 @@ machine() {
     echo "docker:    $(docker info --format '{{.ServerVersion}}, {{.NCPU}} cpus, {{.MemTotal}} bytes' 2>/dev/null)"
     echo "k6:        $(k6 version | head -1)"
     echo "pods:"
-    kubectl -n astra get pods -o wide 2>/dev/null | sed 's/^/  /'
+    kube -n astra get pods -o wide 2>/dev/null | sed 's/^/  /'
     echo "kernel resources:"
-    kubectl -n astra get deploy astra-server -o jsonpath='{.spec.replicas} replicas · requests {.spec.template.spec.containers[0].resources.requests} · limits {.spec.template.spec.containers[0].resources.limits}{"\n"}' 2>/dev/null | sed 's/^/  /'
-    echo "image:     $(kubectl -n astra get pods -l app=astra-server -o jsonpath='{.items[0].status.containerStatuses[0].imageID}' 2>/dev/null)"
+    kube -n astra get deploy astra-server -o jsonpath='{.spec.replicas} replicas · requests {.spec.template.spec.containers[0].resources.requests} · limits {.spec.template.spec.containers[0].resources.limits}{"\n"}' 2>/dev/null | sed 's/^/  /'
+    echo "image:     $(kube -n astra get pods -l app=astra-server -o jsonpath='{.items[0].status.containerStatuses[0].imageID}' 2>/dev/null)"
   } > "$OUT/machine.txt"
 }
 
@@ -102,7 +104,7 @@ capacity() {
     log "  rate $rate orders/s"
     k6_run "rate-$rate" "$rate" "$DURATION"
     summary "rate-$rate" >> "$OUT/capacity.md"
-    kubectl top pods -n astra --no-headers 2>/dev/null | sed "s/^/rate-$rate  /" >> "$OUT/top.txt"
+    kube top pods -n astra --no-headers 2>/dev/null | sed "s/^/rate-$rate  /" >> "$OUT/top.txt"
   done
   cat "$OUT/capacity.md"
 }
@@ -177,8 +179,8 @@ rollout() {
 
   # 4. Tier 0 code: a rolling restart of every kernel pod (what a new image does)
   t0=$(now)
-  kubectl -n astra rollout restart deploy/astra-server >/dev/null
-  kubectl -n astra rollout status deploy/astra-server --timeout=600s >/dev/null
+  kube -n astra rollout restart deploy/astra-server >/dev/null
+  kube -n astra rollout status deploy/astra-server --timeout=600s >/dev/null
   took=$(since "$t0")
   log "  rolling restart of the kernel done in $took s"
   echo "| Rolling restart of both kernel pods (Tier 0 code) | astra-server | rolled | $took s | | | | readiness + preStop drain |" >> "$rows"

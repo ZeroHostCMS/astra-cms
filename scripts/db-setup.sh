@@ -4,10 +4,11 @@
 #   scripts/db-setup.sh [k3d|compose]   (default: k3d when its PostgreSQL pod exists, else Docker Compose)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-TARGET="${1:-$(kubectl -n astra get pod postgres-0 >/dev/null 2>&1 && echo k3d || echo compose)}"
+source scripts/lib/k3d-context.sh
+choose_target "${1:-}"
 psql_super() {
   case "$TARGET" in
-    k3d) kubectl -n astra exec -i postgres-0 -- psql -q -U "$(kubectl -n astra get secret astra-db -o jsonpath='{.data.superuser}' | base64 -d)" -d astra -v ON_ERROR_STOP=1 "$@" ;;
+    k3d) kube -n astra exec -i postgres-0 -- psql -q -U "$(kube -n astra get secret astra-db -o jsonpath='{.data.superuser}' | base64 -d)" -d astra -v ON_ERROR_STOP=1 "$@" ;;
     compose) docker compose -f deploy/docker/docker-compose.yml exec -T postgres psql -q -U astra -d astra -v ON_ERROR_STOP=1 "$@" ;;
     *) echo "usage: $0 [k3d|compose]" >&2; exit 2 ;;
   esac

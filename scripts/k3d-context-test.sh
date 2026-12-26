@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Checks that the scripts which change a k3d cluster reach the one that is meant, and no other: scripts/k3d-up.sh,
-# scripts/demo-reset.sh and scripts/keycloak-sync-realm.sh. k3d, kubectl, docker, curl and the build are stand-ins that write
+# scripts/demo-reset.sh, scripts/keycloak-sync-realm.sh and all others that use scripts/lib/k3d-context.sh. k3d, kubectl, docker, curl and the build are stand-ins that write
 # down how they are called, in a copy of the scripts with a home folder of its own. No cluster and no container is touched.
 #
-#   scripts/k3d-context-test.sh        a few seconds; needs jq and Bash 5
+#   scripts/k3d-context-test.sh        a few seconds; needs jq, Python 3 and Bash 5
 if (( BASH_VERSINFO[0] < 5 )); then
   for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [[ -x $b ]] && exec "$b" "$0" "$@"; done
   echo "Bash 5+ is required: brew install bash" >&2; exit 1
@@ -64,10 +64,10 @@ fresh() { # fresh CURRENT_CONTEXT [NAME PORT]... : the clusters there are, and w
 count=0
 ok() { count=$(( count + 1 )); echo "  ok  $1"; }
 fail() { echo "  WRONG  $1" >&2; cat "$ROOT/out" "$CALLS" >&2; exit 1; }
-runs() { local what=$1; shift; env "$@" > "$ROOT/out" 2>&1 || fail "$what: it stopped"; }
+runs() { local what=$1; shift; env "$@" < /dev/null > "$ROOT/out" 2>&1 || fail "$what: it stopped"; }
 stops() { # stops WHAT TEXT COMMAND... : it fails, says TEXT, and has changed nothing
   local what=$1 text=$2 before; shift 2; before=$(cat "$HOME/.kube/config" "$CLUSTERS")
-  if env "$@" > "$ROOT/out" 2>&1; then fail "$what: it did not stop"; fi
+  if env "$@" < /dev/null > "$ROOT/out" 2>&1; then fail "$what: it did not stop"; fi
   grep -qF -- "$text" "$ROOT/out" || fail "$what: it does not say '$text'"
   if grep -vE '^kubectl@.* get (pod|secret) ' "$CALLS" | grep -q .; then fail "$what: something was done before it stopped"; fi
   [[ $(cat "$HOME/.kube/config" "$CLUSTERS") == "$before" ]] || fail "$what: the kubeconfig or the clusters changed"
@@ -88,6 +88,9 @@ runs "the usual cluster" scripts/k3d-up.sh
 only k3d-astra; has 'k3d image import astra/server:dev astra/keycloak:dev astra/cdc:dev -c astra'; has 'image: astra/server:dev'
 has 'docker build -q -t astra/keycloak:dev deploy/keycloak'; has 'sync http://localhost:8080 realm=deploy/keycloak/realm/astra-realm.json context=k3d-astra'
 ok "without variables: the cluster astra, its images, port and realm"
+fresh k3d-astra astra 8080
+runs "a phone in the same network" ASTRA_PUBLIC_URL=http://192.168.1.20:8080 scripts/k3d-up.sh
+only k3d-astra; has 'sync http://192.168.1.20:8080'; ok "the usual cluster at the address for a phone, as ever"
 fresh ""
 runs "a new usual cluster" scripts/k3d-up.sh
 [[ $(cat "$CLUSTERS") == "astra 8080" && $(cat "$HOME/.kube/config") == "current-context: k3d-astra" ]] || fail "the new cluster is not as before"
@@ -102,6 +105,10 @@ stops "another cluster with the images of the usual one" "other than dev" "${SEC
 stops "the usual kubeconfig as the file" "must not be ~/.kube/config" "${SECOND[@]}" "ASTRA_KUBECONFIG=$HOME/.kube/config" scripts/k3d-up.sh
 stops "the same by another path" "must not be ~/.kube/config" "${SECOND[@]}" "ASTRA_KUBECONFIG=$ROOT/own/../home/.kube/config" scripts/k3d-up.sh
 ln -s "$HOME/.kube/config" "$ROOT/own/link"
+stops "a file by a relative path" "must be a full path" "${SECOND[@]}" ASTRA_KUBECONFIG=own/cafe scripts/k3d-up.sh
+stops "an address left over from the usual stack" "192.168.1.20:8080 is not the address" "${SECOND[@]}" ASTRA_PUBLIC_URL=http://192.168.1.20:8080 scripts/k3d-up.sh
+stops "the same without a port" "192.168.1.20 is not the address" "${SECOND[@]}" ASTRA_PUBLIC_URL=http://192.168.1.20 scripts/k3d-up.sh
+stops "the address of the second stack for the usual one" "is not the address" ASTRA_PUBLIC_URL=http://192.168.1.20:9080 scripts/k3d-up.sh
 stops "a link to it" "did not write it" "${SECOND[@]}" "ASTRA_KUBECONFIG=$ROOT/own/link" scripts/k3d-up.sh
 echo "something else" > "$ROOT/own/notes"
 stops "a file of somebody else" "did not write it" "${SECOND[@]}" "ASTRA_KUBECONFIG=$ROOT/own/notes" scripts/k3d-up.sh
@@ -126,13 +133,39 @@ only k3d-astra; says 'cluster k3d-astra'; ok "without variables: the usual clust
 : > "$CALLS"
 stops "the name of a second cluster, but the usual kubeconfig" "kubectl talks to 'k3d-astra'" ASTRA_K3D_CLUSTER=cafe scripts/demo-reset.sh
 stops "the name of a second cluster, but Compose" "not compose" ASTRA_K3D_CLUSTER=cafe scripts/demo-reset.sh compose
+on_terminal() { # on_terminal ANSWER COMMAND... : with a terminal as its input
+  python3 -c 'import os, pty, subprocess, sys
+ours, theirs = pty.openpty()
+os.write(ours, sys.argv[1].encode() + b"\n")
+sys.exit(subprocess.run(sys.argv[2:], stdin=theirs, timeout=60).returncode)' "$@"
+}
+if on_terminal no scripts/demo-reset.sh > "$ROOT/out" 2>&1; then fail "it went on after a no"; fi
+says 'saigon-express'; says 'demo-cafe'; says 'cluster k3d-astra'; says 'Nothing was deleted'
+if grep -q ' exec ' "$CALLS"; then fail "it deleted after a no"; fi
+ok "on a terminal: names cluster and tenants, asks, and deletes nothing after a no"
+on_terminal yes scripts/demo-reset.sh > "$ROOT/out" 2>&1 || fail "it stopped after a yes"
+only k3d-astra; has 'psql'; ok "on a terminal: deletes after a yes"
+: > "$CALLS"; on_terminal no env YES=1 scripts/demo-reset.sh > "$ROOT/out" 2>&1 || fail "YES=1 does not answer"
+has 'psql'; ok "on a terminal with YES=1: deletes without a question"
+: > "$CALLS"
 echo "current-context: k3d-other" > "$HOME/.kube/config"
 stops "no variables, and kubectl talks to another cluster" "kubectl talks to 'k3d-other'" scripts/demo-reset.sh
 
 echo "scripts/keycloak-sync-realm.sh"
 fresh k3d-astra astra 8080 cafe 9080
-stops "the address of the second cluster with the password of the usual one" "is not the address of k3d-astra" $SYNC http://localhost:9080
+stops "the address of the second cluster with the password of the usual one" "is not the address of the cluster k3d-astra" $SYNC http://localhost:9080
 stops "the name of a second cluster, but the usual kubeconfig" "kubectl talks to 'k3d-astra'" ASTRA_K3D_CLUSTER=cafe $SYNC http://localhost:9080
+echo "current-context: k3d-cafe" > "$ROOT/own/cafe"
+stops "a left-over address in the network" "192.168.1.20:8080 is not the address" "${SECOND[@]}" $SYNC http://192.168.1.20:8080
+env "${SECOND[@]}" $SYNC http://192.168.1.20:9080 > "$ROOT/out" 2>&1 < /dev/null || true
+only k3d-cafe; has 'http://localhost:9080/auth/realms/master'
+if grep '^curl' "$CALLS" | grep -q '192.168'; then fail "it changes the second stack through an address that another one could have"; fi
+ok "a second stack for a phone: changed through its own port on this machine only"
+: > "$CALLS"
+env "${SECOND[@]}" KC_ADMIN_PASSWORD=given $SYNC https://cafe.example > "$ROOT/out" 2>&1 < /dev/null || true
+has 'http://localhost:9080/auth/realms/master'; has 'password=given'; if grep -q 'cafe.example' "$CALLS"; then fail "it went to the tunnel"; fi
+ok "the same behind a tunnel, and with a password that is given"
+: > "$CALLS"
 echo "current-context: k3d-other" > "$HOME/.kube/config"
 stops "no variables, and kubectl talks to another cluster" "kubectl talks to 'k3d-other'" $SYNC
 echo "current-context: k3d-astra" > "$HOME/.kube/config"
@@ -142,6 +175,38 @@ has 'http://localhost:8080/auth/realms/master'; has 'password=secret'; says 'clu
 ok "without variables: the usual cluster, by name"
 : > "$CALLS"; NO_SECRET=1 $SYNC http://localhost:8180 > "$ROOT/out" 2>&1 || true
 has 'password=astra-local-admin'; ok "no cluster that answers: the password of a local Keycloak, as ever"
+
+echo "the other scripts"
+BENCH=scripts/bench/plugin-tiers/run-cluster.sh
+for script in "scripts/db-setup.sh" "scripts/demo-seed-history.sh" "scripts/demo-tiers.sh http://localhost:9080" "scripts/demo-iam.sh http://localhost:9080" "$BENCH"; do
+  read -ra command <<<"$script"
+  fresh k3d-astra astra 8080 cafe 9080
+  stops "${command[0]}: the name of a second cluster, but the usual kubeconfig" "kubectl talks to 'k3d-astra'" ASTRA_K3D_CLUSTER=cafe BASE=http://localhost:9080 "${command[@]}"
+  echo "current-context: k3d-cafe" > "$ROOT/own/cafe"
+  # What needs an answer of the server ends there with an error; until then kubectl must have reached the second cluster only.
+  env "${SECOND[@]}" BASE=http://localhost:9080 "${command[@]}" > "$ROOT/out" 2>&1 < /dev/null || true
+  if grep '^kubectl@' "$CALLS" | grep -v '^kubectl@k3d-cafe ' | grep -q .; then fail "${command[0]} reached another cluster"; fi
+  if grep -q 'kubectl talks to\|is not the address' "$ROOT/out"; then fail "${command[0]} refuses the second cluster"; fi
+  ok "${command[0]}: with the variables the second cluster only"
+done
+for script in scripts/db-setup.sh scripts/demo-seed-history.sh; do
+  fresh k3d-astra astra 8080; runs "$script" "$script"; only k3d-astra; has 'psql'; ok "$script: without variables the usual cluster"
+  : > "$CALLS"; echo "current-context: k3d-other" > "$HOME/.kube/config"
+  stops "$script: no variables, and kubectl talks to another cluster" "kubectl talks to 'k3d-other'" "$script"
+done
+fresh k3d-astra astra 8080 cafe 9080
+stops "scripts/demo-tiers.sh: the address of the second stack with the usual cluster" "is not the address of the cluster k3d-astra" scripts/demo-tiers.sh http://localhost:9080
+stops "$BENCH: the same" "is not the address of the cluster k3d-astra" BASE=http://localhost:9080 "$BENCH"
+# scripts/demo-express.sh asks the server first, which has to answer once here.
+cp "$BIN/curl" "$ROOT/curl"; stub "$BIN/curl" <<<'echo "{\"issuer\":\"none\"}"'
+stops "scripts/demo-express.sh: the name of a second cluster, but the usual kubeconfig" "kubectl talks to 'k3d-astra'" ASTRA_K3D_CLUSTER=cafe scripts/demo-express.sh http://localhost:9080
+stops "scripts/demo-express.sh: the address of the second stack with the usual cluster" "is not the address of the cluster k3d-astra" DB=k3d scripts/demo-express.sh http://localhost:9080
+cp "$ROOT/curl" "$BIN/curl"
+# Nobody adds a call of kubectl that takes whatever cluster is current: only looking whether there is one may do so.
+if grep -rnE '(^|[^-/a-z.])kubectl ' scripts --include='*.sh' | grep -vE '^scripts/(k3d-context-test|real-sync)\.sh|^[^:]*:[0-9]+:[[:space:]]*#|--context "\$K3D_CONTEXT"|kubectl (config|kustomize) |get (pod postgres-0|secret astra-keycloak) |echo "' > "$ROOT/out"; then
+  fail "these calls of kubectl name no cluster"
+fi
+ok "no other script calls kubectl without naming the cluster"
 
 echo "make k3d-down"
 : > "$CALLS"; make -s k3d-down; ASTRA_K3D_CLUSTER=cafe make -s k3d-down

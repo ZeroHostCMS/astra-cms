@@ -8,7 +8,8 @@ BASE="${1:-http://localhost:8080}"
 BASE="${BASE%/}"
 REALM_URL="${BASE}/auth/realms/astra"
 PASSWORD='Astra@123'
-KC_ADMIN_PASSWORD="${KC_ADMIN_PASSWORD:-$(kubectl -n astra get secret astra-keycloak -o jsonpath='{.data.admin-password}' 2>/dev/null | base64 -d || echo astra-local-admin)}"
+source "$(dirname "$0")/lib/k3d-context.sh"
+find_keycloak_password "$BASE"
 RUN="$(date +%s)"
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }

@@ -17,6 +17,8 @@ PAUSE="${PAUSE:-1}"
 T=saigon-express
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$PATH"
+source scripts/lib/k3d-context.sh
+require_stack "$BASE"   # it restarts the server and writes to its database and Redis
 source scripts/lib/demo-common.sh
 AS=mai
 PLUGINS=astra-apps/express-integrations/plugins
@@ -92,8 +94,8 @@ order() { # TENANT JSON -> submits, leaves the order in LAST
   api "$1" POST "/api/doc/CustomerOrder/$o/submit" "{name, waybill: .data.waybill, shipping_fee: .data.shipping_fee, price_breakdown: [.data.price_breakdown[] | {code, amount, source} + (if .op then {op, before, reason} else {} end)]}"
   ORDER_NAME=$o; WAYBILL=$(jq -r .data.waybill <<<"$LAST")
 }
-kernel_log() { kubectl -n astra logs -l app=astra-server --since="${2:-120s}" --prefix --tail=-1 2>/dev/null | grep -E "$1" | sed -E 's/^\[pod\/([^/]+)\/[^]]+\]/\1/' | tail -n "${3:-8}"; }
-redis_cli() { kubectl -n astra exec -i deploy/redis -- redis-cli "$@" 2>/dev/null; }
+kernel_log() { kube -n astra logs -l app=astra-server --since="${2:-120s}" --prefix --tail=-1 2>/dev/null | grep -E "$1" | sed -E 's/^\[pod\/([^/]+)\/[^]]+\]/\1/' | tail -n "${3:-8}"; }
+redis_cli() { kube -n astra exec -i deploy/redis -- redis-cli "$@" 2>/dev/null; }
 
 # The courier's daily pickup pool (Seata TCC, 200 slots/day, scene 15 of demo-express.sh) is a real limit, not the point here:
 # the background load here would exhaust it and swamp the hot-swap signal with "no pickup slot" errors. Keep today's
@@ -111,7 +113,7 @@ pickup_pool_restore() {
 prepare() {
   [[ -f $PLUGINS/fastship-1.0.0.jar ]] || scripts/build-plugins.sh
   http demo "$T" GET "/api/doc/CustomerOrder/ORD-H-0000001"
-  if [[ $HTTP_CODE != 200 ]]; then say "Writing 30 days of history (Shop ABC orders, hub weights, COD payouts, couriers)"; scripts/demo-seed-history.sh; fi
+  if [[ $HTTP_CODE != 200 ]]; then say "Writing 30 days of history (Shop ABC orders, hub weights, COD payouts, couriers)"; scripts/demo-seed-history.sh k3d; fi
   pickup_pool_open
   trap pickup_pool_restore EXIT
 }
@@ -132,10 +134,10 @@ sceneT0() {
   say "Changing the core = a new image and a rolling update of both pods, while traffic runs"
   traffic_start t0 MODE=orders RATE=4 QUIET=1
   sleep 4
-  kubectl -n astra rollout restart deploy/astra-server
-  kubectl -n astra rollout status deploy/astra-server --timeout=300s
+  kube -n astra rollout restart deploy/astra-server
+  kube -n astra rollout status deploy/astra-server --timeout=300s
   sleep 6
-  kubectl -n astra get pods -l app=astra-server
+  kube -n astra get pods -l app=astra-server
   traffic_stop t0 3; wait_key
 }
 
@@ -179,7 +181,7 @@ sceneT0b() {
   traffic_stop t0b 6
   say "A Remote order now carries the surcharge line, from the new rule; no pod restarted"
   order $T "$ORDER_OTHER"
-  kubectl -n astra get pods -l app=astra-server; wait_key
+  kube -n astra get pods -l app=astra-server; wait_key
 }
 
 sceneT1a() {
