@@ -8,6 +8,7 @@ import jakarta.inject.Inject;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * One database transaction per kernel operation, with the current tenant bound for row-level security.
@@ -18,6 +19,8 @@ import java.sql.SQLException;
 public class TenantTransactions {
 
     private static final ScopedValue<Connection> TX = ScopedValue.newInstance();
+    /** The turn that the open transaction has taken; see {@link #claimTurn}. */
+    private static final ScopedValue<AtomicReference<Turn>> TURN = ScopedValue.newInstance();
 
     @Inject AgroalDataSource dataSource;
 
@@ -43,7 +46,7 @@ public class TenantTransactions {
                     ps.setString(1, tenant);
                     ps.execute();
                 }
-                T result = ScopedValue.where(TX, conn).call(() -> work.run(conn));
+                T result = ScopedValue.where(TX, conn).where(TURN, new AtomicReference<>()).call(() -> work.run(conn));
                 conn.commit();
                 recordCommitLsn(conn);
                 return result;
@@ -83,6 +86,25 @@ public class TenantTransactions {
     /** Whether the caller is already inside a transaction, so what it reads may still be rolled back. */
     public static boolean open() {
         return TX.isBound();
+    }
+
+    record Turn(String doctype, String name, boolean alone) { }
+
+    /**
+     * Notes that the open transaction takes its turn at a document.
+     *
+     * @return false when it has that turn already
+     * @throws IllegalStateException for a second turn or a stronger one, and outside a transaction
+     */
+    static boolean claimTurn(Turn turn) {
+        if (!open()) throw new IllegalStateException("a turn needs an open transaction: it would end at once");
+        Turn has = TURN.get().get();
+        if (has == null) {
+            TURN.get().set(turn);
+            return true;
+        }
+        if (has.doctype().equals(turn.doctype()) && has.name().equals(turn.name()) && (has.alone() || !turn.alone())) return false;
+        throw new IllegalStateException("this transaction has " + has + " and asks for " + turn + "; with two, transactions could wait for each other");
     }
 
     @FunctionalInterface

@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Builds indexes without blocking writes. On a plain table: {@code CREATE INDEX CONCURRENTLY}. On a partitioned
@@ -37,6 +38,29 @@ final class OnlineIndexes {
         } catch (SQLException e) {
             LOG.warnf("Index %s on %s not built yet: %s", name, table, e.getMessage());
             return false;
+        }
+    }
+
+    /** As the other {@code ensure}, and adds {@code table} to {@code changed} when the index was not there before; see {@link #analyze}. */
+    static boolean ensure(Connection conn, String table, String name, String definition, Set<String> changed) throws SQLException {
+        boolean before = state(conn, name) == State.VALID;
+        boolean valid = ensure(conn, table, name, definition);
+        if (valid && !before) changed.add(table);
+        return valid;
+    }
+
+    /**
+     * Has PostgreSQL look at tables that got an index. It knows nothing about the values of an indexed expression until then,
+     * and sessions keep plans from before. Reads a sample of a fixed size from the table, and from each partition if it has any, and
+     * blocks neither readers nor writers.
+     */
+    static void analyze(Connection conn, Set<String> tables) {
+        for (String table : tables) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("ANALYZE " + table);
+            } catch (SQLException e) {
+                LOG.warnf("%s not analyzed after an index was built: %s", table, e.getMessage());   // autovacuum does it later
+            }
         }
     }
 

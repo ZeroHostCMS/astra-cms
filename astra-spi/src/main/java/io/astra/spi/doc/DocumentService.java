@@ -88,11 +88,34 @@ public interface DocumentService {
      * <p>Take the strongest mode you will need at once. Two transactions that both hold a document {@code SHARED} and
      * then both ask for {@code EXCLUSIVE}, or both change it, wait for each other; PostgreSQL ends one of them with an
      * error and rolls it back. The same happens to transactions that lock several documents in different orders.
-     * {@code SHARED} holders do not queue behind a waiting {@code EXCLUSIVE} one, so an unbroken stream of them delays it.
+     * {@code SHARED} holders do not queue behind a waiting {@code EXCLUSIVE} one, so an unbroken stream of them delays it;
+     * where that can happen, call {@link #takeTurn} first.
      *
      * @throws IllegalStateException  outside a transaction, where the lock would end at once; a lifecycle hook always
      *                                runs inside one
      * @throws DocValidationException when the document does not exist in the current tenant
      */
     void lock(String doctype, String name, LockMode mode);
+
+    /**
+     * Waits for a turn at a document, in the order in which transactions asked: whoever asks {@code SHARED} after somebody
+     * who waits for {@code EXCLUSIVE} waits behind them. {@code SHARED} turns next to each other go together. The turn lasts
+     * until the current transaction ends, and belongs to the current tenant. So an {@code EXCLUSIVE} turn waits only for
+     * those who asked before it, however many come later. Everybody behind it waits until its transaction ends: do nothing
+     * long in one, and call nobody outside the database.
+     *
+     * <p>For documents that a steady stream of transactions holds {@code SHARED}. Today these are the shifts of the point of
+     * sale, which its sales hold; elsewhere {@link #lock} alone is enough.
+     *
+     * <p>It is no replacement for {@link #lock}. It holds back only those who take turns too, not somebody who changes the
+     * document, and it does not say whether the document exists. Everybody who locks or changes the document has to take a
+     * turn just before; whoever does not still passes those who wait.
+     *
+     * <p>A transaction takes a turn at one document, in the strongest mode it will need. With a turn at another one, or a
+     * stronger one at the same, two transactions could wait for each other, so that is refused. Asking again for what the
+     * transaction already has changes nothing.
+     *
+     * @throws IllegalStateException outside a transaction, without a tenant, or when this transaction has taken another turn
+     */
+    void takeTurn(String doctype, String name, LockMode mode);
 }

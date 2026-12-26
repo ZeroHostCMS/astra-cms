@@ -203,9 +203,15 @@ export function toast(text, { kind = 'info', action, onaction } = {}) {
 
 // Buttons of two steps lie on top of each other: without this, a double tap on "take payment" would also press "done".
 const SAME_PLACE = 48;
-export const SETTLE = 600;
+const SETTLE = 600;
 let changedAt = -Infinity;
 let last = null;
+
+/**
+ * Whether what is being handled was pressed too soon after {@code moment} to be meant for what stands there since. It counts when
+ * the finger came down: on a device that is stuck for a second, the tap waits and is handled much later.
+ */
+export const tooSoonAfter = (moment, event = window.event) => (event?.timeStamp ?? performance.now()) - moment < SETTLE;
 
 /** Tells that the picture under the finger has just changed. */
 export function viewChanged() { changedAt = performance.now(); }
@@ -219,12 +225,12 @@ export function appeared(node) {
 
 export function guardDoubleTaps(root) {
   root.addEventListener('click', (e) => {
-    const now = performance.now();
+    const now = e.timeStamp;
     const byKey = e.detail === 0;
     // Choosing with the arrow keys clicks as well, and so does a label for its box; neither can press the wrong button.
     if (byKey && e.target.closest('input, label')) return;
     const near = last && (byKey ? last.byKey : !last.byKey && Math.hypot(e.clientX - last.x, e.clientY - last.y) < SAME_PLACE);
-    if (near && now - changedAt < SETTLE && now - last.at < SETTLE * 2) {
+    if (near && tooSoonAfter(changedAt, e) && now - last.at < SETTLE * 2) {
       e.preventDefault();
       e.stopImmediatePropagation();
       return;

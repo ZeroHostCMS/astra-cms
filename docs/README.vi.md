@@ -19,6 +19,7 @@ Hãy bắt đầu từ [README của dự án](../README.vi.md). Trang này li�
 | --- | --- |
 | [Những gì đang chạy](what-runs-today.vi.md) | Mọi lệnh demo, và từng cơ chế kèm vị trí code hiện thực |
 | [Tour](tour.md) | Toàn bộ nền tảng trong một video và một trang, kèm lệnh chạy và giới hạn (tiếng Anh) |
+| [Bán hàng tại quầy](pos.vi.md) | Cho chủ quán và người cài đặt: từ quán chưa có gì đến phiếu bán đầu tiên, một ngày ở quầy, và các giới hạn |
 | [Benchmark DocType JSONB](benchmark-doctype-jsonb-the-right-way.md) | Giới hạn đã đo của mô hình lưu trữ |
 | [Benchmark các tầng plugin](benchmark.md) | Chi phí từng tầng, giá nhiều lớp, hot swap, rollout khi đang có tải |
 

@@ -66,26 +66,31 @@ public class ProjectionIndexer {
     }
 
     // After MonthPartitions (partitions exist) and MaterialisedProjections (columns exist).
-    void onStart(@Observes @Priority(300) StartupEvent ev) {
+    void onStart(@Observes @Priority(300) StartupEvent ev) { buildMissing(); }
+
+    /** Builds the indexes that are not there yet, on the calling thread. */
+    public void buildMissing() {
+        Set<String> changed = new LinkedHashSet<>();
         try (Connection conn = dataSource.getConnection()) {
             conn.setAutoCommit(true); // CREATE INDEX CONCURRENTLY cannot run inside a transaction block
-            OnlineIndexes.ensure(conn, DocTables.SHARED, "astra_doc_created_idx", "(tenant_id, doctype, created_at DESC)");
+            OnlineIndexes.ensure(conn, DocTables.SHARED, "astra_doc_created_idx", "(tenant_id, doctype, created_at DESC)", changed);
             Set<String> ownReads = new LinkedHashSet<>();
             registry.all().stream().filter(d -> d.permissions().stream().anyMatch(PermissionRule::readOwn)).forEach(d -> ownReads.add(DocTables.of(d)));
             for (String table : ownReads) {
-                OnlineIndexes.ensure(conn, table, DocTables.indexPrefix(table) + "owner_idx", "(tenant_id, doctype, owner, modified_at DESC, name DESC)");
+                OnlineIndexes.ensure(conn, table, DocTables.indexPrefix(table) + "owner_idx", "(tenant_id, doctype, owner, modified_at DESC, name DESC)", changed);
             }
             for (Map.Entry<String, Set<String>> e : tablesByField().entrySet()) {
                 FieldDefinition f = field(e.getKey());
                 for (String table : e.getValue()) {
                     String name = indexName(table, f.name());
                     if (OnlineIndexes.ensure(conn, table, name, "(tenant_id, doctype, " + expression(f) + ", modified_at DESC) "
-                            + "WHERE " + expression(f) + " IS NOT NULL")) {
+                            + "WHERE " + expression(f) + " IS NOT NULL", changed)) {
                         LOG.infof("Projection %s: index %s ready (online, no ALTER TABLE)", f.name(), name);
                         if (table.equals(DocTables.SHARED)) OnlineIndexes.drop(conn, legacyIndexName(f.name()));
                     }
                 }
             }
+            OnlineIndexes.analyze(conn, changed);
         } catch (SQLException e) {
             throw new IllegalStateException("cannot build projection indexes", e);
         }

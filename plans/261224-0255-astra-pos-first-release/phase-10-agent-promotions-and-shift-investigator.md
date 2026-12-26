@@ -1,7 +1,7 @@
 ---
 phase: 10
 title: "Agent promotions and shift investigator"
-status: in-progress
+status: completed
 priority: P1
 effort: ""
 dependencies: [6, 7]
@@ -45,8 +45,8 @@ MCP tools in `astra-apps/pos`, running with the caller's token and permissions:
 
 ## Verification
 
-- [ ] "Buy 2 get 1 on milk tea, 2 to 5 pm" goes from draft to approved and is applied by the till, and is then stopped.
-- [ ] Backtest totals equal a full recalculation of the same sales.
-- [ ] `release-bot` is refused on submit through REST, and no MCP tool can submit.
-- [ ] A cashier's token cannot read another cashier's shift or any cost through these tools. Backtest, shift and stock tools list `PosSaleCost` in `reads()` where they show cost or margin.
-- [ ] Each figure in `pos_shift_explain` carries at least one receipt or document ID.
+- [x] "Buy 2 get 1 on milk tea, 2 to 5 pm" goes from draft to approved and is applied by the till, and is then stopped.
+- [x] Backtest totals equal a full recalculation of the same sales.
+- [x] `release-bot` is refused on submit through REST, and no MCP tool can submit.
+- [x] A cashier's token cannot read another cashier's shift or any cost through these tools. Backtest, shift and stock tools list `PosSaleCost` in `reads()` where they show cost or margin.
+- [x] Each figure in `pos_shift_explain` carries at least one receipt or document ID.

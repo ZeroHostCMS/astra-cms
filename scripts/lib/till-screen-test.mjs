@@ -13,7 +13,10 @@ const LOOK = 700;
 /** Between the two taps of a double tap. */
 const TWICE = 120;
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || undefined,
+  args: ['--host-resolver-rules=MAP till.test 127.0.0.1'],   // unlike 127.0.0.1, a name that the browser does not trust over http
+});
 const fake = await serveScreen();
 const failed = [];
 
@@ -58,15 +61,29 @@ async function middleOf(locator) {
   return [box.x + box.width / 2, box.y + box.height / 2];
 }
 
-/** Two taps on one spot, whatever stands there at the second one. */
+/** Two taps on one spot, whatever stands there at the second one. Like a finger, the second does not wait for the page. */
+async function tapTwice(page, [x, y], apart = TWICE) {
+  const session = await page.context().newCDPSession(page);
+  const send = () => Promise.all([
+    session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }),
+    session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+  ]);
+  const first = send();
+  await look(page, apart);
+  await Promise.all([first, send()]);
+  await look(page, 900);
+  await session.detach();
+}
+
 async function doubleTap(page, what) {
   await look(page);
-  const spot = await middleOf(page.locator(what).first());
-  await page.touchscreen.tap(...spot);
-  await look(page, TWICE);
-  await page.touchscreen.tap(...spot);
-  await look(page, 900);
+  await tapTwice(page, await middleOf(page.locator(what).first()));
 }
+
+/** The page is stuck for a second after the next tap was handled, as a weak device is while it draws. */
+const stallAfterTap = (page) => page.evaluate(() => {
+  document.addEventListener('click', () => { setTimeout(() => { const from = performance.now(); while (performance.now() - from < 1000); }, 0); }, { once: true });
+});
 
 async function add(page, item = 'COCA') {
   await page.locator(`[data-item=${item}]`).first().evaluate((node) => node.scrollIntoView({ block: 'center' }));
@@ -236,15 +253,12 @@ await flow('double tap: on an item opens its options once', {}, async (page) => 
   assert.equal(await count(page, 'dialog :checked'), 0);
 });
 
-await flow('double tap: where the pay bar appears does not open payment', {}, async (page) => {
+for (const stuck of [false, true]) await flow(`double tap: where the pay bar appears does not open payment${stuck ? ', on a device that is stuck' : ''}`, {}, async (page) => {
   await page.locator('[data-item=COCA]').evaluate((node) => node.scrollIntoView({ block: 'end' }));
   await look(page, 1200);
   const box = await page.locator('[data-item=COCA]').boundingBox();
-  const spot = [box.x + box.width / 2, Math.min(box.y + box.height - 15, 725)];
-  await page.touchscreen.tap(...spot);
-  await look(page, 200);
-  await page.touchscreen.tap(...spot);
-  await look(page);
+  if (stuck) await stallAfterTap(page);
+  await tapTwice(page, [box.x + box.width / 2, Math.min(box.y + box.height - 15, 725)], 200);
   assert.equal(await count(page, '[data-focus=finish]'), 0);
 });
 
@@ -259,13 +273,15 @@ await flow('double tap: higher up on an item adds two', {}, async (page) => {
   assert.match(await text(page, '[data-focus=bar-open]'), /^2 /);
 });
 
-for (const [method, how] of [['VietQR', 'tap'], ['Cash', 'tap'], ['VietQR', 'Enter'], ['Cash', 'Enter in the field']]) {
+for (const [method, how] of [['VietQR', 'tap'], ['Cash', 'tap'], ['VietQR', 'tap on a device that is stuck'], ['VietQR', 'Enter'], ['Cash', 'Enter in the field']]) {
   await flow(`double tap: a part of a payment does not confirm the next one, ${method}, ${how}`, {}, async (page) => {
     await add(page);
     await toPay(page);
     await splitTo(page, 10_000, method);
-    if (how === 'tap') await doubleTap(page, named('finish'));
-    else {
+    if (how.startsWith('tap')) {
+      if (how !== 'tap') await stallAfterTap(page);
+      await doubleTap(page, named('finish'));
+    } else {
       await look(page);
       await page.focus(how === 'Enter' ? '[data-focus=finish]' : '#tendered');
       await page.keyboard.press('Enter');
@@ -788,6 +804,36 @@ for (const [file, how] of [['app.js', 'held'], ['store.js', 'held'], ['pos.css',
     else { world.gone = ''; await page.click(again); }
     await signInPage(page);
     assert.equal(await count(page, again), 0);
+  });
+  world.close();
+}
+
+for (const [locale, says, other] of [
+  ['vi-VN', /không an toàn.*https.*localhost.*quản trị viên/s, /not secure.*https.*localhost.*administrator/s],
+  ['en-GB', /not secure.*https.*localhost.*administrator/s, /không an toàn.*https.*localhost.*quản trị viên/s],
+]) {
+  const world = await serveRealTill();
+  await flow(`start: an address that is not secure is told before anybody taps, ${locale}`, { world, locale }, async (page) => {
+    const asked = [];
+    page.on('request', (request) => { if (!new URL(request.url()).pathname.startsWith('/pos/')) asked.push(request.url()); });
+    const address = new URL(world.url);
+    address.hostname = 'till.test';
+    await page.goto(address.href);
+    await page.waitForSelector('#main h1');
+    assert.equal(await page.evaluate(() => window.isSecureContext), false);
+    assert.match(await text(page), says);
+    assert.ok((await text(page)).includes(address.origin));
+    assert.equal(await count(page, '#main .btn'), 1);   // the other language, and no way to a sign-in that cannot work
+    await tap(page, 'language');
+    assert.match(await text(page), other);
+    await look(page, 11_000);   // no watch over the start replaces it later
+    assert.match(await text(page), other);
+    assert.deepEqual(asked, []);
+  });
+  await flow(`start: the same till at a secure address offers to sign in, ${locale}`, { world, locale }, async (page) => {
+    await page.goto(world.url);
+    await signInPage(page);
+    assert.doesNotMatch(await text(page), /https/);
   });
   world.close();
 }

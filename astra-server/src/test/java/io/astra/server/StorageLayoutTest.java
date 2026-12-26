@@ -4,6 +4,7 @@ import io.agroal.api.AgroalDataSource;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.store.MaterialisedProjections;
 import io.astra.doctype.store.MonthPartitions;
+import io.astra.doctype.store.ProjectionIndexer;
 import io.astra.doctype.store.TenantTransactions;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.tenant.TenantContext;
@@ -20,6 +21,7 @@ import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -52,6 +54,7 @@ class StorageLayoutTest {
     @Inject AgroalDataSource dataSource;
     @Inject MaterialisedProjections materialised;
     @Inject MonthPartitions partitions;
+    @Inject ProjectionIndexer indexer;
     @Inject TenantTransactions transactions;
 
     private static RequestSpecification as(String tenant) {
@@ -276,5 +279,47 @@ class StorageLayoutTest {
             ps.execute();
         }
         return c;
+    }
+
+    @Test
+    void everyDocumentTableIsAnalyzedAfterAFixedNumberOfChanges() throws Exception {
+        LocalDate month = LocalDate.of(2031, 3, 1);
+        try (Connection conn = dataSource.getConnection(); Statement st = conn.createStatement()) {
+            st.execute("SELECT astra_doc_txn_ensure_partition('" + month + "', 'UTC')");
+            try (ResultSet rs = st.executeQuery("SELECT relname, coalesce(array_to_string(reloptions, ' '), '') FROM pg_class WHERE relkind = 'r' "
+                    + "AND (relname = 'astra_doc' OR oid IN (SELECT inhrelid FROM pg_inherits WHERE inhparent = 'astra_doc_txn'::regclass))")) {
+                List<String> tables = new ArrayList<>();
+                while (rs.next()) {
+                    tables.add(rs.getString(1));
+                    assertTrue(rs.getString(2).contains("autovacuum_analyze_scale_factor=0 ") || rs.getString(2).endsWith("autovacuum_analyze_scale_factor=0"), rs.getString(1) + ": " + rs.getString(2));
+                    assertTrue(rs.getString(2).contains("autovacuum_analyze_threshold=1000"), rs.getString(1) + ": " + rs.getString(2));
+                }
+                assertTrue(tables.containsAll(List.of("astra_doc", "astra_doc_txn_default", "astra_doc_txn_2031_03")), tables.toString());
+            }
+        }
+    }
+
+    @Test
+    void aTableIsAnalyzedWhenItGotAnIndexAndOnlyThen() throws Exception {
+        try (Connection conn = dataSource.getConnection(); Statement st = conn.createStatement()) {
+            conn.setAutoCommit(true);
+            long before = analyzed(st);
+            indexer.buildMissing();   // all are there
+            Thread.sleep(1_500);      // the database counts a moment later
+            assertEquals(before, analyzed(st));
+            st.execute("DROP INDEX astra_doc_pf_open_register");
+            indexer.buildMissing();
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (analyzed(st) == before && System.nanoTime() < end) Thread.sleep(100);
+            assertEquals(before + 1, analyzed(st));
+        }
+    }
+
+    /** How often somebody, and not autovacuum, had astra_doc analyzed. */
+    private static long analyzed(Statement st) throws Exception {
+        try (ResultSet rs = st.executeQuery("SELECT analyze_count FROM pg_stat_user_tables WHERE relname = 'astra_doc'")) {
+            rs.next();
+            return rs.getLong(1);
+        }
     }
 }
