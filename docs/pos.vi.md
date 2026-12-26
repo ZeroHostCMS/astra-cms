@@ -33,7 +33,7 @@ open http://localhost:8080/desk/          # Desk, nơi thiết lập quán
 | --- | --- | --- |
 | `vy` | quản lý cửa hàng | Đăng nhập máy bán hàng trước và chọn quầy cho máy này |
 | `bao`, `tam` | thu ngân của cửa hàng CAFE1 (quầy K1) và CAFE2 (quầy K2) | Sau đó mở ca và bán hàng |
-| `nga` | kế toán | Tài khoản kế toán, thuế, tài khoản ngân hàng |
+| `nga` | kế toán | Tài khoản kế toán, thuế, tài khoản ngân hàng, hóa đơn điện tử |
 | `quan` | quản trị viên | Làm được mọi việc ở trên |
 | `cafebot` | `release-bot` | Tài khoản của AI agent: chỉ đề xuất, không duyệt được |
 
@@ -50,16 +50,28 @@ Script dùng máy bán hàng thật trong trình duyệt và kiểm tra từng c
 1. `vy` gắn trình duyệt với quầy K1, `bao` mở ca.
 2. Bán hai phiếu, một phiếu tiền mặt và một phiếu VietQR.
 3. Ngắt mạng rồi bán thêm hai phiếu. Có mạng lại, máy chủ có mỗi phiếu đúng một lần.
-4. `bao` thử nhận trả một chai nước và bị từ chối. `vy` nhận trả được.
-5. Đếm tiền và đóng ca.
-6. Một khuyến mãi được đề xuất bằng tài khoản `cafebot`, sau khi tính lại trên các phiếu bán có sẵn. Máy chủ từ chối cho tài khoản đó duyệt.
-7. Khuyến mãi được duyệt bằng tài khoản `vy`. Máy bán hàng tính giá đã giảm, và trở về giá cũ khi khuyến mãi bị dừng.
+4. Một công ty mua ba chai nước và cần hóa đơn. `bao` nhập tên và mã số thuế của công ty.
+5. Công ty trả lại một chai. `bao` thử nhận và bị từ chối; `vy` nhận trả được.
+6. Đếm tiền và đóng ca.
+7. Một khuyến mãi được đề xuất bằng tài khoản `cafebot`, sau khi tính lại trên các phiếu bán có sẵn. Máy chủ từ chối cho tài khoản đó duyệt.
+8. Khuyến mãi được duyệt bằng tài khoản `vy`, và máy bán hàng tính giá đã giảm.
+9. Khuyến mãi bị dừng, và máy bán hàng trở về giá cũ.
 
 **Script làm tất cả những việc này, bằng tài khoản của những người đó. Không có mô hình AI nào chạy, và không có ai quyết định gì:** đề xuất là một lệnh gọi tool viết sẵn, còn phím Enter chỉ để đi tiếp. Muốn một agent thật đề xuất, hãy xem phần [Khuyến mãi](#khuyến-mãi-agent-đề-xuất-người-duyệt).
 
 Cần có Node 22.7 trở lên và `playwright-core` kèm Chromium; script cho biết cách cài. Script lấy quầy K1 khỏi máy đang gắn với quầy đó, nên đừng chạy khi có người đang bán ở quầy hoặc khi máy đó còn phiếu chưa gửi. Nếu quầy K1 còn ca đang mở, script dừng lại và cho biết là ca nào. Bạn chạy lại bao nhiêu lần cũng được.
 
 Trên **Docker Compose**, hãy chạy `make infra-up && make dev` trong một cửa sổ terminal, rồi `make demo-seed` và `make demo-pos` trong cửa sổ khác. Bản demo đã được chạy trên Compose với máy chủ đã đóng gói, chưa chạy với `make dev`, và đã được chạy trên một cụm k3d mới.
+
+### Hóa đơn trong bản demo
+
+**Trên cụm k3d**, phiếu bán cho công ty và phiếu trả đều có hóa đơn thử. Để làm việc này, `make demo-seed` phát hành plugin, lưu và duyệt bằng tài khoản `quan`. Dịch vụ phía sau là một bản mô phỏng trong cụm (`partner-sandbox`), **không phải SePay**, và mọi hóa đơn này chỉ là hóa đơn thử, không có giá trị.
+
+**Trên Docker Compose** không có bản mô phỏng. `make demo-seed` và `make demo-pos` báo điều này, bỏ qua phần hóa đơn và vẫn làm mọi việc khác.
+
+Muốn thử với [sandbox của chính SePay](retail-invoices.vi.md#chạy-thử-một-lần-với-sandbox-của-sepay), hãy dùng một tenant khác, không dùng `demo-cafe`. `make demo-pos` không chạy khi plugin hóa đơn của `demo-cafe` có thể kết nối tới nơi nào khác ngoài bản mô phỏng, vì khi đó các phiếu bán bịa sẽ bị gửi tới đó.
+
+Nếu cụm của bạn có từ trước khi có phần hóa đơn này, hãy chạy lại `make k3d-up`, rồi `make demo-reset` và `make demo-seed`: lệnh nạp dữ liệu không thêm gì vào tenant đã có dữ liệu. Chưa ai thử cách này trên một cụm cũ.
 
 ### Những gì không thật trong dữ liệu demo
 
@@ -68,8 +80,9 @@ Phiếu bán của 14 ngày qua là dữ liệu bịa. Máy chủ ghi ca, phiế
 - Những gì tính theo ngày kinh doanh, như sổ cái hay việc tính lại khuyến mãi, thấy tất cả các phiếu này vào ngày nạp dữ liệu. Trong ngày đó, tính lại cho "1 ngày" sẽ gồm cả hai tuần. Những ngày sau, số ngày phải đủ để lùi về ngày nạp dữ liệu.
 - Khuyến mãi theo giờ hoặc theo thứ dùng giờ của từng lần bán, nên được tính như thật.
 - Mỗi ca này bị đánh dấu cần xem lại, vì phiếu bán có giờ sớm hơn lúc mở ca. Script duyệt bản xem lại bằng tài khoản `vy` và ghi đúng lý do đó.
+- Trên cụm k3d, các phiếu này cũng có hóa đơn thử, ghi ngày hôm nay. Hóa đơn được lập ở chế độ nền, có thể vẫn tiếp tục sau khi lệnh nạp dữ liệu đã xong.
 
-`CAFE_DAYS=0 make demo-seed` thì không tạo các phiếu bán này. Bước 6 của `make demo-pos` cần chúng. Muốn làm lại từ đầu, hãy chạy `make demo-reset`, lệnh này xóa mọi tenant demo, rồi chạy `make demo-seed`.
+`CAFE_DAYS=0 make demo-seed` thì không tạo các phiếu bán này. Bước 7 của `make demo-pos` cần chúng. Muốn làm lại từ đầu, hãy chạy `make demo-reset`, lệnh này xóa mọi tenant demo, rồi chạy `make demo-seed`.
 
 ## Thiết lập quán của bạn
 

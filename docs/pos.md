@@ -33,7 +33,7 @@ open http://localhost:8080/desk/          # Desk, where the shop is set up
 | --- | --- | --- |
 | `vy` | store manager | Sign in at the till first and choose the register for this device |
 | `bao`, `tam` | cashiers of the stores CAFE1 (register K1) and CAFE2 (K2) | Then open a shift and sell |
-| `nga` | accountant | Accounts, taxes, the bank account |
+| `nga` | accountant | Accounts, taxes, the bank account, electronic invoices |
 | `quan` | admin | Everything above |
 | `cafebot` | `release-bot` | The account of an AI agent: it proposes and cannot approve |
 
@@ -50,16 +50,28 @@ The script uses the real till in a browser and checks every figure on the server
 1. `vy` gives the browser register K1, and `bao` opens a shift.
 2. Two sales, one in cash and one by VietQR.
 3. The connection is cut, and two more sales are made. When it is back, the server has each of them once.
-4. `bao` tries to take a bottle back and is refused. `vy` takes it back.
-5. The cash is counted and the shift is closed.
-6. A promotion is proposed with the account of `cafebot`, after a backtest on the seeded sales. The server refuses the approval with that account.
-7. It is approved with the account of `vy`. The till charges less, and the full price again once the promotion is stopped.
+4. A company buys three bottles and wants an invoice. `bao` enters its name and tax code.
+5. The company brings a bottle back. `bao` tries to take it and is refused; `vy` takes it back.
+6. The cash is counted and the shift is closed.
+7. A promotion is proposed with the account of `cafebot`, after a backtest on the seeded sales. The server refuses the approval with that account.
+8. It is approved with the account of `vy`, and the till charges less.
+9. The promotion is stopped, and the till charges the full price again.
 
 **The script does all of this, with the accounts of these people. No AI model runs, and no person decides anything:** the proposal is a fixed call of the tool, and Enter only continues. To let a real agent propose, see [Promotions](#promotions-an-agent-proposes-a-person-approves).
 
 It needs Node 22.7 or newer and `playwright-core` with a Chromium; the script says how to get them. It takes register K1 from any device that has it, so do not run it while somebody sells there or while that device still has receipts to send. If register K1 still has an open shift, it stops and says which. You can run it again as often as you like.
 
 On **Docker Compose**, run `make infra-up && make dev` in one terminal, and `make demo-seed` and `make demo-pos` in another. The demo was run on Compose with the packaged server, not with `make dev`, and on a new k3d cluster.
+
+### The invoices of the demo
+
+**On the k3d cluster**, the sale to the company and the return each get a test invoice. `make demo-seed` releases the plugin for this, saved and approved with the account of `quan`. The service behind it is a stand-in in the cluster (`partner-sandbox`), **not SePay**, and all these invoices are tests that count for nothing.
+
+**On Docker Compose** there is no stand-in. `make demo-seed` and `make demo-pos` say so, leave the invoices out and do everything else.
+
+To try [SePay's own sandbox](retail-invoices.md#try-it-once-against-sepays-own-sandbox), use another tenant than `demo-cafe`. `make demo-pos` does not start when the invoice plugin of `demo-cafe` may reach anything but the stand-in, because it would send invented sales there.
+
+If your cluster is older than these invoices, run `make k3d-up` once more, then `make demo-reset` and `make demo-seed`: the seed adds nothing to a tenant that has data. Nobody has tried this on an older cluster yet.
 
 ### What is not real in the demo data
 
@@ -68,8 +80,9 @@ The sales of the last 14 days are made up. The server dates their shifts, receip
 - Whatever counts by business day, such as the ledger or a backtest, finds all of these sales on the day of the seed. On that day, a backtest over "1 day" sees the whole two weeks. Later, the days have to reach back to the day of the seed.
 - An offer for certain hours or weekdays goes by the time of each sale, so it is calculated as in real life.
 - Each of these shifts is marked for review, because its sales are older than the shift. The script reviews them with the account of `vy` and gives that reason.
+- On the k3d cluster these sales get test invoices too, dated today. They are made in the background, which can go on after the seed has ended.
 
-`CAFE_DAYS=0 make demo-seed` leaves these sales out. Step 6 of `make demo-pos` needs them. To start over, use `make demo-reset`, which deletes all demo tenants, and then `make demo-seed`.
+`CAFE_DAYS=0 make demo-seed` leaves these sales out. Step 7 of `make demo-pos` needs them. To start over, use `make demo-reset`, which deletes all demo tenants, and then `make demo-seed`.
 
 ## Set up your own shop
 

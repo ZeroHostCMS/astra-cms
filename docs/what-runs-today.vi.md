@@ -21,7 +21,7 @@ open http://localhost:8080/desk/                  # metadata-driven Desk UI (+ /
 make demo-express    # 15 scenes; SCENES="4 5" PAUSE=0 to pick and skip pauses
 make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM
 make demo-tiers      # plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
-make demo-pos        # a day at the till of the café in a browser (pos.vi.md); HEADED=1, PAUSE=0
+make demo-pos        # a day at the till of the café in a browser, on k3d with test invoices from a stand-in (pos.vi.md); HEADED=1, PAUSE=0
 scripts/mcp-claude.sh tuan saigon-express          # register Astra's MCP server with Claude Code
 
 # Benchmark (docs/benchmark.md)
@@ -50,7 +50,7 @@ make demo-seed BASE=http://localhost:18080    # demo nào cũng cần BASE
 make demo-reset && make k3d-down              # với cùng các biến này, nếu không sẽ là cụm thường dùng
 ```
 
-Demo quán cà phê và các demo khác đã chạy trên một cụm mới nằm cạnh cụm thường dùng. Phần kiểm tra để không nhầm cụm được sửa sau đó. Phần này được test bằng `scripts/k3d-context-test.sh`, dùng bản giả của `k3d`, `kubectl` và Docker; phiên bản cuối của nó chưa chạy trên cụm thật.
+Ngày 26 tháng 12 năm 2026, `k3d-up`, lệnh nạp dữ liệu, demo các tầng plugin, tải đơn hàng, demo quán cà phê và lệnh reset đã chạy theo cách này trên một cụm mới nằm cạnh cụm thường dùng. Ba việc mới chỉ chạy trong `scripts/k3d-context-test.sh`, dùng bản giả của `k3d`, `kubectl` và Docker: dừng lại khi nhầm cụm, dùng lại một cụm đã có, và `make k3d-down`.
 
 ## Các cơ chế
 
