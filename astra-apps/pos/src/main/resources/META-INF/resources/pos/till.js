@@ -674,7 +674,8 @@ export async function createTill(env = browser()) {
       await changed();
       if (open) return;
     }
-    const [open] = await list('PosShift', { register: register.name, docstatus: 0, limit: 1 });
+    // Asked by register and docstatus, the server would read every shift that the register ever had.
+    const [open] = await list('PosShift', { open_register: register.name, limit: 1 });
     if (open) await takeOver(open, user, at);
   }
 

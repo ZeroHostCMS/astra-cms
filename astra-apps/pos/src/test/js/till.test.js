@@ -1224,6 +1224,17 @@ test('a cashier sees only their own receipts on the device, a manager all, and n
   assert.equal((await next.till.receipt(waits.id)).cashier, 'An');
 });
 
+test('the open shift is asked for without reading those that were closed', async () => {
+  const { world, tab, server } = await sellingWorld();
+  await close(tab);
+  server.requests.length = 0;
+  const again = await tab.reload();
+  await world.advance(400_000);
+  const asked = server.requests.filter((r) => r.method === 'GET' && r.path === '/api/doc/PosShift').map((r) => [...r.query.keys()].sort().join());
+  assert.ok(asked.length > 0 && asked.every((keys) => keys === 'limit,open_register'), asked.join(' | '));
+  assert.equal(again.till.state.phase, 'no-shift');
+});
+
 // --- Returns ---
 
 test('a return that was refused after a reload is not in the way of anything', async () => {

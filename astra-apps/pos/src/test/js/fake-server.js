@@ -86,7 +86,9 @@ export class FakeServer {
   }
 
   closeShift(name, tenant = 'shop') {
-    Object.assign(this.get(tenant, 'PosShift', name), { docstatus: 1 });
+    const shift = this.get(tenant, 'PosShift', name);
+    shift.docstatus = 1;
+    delete shift.data.open_register;
   }
 
   /** Like fetch, for one tab. */
@@ -197,7 +199,7 @@ export class FakeServer {
     if (this.all(tenant, 'PosShift').some((s) => s.docstatus === 0 && s.data.register === body.register)) return refusal('pos.shift.already-open', 'register');
     const day = new Date(this.clock() + 7 * 3600_000).toISOString().slice(0, 10);
     const counters = this.receipts(tenant).filter((s) => s.data.register === body.register && s.data.business_date === day).map((s) => Number(s.data.printed_number.split('-')[2]));
-    return { status: 201, body: FakeServer.view(this.put(tenant, 'PosShift', `SHF-${++this.sequence}`, { ...body, cashier: me.id, store: 'S1', business_date: day, opened_at: new Date(this.clock()).toISOString(),
+    return { status: 201, body: FakeServer.view(this.put(tenant, 'PosShift', `SHF-${++this.sequence}`, { ...body, open_register: body.register, cashier: me.id, store: 'S1', business_date: day, opened_at: new Date(this.clock()).toISOString(),
       first_counter: Math.max(0, ...counters) + 1, takes_cash: true, takes_vietqr: true }, me.id)) };
   }
 
@@ -218,6 +220,7 @@ export class FakeServer {
       sales_total: total(false), returns_total: total(true),
       drafts: this.all(tenant, 'PosSale').filter((s) => s.docstatus === 0 && s.data.shift === name && (s.data.kind !== 'Return' || s.data.payments.length)).length });
     shift.docstatus = 1;
+    delete shift.data.open_register;
     return { status: 200, body: FakeServer.view(shift) };
   }
 
