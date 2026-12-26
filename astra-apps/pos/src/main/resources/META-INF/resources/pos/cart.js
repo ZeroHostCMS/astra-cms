@@ -101,6 +101,9 @@ export const callNumber = (printedNumber) => String(printedNumber).split('-').at
 /** 10 digits for a company, with 3 more for a branch, or 12 for a person. */
 export const taxCodeLooksRight = (code) => /^(\d{10}(-?\d{3})?|\d{12})$/.test(code.replace(/\s/g, ''));
 
+/** The tax code of a company, or of a branch of one: no invoice can be made for it without a name. A person's code needs none. */
+export const taxCodeNeedsName = (code) => taxCodeLooksRight(code) && code.replace(/\D/g, '').length !== 12;
+
 export const emailLooksRight = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
 /** VAT by rate, as the paper shows it. */

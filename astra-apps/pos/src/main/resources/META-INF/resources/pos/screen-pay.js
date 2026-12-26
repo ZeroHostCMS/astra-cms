@@ -1,7 +1,7 @@
 // Taking the money: cash with quick amounts and change, VietQR, or several parts. The sale is stored by the till when the
 // last part is taken. Its key is that of the cart, so pressing twice or coming back after a crash gives one receipt.
 
-import { bare, emailLooksRight, paidSoFar, pieces, quickAmounts, taxCodeLooksRight } from './cart.js';
+import { bare, emailLooksRight, paidSoFar, pieces, quickAmounts, taxCodeLooksRight, taxCodeNeedsName } from './cart.js';
 import { qrMatrix, qrPath } from './qr.js';
 import { vietQr } from './vietqr.js';
 import { amount, announce, button, confirm, currencyDigits, dateTime, dialog, fill, h, icon, iconButton, money, moneyField, note, spinner, toast, tooSoonAfter, viewChanged } from './ui.js';
@@ -385,14 +385,20 @@ function editBuyer(app, saved) {
     field('address', t.buyerAddress, { maxlength: 300 }),
     field('email', t.buyerEmail, { type: 'email', inputmode: 'email', maxlength: 200 }),
   ];
-  const rules = { taxCode: [taxCodeLooksRight, t.buyerTaxCodeWrong], email: [emailLooksRight, t.buyerEmailWrong] };
+  const taxCode = fields[0].input;
+  // Asked while the customer is still here: later nobody knows the name, and the invoice has to be made today.
+  const wrongWith = {
+    taxCode: (value) => value && !taxCodeLooksRight(value) && t.buyerTaxCodeWrong,
+    name: (value) => !value && taxCodeNeedsName(taxCode.value) && t.buyerNameMissing,
+    email: (value) => value && !emailLooksRight(value) && t.buyerEmailWrong,
+  };
   const save = () => {
     const buyer = {};
     let wrong = null;
     for (const { id, input, problem } of fields) {
       const value = input.value.trim();
-      const bad = value && rules[id] && !rules[id][0](value);
-      fill(problem, bad ? rules[id][1] : null);
+      const bad = wrongWith[id]?.(value);
+      fill(problem, bad || null);
       input.setAttribute('aria-invalid', String(Boolean(bad)));
       if (bad) wrong ??= input;
       if (value) buyer[id] = id === 'taxCode' ? value.replace(/\s/g, '') : value;
