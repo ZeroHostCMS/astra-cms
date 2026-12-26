@@ -141,7 +141,7 @@ Sau đó mở `/pos/` trên máy đó, đăng nhập bằng tài khoản quản 
 
 ### Dành cho người cài đặt
 
-- **HTTPS.** Trình duyệt chỉ cho trang này những gì nó cần khi địa chỉ là `https://` hoặc `localhost`. Mở qua địa chỉ mạng `http://` thì không ai đăng nhập được.
+- **HTTPS.** Trình duyệt chỉ cho trang này những gì nó cần khi địa chỉ là `https://` hoặc `localhost`. Mở qua địa chỉ mạng `http://` thì không ai đăng nhập được; máy bán hàng báo điều này ngay khi mở.
 - **Địa chỉ.** Thêm địa chỉ của nơi cài đặt, kết thúc bằng `/pos/`, vào các địa chỉ chuyển hướng của client `astra-pos` trong Keycloak, và làm tương tự với địa chỉ kết thúc bằng `/desk/` cho `astra-desk`.
 - **Keycloak đang chạy sẵn** nhận client này qua `scripts/keycloak-sync-realm.sh`.
 - **Realm trong repository chỉ dành cho demo.** Mật khẩu trong đó ai cũng biết, và client `astra-dev-cli` đổi mật khẩu lấy token. Đừng dùng nó cho quán thật.

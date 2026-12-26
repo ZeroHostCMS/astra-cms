@@ -13,7 +13,10 @@ const LOOK = 700;
 /** Between the two taps of a double tap. */
 const TWICE = 120;
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined });
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || undefined,
+  args: ['--host-resolver-rules=MAP till.test 127.0.0.1'],   // unlike 127.0.0.1, a name that the browser does not trust over http
+});
 const fake = await serveScreen();
 const failed = [];
 
@@ -801,6 +804,36 @@ for (const [file, how] of [['app.js', 'held'], ['store.js', 'held'], ['pos.css',
     else { world.gone = ''; await page.click(again); }
     await signInPage(page);
     assert.equal(await count(page, again), 0);
+  });
+  world.close();
+}
+
+for (const [locale, says, other] of [
+  ['vi-VN', /không an toàn.*https.*localhost.*quản trị viên/s, /not secure.*https.*localhost.*administrator/s],
+  ['en-GB', /not secure.*https.*localhost.*administrator/s, /không an toàn.*https.*localhost.*quản trị viên/s],
+]) {
+  const world = await serveRealTill();
+  await flow(`start: an address that is not secure is told before anybody taps, ${locale}`, { world, locale }, async (page) => {
+    const asked = [];
+    page.on('request', (request) => { if (!new URL(request.url()).pathname.startsWith('/pos/')) asked.push(request.url()); });
+    const address = new URL(world.url);
+    address.hostname = 'till.test';
+    await page.goto(address.href);
+    await page.waitForSelector('#main h1');
+    assert.equal(await page.evaluate(() => window.isSecureContext), false);
+    assert.match(await text(page), says);
+    assert.ok((await text(page)).includes(address.origin));
+    assert.equal(await count(page, '#main .btn'), 1);   // the other language, and no way to a sign-in that cannot work
+    await tap(page, 'language');
+    assert.match(await text(page), other);
+    await look(page, 11_000);   // no watch over the start replaces it later
+    assert.match(await text(page), other);
+    assert.deepEqual(asked, []);
+  });
+  await flow(`start: the same till at a secure address offers to sign in, ${locale}`, { world, locale }, async (page) => {
+    await page.goto(world.url);
+    await signInPage(page);
+    assert.doesNotMatch(await text(page), /https/);
   });
   world.close();
 }

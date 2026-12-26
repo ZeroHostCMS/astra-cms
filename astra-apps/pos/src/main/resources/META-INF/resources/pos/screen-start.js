@@ -13,6 +13,13 @@ export function startingScreen({ t }) {
   };
 }
 
+/** The browser withholds what signing in needs, so nothing here leads to it. Shown before there is a till. */
+export function insecureScreen({ t }, otherLanguage) {
+  return h('div', { class: 'center' }, icon('alert'), h('h1', { tabindex: -1 }, t.insecureTitle), h('p', null, t.insecureText),
+    h('p', null, t.insecureAsk, ' ', h('strong', { class: 'address' }, location.origin)),
+    button(t.otherLanguage, { iconName: 'language', 'data-focus': 'language', onclick: otherLanguage }));
+}
+
 export function signInScreen(app) {
   const { t, state } = app;
   const unsent = state.outbox.waiting + state.outbox.others.reduce((sum, o) => sum + o.count, 0);

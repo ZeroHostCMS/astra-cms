@@ -141,7 +141,7 @@ Then open `/pos/` on that device, sign in as the store manager and choose the re
 
 ### For whoever installs it
 
-- **HTTPS.** Browsers give a page what this till needs only over `https://` or on `localhost`. At a plain `http://` network address nobody can sign in.
+- **HTTPS.** Browsers give a page what this till needs only over `https://` or on `localhost`. At a plain `http://` network address nobody can sign in; the till says so as soon as it is opened.
 - **Address.** Add the address of your installation, ending in `/pos/`, to the redirect addresses of the Keycloak client `astra-pos`, and set the same address, ending in `/desk/`, for `astra-desk`.
 - **An existing Keycloak** gets the client from `scripts/keycloak-sync-realm.sh`.
 - **The realm in this repository is for demos.** Its passwords are public, and its client `astra-dev-cli` exchanges a password for a token. Do not use it for a real shop.
