@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
-# Adds what deploy/keycloak/realm/astra-realm.json declares but the running realm lacks (clients, groups,
-# users, roles, identity providers and their mappers), merges the file's client attributes into existing
-# clients, creates the other realms in deploy/keycloak/realm (the demo SAML IdP) when missing, and points
-# SAML brokering at the public origin BASE. Keycloak imports the realm
-# file only when the realm does not exist yet; this keeps a persistent local realm in step with the file
-# without deleting anything that already exists.
-#   scripts/keycloak-sync-realm.sh [BASE]   (default http://localhost:8080, Keycloak under /auth)
+# Brings a running Keycloak realm up to deploy/keycloak/realm/astra-realm.json. Keycloak imports that file only when the realm
+# does not exist yet. Nothing that exists is deleted.
+#   scripts/keycloak-sync-realm.sh [--demo] [BASE]   (default http://localhost:8080, Keycloak under /auth)
+#
+# Without --demo, for a realm that real people use: adds the clients that people sign in with (Desk, till, mobile app), with
+# their mappers, and the realm roles, when they are missing. An existing client gets the attributes that it lacks and keeps
+# its own. No user, group or tenant is added, and nothing whose password or secret stands in this repository.
+#
+# --demo, for the local stacks only: everything in the file, so also the demo tenants and their groups, users with a public
+# password, a client that exchanges a password for a token, clients with public secrets, and the demo SAML identity provider
+# with its realm; the attributes of existing clients follow the file, and SAML brokering is pointed at the public origin BASE.
 if (( BASH_VERSINFO[0] < 5 )); then
   for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [[ -x $b ]] && exec "$b" "$0" "$@"; done
   echo "Bash 5+ is required: brew install bash" >&2; exit 1
 fi
 set -euo pipefail
 cd "$(dirname "$0")/.."
+DEMO=
+if [[ ${1:-} == --demo ]]; then DEMO=1; shift; fi
+if [[ ${1:-} == -* || $# -gt 1 ]]; then echo "usage: scripts/keycloak-sync-realm.sh [--demo] [BASE]" >&2; exit 2; fi
 BASE="${1:-http://localhost:8080}"; BASE="${BASE%/}"
 REALM_FILE="${ASTRA_REALM_FILE:-deploy/keycloak/realm/astra-realm.json}"   # scripts/k3d-up.sh has a copy for another port
 source scripts/lib/k3d-context.sh
@@ -46,17 +53,31 @@ for _ in $(seq 90); do
 done
 [[ -n $ADMIN_TOKEN ]] || { echo "Keycloak admin API not reachable at ${ORIGIN}/auth" >&2; exit 1; }
 
+# What to add: without --demo only clients that hold no secret and take no password.
+if [[ -n $DEMO ]]; then CLIENTS="$(jq -c .clients "$REALM_FILE")"
+else CLIENTS="$(jq -c '[.clients[] | select(.publicClient == true and .directAccessGrantsEnabled == false and .secret == null)]' "$REALM_FILE")"; fi
+
 # Clients and roles: partial import skips the ones that exist.
-kc POST "${KC}/partialImport" "$(jq -c '{ifResourceExists: "SKIP", clients, roles}' "$REALM_FILE")" \
+kc POST "${KC}/partialImport" "$(jq -c --argjson clients "$CLIENTS" '{ifResourceExists: "SKIP", $clients, roles}' "$REALM_FILE")" \
   | jq -r '"clients and roles: \(.added) added, \(.skipped) already present"'
 
-# Client attributes the file sets (for example token lifespans) are merged into existing clients too.
+# Client attributes the file sets (for example token lifespans) are merged into existing clients too. Without --demo those
+# that somebody has set stay, such as the addresses of the installation.
 while IFS= read -r c; do
   id="$(kc GET "${KC}/clients?clientId=$(jq -r .clientId <<<"$c")" | jq -r '.[0].id // empty')"
   [[ -n $id ]] || continue
-  kc PUT "${KC}/clients/${id}" "$(kc GET "${KC}/clients/${id}" | jq -c --argjson a "$(jq -c '.attributes // {}' <<<"$c")" '.attributes += $a')" >/dev/null
-done < <(jq -c '.clients[]' "$REALM_FILE")
-echo "client attributes: in step with the realm file"
+  kc PUT "${KC}/clients/${id}" "$(kc GET "${KC}/clients/${id}" | jq -c --argjson a "$(jq -c '.attributes // {}' <<<"$c")" --arg demo "$DEMO" 'if $demo != "" then .attributes += $a else .attributes = $a + (.attributes // {}) end')" >/dev/null
+done < <(jq -c '.[]' <<<"$CLIENTS")
+echo "client attributes: $([[ -n $DEMO ]] && echo "in step with the realm file" || echo "added where they were missing")"
+
+if [[ -z $DEMO ]]; then
+  echo "clients looked at: $(jq -r 'map(.clientId) | join(", ")' <<<"$CLIENTS")"
+  echo "left out, because its secret or password is public (--demo adds it, for local stacks only): $(jq -r --argjson c "$CLIENTS" '(.clients | map(.clientId)) - ($c | map(.clientId)) | join(", ")' "$REALM_FILE"),"
+  echo "  $(jq '[.users[] | select(.serviceAccountClientId == null)] | length' "$REALM_FILE") users with a public password, the demo tenants with their groups, and the demo SAML identity provider"
+  kc GET "${KC}/clients?clientId=astra-server" | jq -e 'length > 0' >/dev/null \
+    || echo "The realm has no client astra-server, which the server needs. Create it with a secret of your own; the one in this repository is public" >&2
+  exit 0
+fi
 
 # Groups: partial import rejects a tree whose root exists, so walk the tree and create missing paths.
 ensure_group() { # ensure_group PARENT_ID PATH JSON
