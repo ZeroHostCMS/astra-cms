@@ -190,11 +190,11 @@ Then open `/pos/` on that device, sign in as the store manager and choose the re
 ### For whoever installs it
 
 - **HTTPS.** Browsers give a page what this till needs only over `https://` or on `localhost`. At a plain `http://` network address nobody can sign in; the till says so as soon as it is opened.
-- **Address.** Add the address of your installation, ending in `/pos/`, to the redirect addresses of the Keycloak client `astra-pos`, and set the same address, ending in `/desk/`, for `astra-desk`.
-- **An existing Keycloak** gets the client from `scripts/keycloak-sync-realm.sh`.
+- **Address.** Add the address of your installation, ending in `/pos/`, to the redirect addresses and to the addresses after signing out (*Valid post logout redirect URIs*) of the Keycloak client `astra-pos`. Do the same for `astra-desk` with the address ending in `/desk/`. Both clients come with addresses at `localhost` only.
+- **An existing Keycloak** lacks the client `astra-pos`. `KC_ADMIN_PASSWORD=… scripts/keycloak-sync-realm.sh https://your-keycloak` adds it, with the password of the Keycloak user `admin`. The script expects Keycloak under `/auth` at that address. It adds no users and no tenants, and keeps the addresses you have set. Then add your address to `astra-pos` as above. Do not use `--demo` on a realm that real people use: it adds demo users whose password is public.
 - **The realm in this repository is for demos.** Its passwords are public, and its client `astra-dev-cli` exchanges a password for a token. Do not use it for a real shop.
 - **Home screen.** Add the till to the home screen of the device, so that the browser is less likely to clear its data. *Sending status* on the till says whether the browser has promised to keep it.
-- **Upgrading an older Astra CMS.** Read [Upgrading a running system](internationalisation.md#upgrading-a-running-system) first, and back up the database.
+- **Upgrading an older Astra CMS.** Read [Upgrading a running system](internationalisation.md#upgrading-a-running-system) first, and back up the database. A shop from before has no **Tenant Settings** yet; create them as in [step 2](#2-the-company-owner).
 
 ## A day at the till
 
