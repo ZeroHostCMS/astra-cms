@@ -41,6 +41,13 @@ async function tap(page, name) {
 
 const selling = (page) => page.waitForSelector('.tile');
 
+/** What a manager sees in a shift that somebody else opened: whose it is, and nothing to sell. */
+async function shiftOf(page, cashier) {
+  await page.waitForFunction((title) => document.querySelector('#main h1')?.textContent === title, `${cashier} has the shift open at this register`);
+  assert.notEqual(await page.locator('#header .where span').innerText(), cashier, 'the header names who is signed in');
+  assert.equal(await page.locator('.tile').count(), 0, 'only the person who opened a shift sells in it');
+}
+
 /** After a closed tab Keycloak still knows somebody, and asks first whether to sign them out. */
 async function signIn(page, user, { afterClosedTab = false } = {}) {
   await page.waitForURL((url) => url.href.startsWith(ISSUER));
@@ -182,7 +189,7 @@ async function day(browser) {
     assert.equal((await onServer()).length, 0);
     await tap(page, 'banner');
     await signIn(page, 'phuc', { afterClosedTab: true });
-    await selling(page);
+    await shiftOf(page, name);
     await page.waitForTimeout(8_000);
     assert.equal((await onServer()).length, 0);
     done('nothing is sent while nobody is signed in, nor when somebody else signs in, who is asked for a password');
@@ -204,7 +211,7 @@ async function day(browser) {
     await signOut(page);
     await page.locator('.screen-signIn .btn.primary').click();
     await signIn(page, 'phuc');
-    await selling(page);
+    await shiftOf(page, name);
     await tap(page, 'status');
     await page.waitForTimeout(LOOK);
     await page.locator('[data-focus^="for-"]').click();
