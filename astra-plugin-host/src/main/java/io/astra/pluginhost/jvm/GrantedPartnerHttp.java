@@ -1,24 +1,33 @@
 package io.astra.pluginhost.jvm;
 
 import io.astra.spi.i18n.Message;
+import io.astra.spi.i18n.RetryLaterException;
 import io.astra.spi.integration.CapabilityDeniedException;
 import io.astra.spi.integration.PartnerHttp;
 import org.jboss.logging.Logger;
 
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * {@link PartnerHttp} for one plugin version: only the origins in its manifest, within its call deadline. A redirect is
  * handed to the plugin and never followed: the headers of a request, credentials among them, would go along to an origin
  * that nobody has checked.
+ *
+ * <p>A manifest with an {@code http-timeout} below its {@code timeout} gets answers or failures while the call can still say
+ * something about them. A request is then not even started unless the call has time to wait for it to the end, so a request
+ * that somebody waited for in vain is never mistaken for one that was not sent.
  */
 final class GrantedPartnerHttp implements PartnerHttp {
 
@@ -32,12 +41,14 @@ final class GrantedPartnerHttp implements PartnerHttp {
     private final String identity;
     private final Set<String> granted;
     private final Duration timeout;
+    private final boolean shorterThanCall;
     private final Set<String> deniedOnce = ConcurrentHashMap.newKeySet();
 
     GrantedPartnerHttp(PluginManifest manifest) {
         this.identity = manifest.identity();
         this.granted = Set.copyOf(manifest.network());
-        this.timeout = manifest.timeout();
+        this.timeout = manifest.httpTimeout();
+        this.shorterThanCall = timeout.compareTo(manifest.timeout()) < 0;
     }
 
     @Override
@@ -91,23 +102,28 @@ final class GrantedPartnerHttp implements PartnerHttp {
     private static String clean(String text) { return PluginCall.CURRENT.isBound() ? PluginCall.CURRENT.get().clean(text) : text; }
 
     private Response send(String url, HttpRequest.Builder request) {
+        if (shorterThanCall && PluginCall.CURRENT.isBound() && PluginCall.CURRENT.get().left().compareTo(timeout) < 0) throw new NoTimeLeft(identity);
+        CompletableFuture<HttpResponse<byte[]>> call = CLIENT.sendAsync(request.timeout(timeout).setHeader("X-Astra-Plugin", identity).build(),
+                HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofByteArray(), MAX_BODY_BYTES));
         try {
-            HttpResponse<java.io.InputStream> response = CLIENT.send(request.timeout(timeout).setHeader("X-Astra-Plugin", identity).build(),
-                    HttpResponse.BodyHandlers.ofInputStream());
-            byte[] body;
-            try (java.io.InputStream in = response.body()) {
-                body = in.readNBytes(MAX_BODY_BYTES + 1);
-            }
-            if (body.length > MAX_BODY_BYTES) {
-                throw new UncheckedPartnerException(identity + ": answer from " + url + " exceeds " + MAX_BODY_BYTES + " bytes", null);
-            }
-            return new Response(response.statusCode(), new String(body, java.nio.charset.StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            throw new UncheckedPartnerException(identity + " could not reach " + url + ": " + e.getMessage(), e);
+            // For the whole answer: the client's own limit ends with the headers, and a body may arrive drop by drop.
+            HttpResponse<byte[]> response = call.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return new Response(response.statusCode(), new String(response.body(), StandardCharsets.UTF_8));
+        } catch (ExecutionException e) {
+            throw new UncheckedPartnerException(identity + " could not reach " + url + ": " + e.getCause().getMessage(), e.getCause());
+        } catch (TimeoutException e) {
+            call.cancel(true);
+            throw new UncheckedPartnerException(identity + " could not reach " + url + ": no complete answer within " + timeout.toMillis() + " ms", e);
         } catch (InterruptedException e) {
+            call.cancel(true);
             Thread.currentThread().interrupt();
             throw new UncheckedPartnerException(identity + " was interrupted calling " + url, e);
         }
+    }
+
+    /** The request was not started, because the call would have ended before its answer. */
+    static final class NoTimeLeft extends RetryLaterException {
+        NoTimeLeft(String identity) { super(Message.of("plugin.no-time-left", "plugin", identity), 30); }
     }
 
     /** A network failure; plain RuntimeException so the plugin needs no host type to handle it. */

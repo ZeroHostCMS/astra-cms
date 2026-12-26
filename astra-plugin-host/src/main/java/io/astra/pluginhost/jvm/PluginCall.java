@@ -5,6 +5,7 @@ import io.astra.spi.i18n.Translations;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,6 +29,7 @@ final class PluginCall {
     private final PluginManifest manifest;
     private final String tenant;
     private final PartnerSettings source;
+    private final long until;
     private Map<String, String> settings;
 
     /** @param tenant null when no tenant is bound */
@@ -35,7 +37,11 @@ final class PluginCall {
         this.manifest = manifest;
         this.tenant = tenant;
         this.source = source;
+        this.until = System.nanoTime() + manifest.timeout().toNanos();
     }
+
+    /** Until the platform gives the call up. */
+    Duration left() { return Duration.ofNanos(until - System.nanoTime()); }
 
     /** The same ones for the whole call, also when somebody changes them meanwhile. */
     synchronized Map<String, String> settings() {

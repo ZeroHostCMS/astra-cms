@@ -166,6 +166,7 @@ a public no-argument constructor and implements `AstraPlugin` plus the slot's SP
 | `spi` | yes | | the `io.astra.spi` interface; must match the slot's `spi()` |
 | `capabilities.network` | no | none | origins (`scheme://host[:port]`) `PartnerHttp` may reach |
 | `runtime.timeout` | no | `300ms` | deadline per call (`ms` or `s`) |
+| `runtime.http-timeout` | no | `runtime.timeout` | limit for each `PartnerHttp` request, its body included. When it is shorter than the call, a request that the call has no time left for is not started and fails with a `RetryLaterException`, so the plugin still knows whether anything was sent |
 | `runtime.max-concurrency` | no | `32` | bulkhead permits per tenant |
 | `runtime.circuit-breaker.failure-rate`, `.window` | no | `0.5`, `30s` | breaker opens at this failure share (after 10 calls) for one window |
 | `config` | no | none | string settings, the same for every tenant, read with `PluginContext.config()`; never a secret, because the jar is in the database |
@@ -177,7 +178,8 @@ value as a file `<tenant>.<plugin id>.<name>` in `astra.partners.directory`, on 
 tenant that was bound when the platform made the call, and nothing outside a call. The host blanks the values out in
 exceptions and in `PluginContext.log()`, except those that `config` has a default for and those shorter than six
 characters. It does not look into what a plugin returns, so return none. Whoever approves a jar trusts its `id`: a jar
-that claims the ID of another plugin would be given the values of that one.
+that claims the ID of another plugin would be given the values of that one. A hostile jar needs no such trick: it runs in
+the server process and can read the files of every tenant itself, so the approval is the only guard.
 
 `PartnerHttp` sends headers only to granted origins. It never follows a redirect; the plugin gets the 3xx answer.
 

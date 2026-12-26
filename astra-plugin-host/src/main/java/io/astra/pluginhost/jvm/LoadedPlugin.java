@@ -221,6 +221,7 @@ public final class LoadedPlugin {
     private Message failure(Throwable cause) {
         if (!(cause instanceof Localized l)) return Message.of("plugin.failed", "plugin", identity(), "cause", cause.toString());
         Message said = l.localized();
+        if (cause instanceof GrantedPartnerHttp.NoTimeLeft) return said;   // the host's own sentence
         return Message.of("plugin.refused", "plugin", identity(), "code", said.code(), "cause",
                 Message.CUSTOM.equals(said.code()) ? said : manifest.messages().translations(said));
     }
