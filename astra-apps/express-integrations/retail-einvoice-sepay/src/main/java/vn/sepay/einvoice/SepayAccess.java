@@ -7,12 +7,15 @@ import io.astra.spi.integration.PartnerHttp;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -28,6 +31,16 @@ final class SepayAccess {
     record Login(String url, String id, String secret, String account, String series) {
         /** Neither the ID nor the secret, wherever this is printed. */
         @Override public String toString() { return url; }
+
+        /** Tells one access from another without giving the ID away. */
+        String fingerprint() {
+            try {
+                byte[] hash = MessageDigest.getInstance("SHA-256").digest((url + "\n" + id).getBytes(StandardCharsets.UTF_8));
+                return HexFormat.of().formatHex(hash, 0, 6);
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);   // every Java has it
+            }
+        }
     }
 
     record Answer(int status, Object body) {
@@ -64,6 +77,10 @@ final class SepayAccess {
     /** How long it may go unnoticed that a symbol, a store or the state of the account has changed at SePay. */
     private static final Duration KEEP = Duration.ofMinutes(10);
     private static final Duration EARLY = Duration.ofMinutes(5);
+    /** After nobody answered, the other receipts do not try it for so long. */
+    private static final Duration SILENCE = Duration.ofSeconds(20);
+    /** Above this many invoices left, others who use up the same quota at the same time cannot surprise us. */
+    private static final long PLENTY = 100;
 
     private final Login login;
     private final PartnerHttp http;
@@ -72,6 +89,9 @@ final class SepayAccess {
     private Instant tokenUntil = Instant.MIN;
     private volatile Account account;
     private volatile Block block;
+    private volatile Instant silentUntil = Instant.MIN;
+    private long quota;
+    private Instant quotaUntil = Instant.MIN;
 
     private record Block(RetryLaterException why, Instant until) { }
 
@@ -137,13 +157,40 @@ final class SepayAccess {
         if (b != null && clock.instant().isBefore(b.until())) throw new RetryLaterException(b.why().localized(), 30);
     }
 
+    /** Whether SePay would let a request fail for want of quota. False when it does not say how much there is. */
+    synchronized boolean quotaUsedUp() {
+        if (quota > PLENTY && clock.instant().isBefore(quotaUntil)) {
+            quota--;
+            return false;
+        }
+        return quotaIsUsedUpNow();
+    }
+
+    synchronized boolean quotaIsUsedUpNow() {
+        String left = Json.text(ask("/v1/usage").body(), "data", "quota_remaining");
+        boolean known = left != null && left.matches("-?[0-9]{1,18}");
+        quota = known ? Long.parseLong(left) : 0;
+        quotaUntil = clock.instant().plus(KEEP);
+        return known && quota <= 0;
+    }
+
+    private void requireAnswers() {
+        if (clock.instant().isBefore(silentUntil)) throw SepayEInvoice.later("unreachable");
+    }
+
+    private RetryLaterException silent() {
+        silentUntil = clock.instant().plus(SILENCE);
+        return SepayEInvoice.later("unreachable");
+    }
+
     private Answer ask(String path) {
+        requireAnswers();
         try {
             return authorised(headers -> http.get(login.url() + path, headers));
         } catch (LocalizedException | CapabilityDeniedException e) {
             throw e;
         } catch (RuntimeException e) {
-            throw SepayEInvoice.later("unreachable");
+            throw silent();
         }
     }
 
@@ -171,14 +218,15 @@ final class SepayAccess {
 
     private synchronized String bearer() {
         if (token != null && clock.instant().isBefore(tokenUntil)) return token;
+        requireAnswers();   // whoever waited here for the one before does not wait again
         PartnerHttp.Response response;
         try {
             response = http.postJson(login.url() + "/v1/token", "", Map.of("Authorization",
                     "Basic " + Base64.getEncoder().encodeToString((login.id() + ":" + login.secret()).getBytes(StandardCharsets.UTF_8))));
-        } catch (CapabilityDeniedException e) {
+        } catch (CapabilityDeniedException | RetryLaterException e) {
             throw e;
         } catch (RuntimeException e) {
-            throw SepayEInvoice.later("unreachable");
+            throw silent();
         }
         if (response.status() == 400 || response.status() == 401) throw SepayEInvoice.later("login-refused");
         Object body = body(response);

@@ -2,6 +2,7 @@ package io.astra.server;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -14,11 +15,15 @@ import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 
-/** SePay over HTTP as far as the plugin asks it, for several shops with an account each. It finishes a request at once. */
+/**
+ * SePay over HTTP as far as the plugin asks it, for several clients that know nothing of each other's invoices: shops, or the
+ * environments of one shop. It finishes a request at once unless told otherwise.
+ */
 final class FakeSepay implements AutoCloseable {
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -27,7 +32,15 @@ final class FakeSepay implements AutoCloseable {
     final Map<String, String> shops = new ConcurrentHashMap<>();
     /** Client ID and receipt of every request to make an invoice. */
     final List<String> sent = new CopyOnWriteArrayList<>();
+    /** What was in these requests, by receipt. */
+    final Map<String, JsonNode> bodies = new ConcurrentHashMap<>();
     volatile boolean quotaUsedUp;
+    /** Requests stay pending as long as this is set. */
+    volatile boolean slow;
+    /** What requests end with instead of an invoice. */
+    volatile String fail;
+    /** Clients that are let in and then never get an answer. */
+    final Set<String> hanging = ConcurrentHashMap.newKeySet();
 
     private final Map<String, JsonNode> invoices = new ConcurrentHashMap<>();
     private final HttpServer server;
@@ -56,6 +69,15 @@ final class FakeSepay implements AutoCloseable {
             return;
         }
         String shop = authorization.replace("Bearer of-", "");
+        if (hanging.contains(shop)) {
+            try {
+                Thread.sleep(60_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            http.close();
+            return;
+        }
         if (!shops.containsKey(shop)) {
             error(http, 401, "UNAUTHORIZED");
         } else if (path.equals("/v1/provider-accounts")) {
@@ -65,6 +87,8 @@ final class FakeSepay implements AutoCloseable {
             reply(http, 200, Map.of("data", Map.of("id", "ACC", "templates", List.of(Map.of("template_code", "1", "invoice_series", series), Map.of("template_code", "2", "invoice_series", series)))));
         } else if (path.equals("/v1/business-locations")) {
             reply(http, 200, Map.of("data", List.of()));
+        } else if (path.equals("/v1/usage")) {
+            reply(http, 200, Map.of("data", Map.of("quota_remaining", "500")));
         } else if (path.equals("/v1/invoices/create") || path.equals("/v1/invoices/adjust")) {
             if (quotaUsedUp) {
                 error(http, 500, "QUOTA_HAS_BEEN_USERD_UP");
@@ -72,14 +96,22 @@ final class FakeSepay implements AutoCloseable {
             }
             String receipt = body.path("reference_code").asText();
             sent.add(shop + " " + receipt);
-            invoices.put(shop + " " + receipt, JSON.valueToTree(Map.of("reference_code", receipt, "invoice_number", String.valueOf(sent.size()), "invoice_series", "C26TSE",
-                    "issued_date", today().toString(), "status", "issued", "tax_authority_code", "M1", "provider_status", "4", "pdf_url", "https://pdf/" + sent.size(),
-                    "total_amount", body.path("total_amount"))));
+            bodies.put(receipt, body);
+            long total = body.path("total_amount").asLong();
+            long tax = 0;
+            for (JsonNode item : body.path("items")) tax += item.path("tax_amount").asLong();
+            ObjectNode amounts = JSON.valueToTree(Map.of("total_before_tax", total - tax, "tax_amount", tax, "total_amount", total));
+            if (fail == null) invoices.put(shop + " " + receipt, amounts.setAll((ObjectNode) JSON.valueToTree(Map.of("reference_code", receipt, "invoice_number", String.valueOf(sent.size()), "invoice_series", "C26TSE",
+                    "issued_date", today().toString(), "status", "issued", "tax_authority_code", "M1", "provider_status", "4", "pdf_url", "https://pdf/" + sent.size()))));
             reply(http, 200, Map.of("data", Map.of("tracking_code", receipt)));
         } else if (path.startsWith("/v1/invoices/create/check/")) {
-            reply(http, 200, Map.of("data", Map.of("status", "Success")));
+            String receipt = path.substring("/v1/invoices/create/check/".length());
+            if (!sent.contains(shop + " " + receipt)) error(http, 404, "NOT_FOUND");
+            else if (slow) reply(http, 200, Map.of("data", Map.of("status", "Pending")));
+            else if (fail != null) reply(http, 200, Map.of("data", Map.of("status", "Failed", "message", fail)));
+            else reply(http, 200, Map.of("data", Map.of("status", "Success")));
         } else {
-            JsonNode invoice = invoices.get(shop + " " + path.replace("/v1/invoices/", ""));
+            JsonNode invoice = slow ? null : invoices.get(shop + " " + path.replace("/v1/invoices/", ""));
             if (invoice == null) error(http, 404, "NOT_FOUND");
             else reply(http, 200, Map.of("data", invoice));
         }

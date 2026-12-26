@@ -2,7 +2,10 @@ package io.astra.server;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.astra.apps.pos.Cart;
 import io.astra.apps.pos.InvoiceReceiptsAccess;
+import io.astra.apps.pos.PriceBooks;
+import io.astra.apps.pos.Priced;
 import io.astra.doctype.jobs.TenantJobRunner;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.pluginhost.jvm.IsolatedJvmHost;
@@ -84,6 +87,7 @@ class RetailInvoiceTest {
     @Inject Releases releases;
     @Inject IsolatedJvmHost host;
     @Inject InvoiceReceiptsAccess receipts;
+    @Inject PriceBooks books;
 
     private final FakeInvoiceService service = new FakeInvoiceService();
 
@@ -489,9 +493,11 @@ class RetailInvoiceTest {
         approve(t, vietnam("other-einvoice-vn")).statusCode(200);   // on this pod at once, as a canary
         due(t, sale);
         jobs.runFor(t);
-        assertEquals("Refused", status(t, sale));
+        assertEquals("Unclear pos.invoice.other-provider", status(t, sale) + " " + invoice(t, sale).getString("reason_code"));
         assertTrue(invoice(t, sale).getString("reason").contains("test.retail-vn@1.0.0"), invoice(t, sale).getString("reason"));
+        int version = invoice(t, sale).version();
         jobs.runFor(t);
+        assertEquals(version, invoice(t, sale).version());
         assertEquals(1, service.asked.size());
         String url = "/api/doc/PosInvoice/" + sale.name();
         in(t).body("{}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.release-needed"));
@@ -666,6 +672,9 @@ class RetailInvoiceTest {
             Document untouched = latte(t, shift);
             in(t).body("{\"resend_reason\":\"please\"}").put("/api/doc/PosInvoice/" + sale.name()).then().statusCode(403);
             in(t).body("{\"invoice_date\":\"" + TenantContext.call(t, () -> clock.today()) + "\"}").put("/api/doc/PosInvoice/" + untouched.name()).then().statusCode(403);
+            in(t).body("{\"record_series\":\"S\",\"record_number\":\"1\",\"record_reason\":\"x\"}").put("/api/doc/PosInvoice/" + sale.name()).then().statusCode(403);
+            set(t, untouched, Map.of("status", "Issued (test)", "environment", "Test"));   // whether a real one follows is as much a matter of the books
+            in(t).body("{}").put("/api/doc/PosInvoice/" + untouched.name()).then().statusCode(403);
             assertEquals("1", invoice(t, sale).getString("attempts"));
         }
     }
@@ -683,15 +692,50 @@ class RetailInvoiceTest {
         }
     }
 
-    /** The plugin as it is delivered, pointed at another address. */
-    private static byte[] sepay(FakeSepay at) {
+    private static void forget(String tenant) {
+        for (String name : List.of("environment", "sandbox-client-id", "sandbox-client-secret", "production-client-id", "production-client-secret")) enter(tenant, name, null);
+    }
+
+    /** A shop with an access to each environment and none chosen. The clients are called {@code <tenant>-sandbox} and {@code <tenant>-production}. */
+    private void sepayIsLive(String tenant, FakeSepay sepay) {
+        for (String environment : List.of("sandbox", "production")) {
+            String client = tenant + "-" + environment;
+            sepay.shops.put(client, "secret-of-" + client);
+            enter(tenant, environment + "-client-id", client);
+            enter(tenant, environment + "-client-secret", "secret-of-" + client);
+        }
+        approvedBySomebodyElse(tenant, sepay(sepay));
+        sepay.sent.clear();
+    }
+
+    /** As often as it takes, with all pauses over. */
+    private void settle(String tenant, List<Document> receipts) {
+        for (int i = 0; i < 40; i++) {
+            List<Document> open = receipts.stream().filter(r -> !status(tenant, r).startsWith("Issued")).toList();
+            if (open.isEmpty()) return;
+            open.forEach(r -> due(tenant, r));
+            jobs.runFor(tenant);
+        }
+        receipts.forEach(r -> assertEquals("Issued", status(tenant, r), () -> invoice(tenant, r).getString("reason")));
+    }
+
+    private String said(String tenant, Document receipt, String... fields) {
+        Document d = invoice(tenant, receipt);
+        return String.join(" ", java.util.Arrays.stream(fields).map(d::getString).map(String::valueOf).toList());
+    }
+
+    /** The plugin as it is delivered, pointed at another address and less patient with it. */
+    private static byte[] sepay(FakeSepay at) { return sepay(at, "1.0.0"); }
+
+    private static byte[] sepay(FakeSepay at, String version) {
         Path dir = PLUGINS.resolve("retail-einvoice-sepay/src/main");
         try {
             Map<String, String> sources = new HashMap<>();
             for (String c : List.of("SepayEInvoice", "SepayAccess", "Json")) sources.put("vn.sepay.einvoice." + c, Files.readString(dir.resolve("java/vn/sepay/einvoice/" + c + ".java")));
             Map<String, String> files = new HashMap<>();
             for (String f : List.of("messages.properties", "messages_vi.properties")) files.put("META-INF/astra/i18n/" + f, Files.readString(dir.resolve("resources/META-INF/astra/i18n/" + f)));
-            return TestPlugins.jar(Files.readString(dir.resolve("resources/META-INF/astra-app.yaml")).replaceAll("https://einvoice-api[a-z-]*\\.sepay\\.vn", at.url()), sources, files);
+            return TestPlugins.jar(Files.readString(dir.resolve("resources/META-INF/astra-app.yaml")).replaceAll("https://einvoice-api[a-z-]*\\.sepay\\.vn", at.url())
+                    .replace("timeout: 15s, http-timeout: 4s", "timeout: 10s, http-timeout: 2s").replace("version: 1.0.0", "version: " + version), sources, files);
         } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
         }
@@ -718,6 +762,9 @@ class RetailInvoiceTest {
             for (String shop : List.of("a", "b")) {
                 enter("inv-own-" + shop, "sandbox-client-id", "canary-client-" + shop + "\n");
                 enter("inv-own-" + shop, "sandbox-client-secret", secret + "-" + shop + "\n");
+                enter("inv-own-" + shop, "environment", "production\n");
+                enter("inv-own-" + shop, "production-client-id", "canary-client-" + shop + "\n");
+                enter("inv-own-" + shop, "production-client-secret", secret + "-" + shop + "\n");
             }
             // Without an account it cannot even be tried out, and the shop sells as before.
             answers.add(approve("inv-own-c", sepay(sepay)).statusCode(422).body("details.code", contains("release.plugin.trial-failed"))
@@ -743,19 +790,19 @@ class RetailInvoiceTest {
             // What the shop lacks later on stops the invoices only, and they go on once it is there.
             String t = "inv-own-a";
             String shift = sales.get("a").getString("shift");
-            enter(t, "sandbox-client-secret", null);
+            enter(t, "production-client-secret", null);
             Document next = latte(t, shift);
             jobs.runFor(t);
             Document waits = invoice(t, next);
             assertEquals("Pending 0 retail-einvoice-sepay.setting-missing", waits.getString("status") + " " + waits.getString("attempts") + " " + waits.getString("reason_code"));
-            enter(t, "sandbox-client-secret", secret + "-wrong");
+            enter(t, "production-client-secret", secret + "-wrong");
             due(t, next);
             jobs.runFor(t);
             assertEquals("retail-einvoice-sepay.login-refused", invoice(t, next).getString("reason_code"));
             answers.add(in(t).get("/api/doc/PosInvoice/" + next.name()).then().extract().asString());
 
             // The quota is a matter of all of them. Nobody has to save each one again.
-            enter(t, "sandbox-client-secret", secret + "-a");
+            enter(t, "production-client-secret", secret + "-a");
             sepay.quotaUsedUp = true;
             due(t, next);
             jobs.runFor(t);
@@ -770,11 +817,371 @@ class RetailInvoiceTest {
             }
         } finally {
             root.removeHandler(handler);
-            for (String shop : List.of("a", "b")) for (String name : List.of("sandbox-client-id", "sandbox-client-secret")) enter("inv-own-" + shop, name, null);
+            for (String shop : List.of("a", "b")) forget("inv-own-" + shop);
         }
         assertTrue(!logged.isEmpty());
         for (String text : logged) assertTrue(!text.contains("canary-"), text);
         for (String text : answers) assertTrue(!text.contains("canary-"), text);
+    }
+
+    // --- An environment that somebody has chosen ---
+
+    @Test
+    @TestSecurity(user = BOSS, roles = "/tenants/inv-env/admin")
+    void anInvoiceOfTheTestEnvironmentIsNeverTakenForARealOne() {
+        String t = "inv-env";
+        shop(t, "VND", "Deduction");
+        try (FakeSepay sepay = new FakeSepay()) {
+            sepayIsLive(t, sepay);
+            String shift = shift(t, "K1", AN);
+            Document sale = sell(t, shift, Map.of(), "LATTE 3 54000 8 12000");
+            jobs.runFor(t);
+            assertEquals("Pending 0 retail-einvoice-sepay.environment-missing true null", said(t, sale, "status", "attempts", "reason_code", "open", "environment"));
+            int version = invoice(t, sale).version();
+            jobs.runFor(t);
+            assertEquals(version, invoice(t, sale).version());   // said once
+            assertEquals(List.of(), sepay.sent);
+
+            enter(t, "environment", "sandbox");
+            Document back = giveBack(t, shift, sale, 1, 54_000);
+            settle(t, List.of(sale, back));
+            for (Document r : List.of(sale, back)) assertEquals("Issued (test) Test true false pos.invoice.only-test", said(t, r, "status", "environment", "open", "to_check", "reason_code"));
+            in(t).get("/api/doc/PosInvoice?open=true&environment=Test").then().body("name", containsInAnyOrder(sale.name(), back.name()));
+            assertEquals(List.of(t + "-sandbox " + sale.name(), t + "-sandbox " + back.name()), sepay.sent);
+
+            // Real ones from now on. Those of the sandbox stay what they are until somebody wants real ones for them.
+            enter(t, "environment", "production");
+            Document later = giveBack(t, shift, sale, 1, 54_000);
+            jobs.runFor(t);
+            assertEquals("Issued (test)", status(t, sale));
+            assertEquals("Pending 0 pos.invoice.original-is-test", said(t, later, "status", "attempts", "reason_code"));
+            assertEquals(2, sepay.sent.size());
+            for (Document r : List.of(sale, back)) in(t).body("{}").put("/api/doc/PosInvoice/" + r.name()).then().statusCode(200).body("data.status", equalTo("Pending")).body("data.number", nullValue());
+            settle(t, List.of(sale, back, later));
+            for (Document r : List.of(sale, back, later)) assertEquals("Issued Production false null", said(t, r, "status", "environment", "open", "reason_code"));
+            assertEquals(List.of(t + "-production " + sale.name(), t + "-production " + back.name(), t + "-production " + later.name()), sepay.sent.subList(2, 5));
+            in(t).get("/api/doc/PosInvoice?open=true").then().body("name", equalTo(List.of()));
+
+            // And back again: a test cannot correct a real invoice.
+            enter(t, "environment", "sandbox");
+            Document last = giveBack(t, shift, sale, 1, 54_000);
+            jobs.runFor(t);
+            assertEquals("Pending pos.invoice.original-is-real", said(t, last, "status", "reason_code"));
+            assertEquals(5, sepay.sent.size());
+        } finally {
+            forget(t);
+        }
+    }
+
+    @Test
+    @TestSecurity(user = BOSS, roles = "/tenants/inv-moved/admin")
+    void anInvoiceUnderWayIsNotAskedForWithAnotherAccountOrEnvironment() {
+        String t = "inv-moved";
+        shop(t, "VND", "Deduction");
+        try (FakeSepay sepay = new FakeSepay()) {
+            sepayIsLive(t, sepay);
+            enter(t, "environment", "production");
+            String shift = shift(t, "K1", AN);
+            sepay.slow = true;
+            Document sale = latte(t, shift);
+            jobs.runFor(t);
+            assertEquals("Pending Production", said(t, sale, "status", "environment"));
+            String place = invoice(t, sale).getString("sent_to");
+            assertTrue(place.startsWith("production:") && !place.contains(t), place);
+            Document lost = latte(t, shift);   // its pod died while it was asking
+            set(t, lost, Map.of("status", "Issuing", "attempts", 1, "provider", "retail-einvoice-sepay@1.0.0", "sent_to", place, "environment", "Production", "asked_at", "2026-01-01T00:00:00+07:00"));
+
+            sepay.shops.put("another", "another-secret");
+            for (String[] now : new String[][] {{"production-client-id", "another", "production-client-secret", "another-secret"}, {"environment", "sandbox", "environment", "sandbox"}}) {
+                enter(t, now[0], now[1]);
+                enter(t, now[2], now[3]);
+                for (Document r : List.of(sale, lost)) {
+                    due(t, r);
+                    jobs.runFor(t);
+                    assertEquals("Unclear Production pos.invoice.other-account", said(t, r, "status", "environment", "reason_code"));
+                    in(t).body("{}").put("/api/doc/PosInvoice/" + r.name()).then().statusCode(422).body("details.code", contains("pos.invoice.release-needed"));
+                }
+                assertEquals(1, sepay.sent.size(), sepay.sent.toString());
+            }
+            // The former one is entered again, and it goes on by itself.
+            enter(t, "environment", "production");
+            enter(t, "production-client-id", t + "-production");
+            enter(t, "production-client-secret", "secret-of-" + t + "-production");
+            sepay.slow = false;
+            jobs.runFor(t);
+            assertEquals("Issued Production", said(t, sale, "status", "environment"));
+            assertEquals(List.of(t + "-production " + sale.name()), sepay.sent.stream().filter(s -> s.endsWith(sale.name())).toList());
+        } finally {
+            forget(t);
+        }
+    }
+
+    @Test
+    @TestSecurity(user = BOSS, roles = {"/tenants/inv-unknown/store-manager", "/tenants/inv-unknown/accountant"})
+    void aFailureThatNobodyKnowsIsSentAgainOnlyWhenAnAccountantSaysSo() {
+        String t = "inv-unknown";
+        shop(t, "VND", "Deduction");
+        try (FakeSepay sepay = new FakeSepay()) {
+            sepayIsLive(t, sepay);
+            enter(t, "environment", "production");
+            Document sale = latte(t, shift(t, "K1", AN));
+            sepay.fail = "Một câu chưa ai từng thấy";
+            jobs.runFor(t);
+            due(t, sale);
+            jobs.runFor(t);
+            assertEquals("Unclear retail-einvoice-sepay.unconfirmed true", said(t, sale, "status", "reason_code", "open"));
+            assertTrue(invoice(t, sale).getString("reason").contains(sepay.fail), invoice(t, sale).getString("reason"));
+            String url = "/api/doc/PosInvoice/" + sale.name();
+            in(t).body("{}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.release-needed"));
+            in(t).body("{\"buyer_name\":\"An\"}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.may-exist"));
+            sepay.fail = null;
+            approvedBySomebodyElse(t, sepay(sepay, "1.0.1"));
+            due(t, sale);
+            jobs.runFor(t);
+            assertEquals("Unclear retail-einvoice-sepay.unconfirmed retail-einvoice-sepay@1.0.1", said(t, sale, "status", "reason_code", "provider"));   // asked, and what there is to do stays
+            assertEquals(1, sepay.sent.stream().filter(s -> s.endsWith(sale.name())).count());
+            in(t).body("{\"resend_reason\":\"SePay says there is none\",\"buyer_name\":\"An\"}").put(url).then().statusCode(200).body("data.releases.decision", contains("Send again"));
+            settle(t, List.of(sale));
+            assertEquals(2, sepay.sent.stream().filter(s -> s.endsWith(sale.name())).count());
+        } finally {
+            forget(t);
+        }
+    }
+
+    // --- One shop does not wait for another ---
+
+    @Test
+    @TestSecurity(user = BOSS, roles = "/tenants/inv-many-0/admin")
+    void aProviderThatDoesNotAnswerOneShopKeepsUpNoOther() throws Exception {
+        int shops = 16;
+        Map<String, Document> sales = new LinkedHashMap<>();
+        try (FakeSepay sepay = new FakeSepay()) {
+            for (int i = 0; i < shops; i++) {
+                String t = "inv-many-" + i;
+                shop(t, "VND", "Deduction");
+                sepayIsLive(t, sepay);
+                enter(t, "environment", "production");
+                String shift = shift(t, "K1", AN);
+                for (int n = 0; n < (i == 0 ? 12 : 1); n++) sales.put(t, latte(t, shift));
+            }
+            String stuck = "inv-many-0";
+            sepay.hanging.add(stuck + "-production");
+            long started = System.nanoTime();
+            jobs.startApart(stuck);
+            Thread.sleep(300);   // it has begun to wait
+            for (int round = 0; round < 60 && sales.entrySet().stream().anyMatch(e -> !e.getKey().equals(stuck) && !status(e.getKey(), e.getValue()).equals("Issued")); round++) {
+                for (Map.Entry<String, Document> e : sales.entrySet()) {
+                    if (e.getKey().equals(stuck) || status(e.getKey(), e.getValue()).equals("Pending")) {
+                        if (!e.getKey().equals(stuck) && "1".equals(said(e.getKey(), e.getValue(), "attempts"))) dueUnlessClaimed(e.getKey(), e.getValue());
+                        jobs.startApart(e.getKey());
+                    }
+                }
+                Thread.sleep(100);
+            }
+            for (Map.Entry<String, Document> e : sales.entrySet()) {
+                if (!e.getKey().equals(stuck)) assertEquals("Issued", status(e.getKey(), e.getValue()), () -> e.getKey() + ": " + invoice(e.getKey(), e.getValue()).getString("reason"));
+            }
+            assertEquals(1, sepay.sent.stream().filter(s -> s.endsWith(sales.get("inv-many-1").name())).count());
+
+            // To be asked and to get no answer is not to have sent anything, so everything about the invoice can still be changed.
+            Document waits = sales.get(stuck);
+            while (!"retail-einvoice-sepay.unreachable".equals(said(stuck, waits, "reason_code")) && System.nanoTime() - started < TimeUnit.SECONDS.toNanos(40)) {
+                jobs.startApart(stuck);
+                Thread.sleep(100);
+            }
+            assertEquals("Pending 0 retail-einvoice-sepay.unreachable null", said(stuck, waits, "status", "attempts", "reason_code", "asked_at"));
+            in(stuck).body("{\"buyer_name\":\"An\"}").put("/api/doc/PosInvoice/" + waits.name()).then().statusCode(200);
+            assertTrue(sepay.sent.stream().noneMatch(s -> s.startsWith(stuck)), sepay.sent.toString());
+        } finally {
+            for (int i = 0; i < shops; i++) forget("inv-many-" + i);
+        }
+    }
+
+    /** The scheduler works too, and may have been faster. */
+    private void dueUnlessClaimed(String tenant, Document receipt) {
+        Document d = invoice(tenant, receipt);
+        if (d.getString("status").equals("Pending")) {
+            TenantContext.run(tenant, () -> store.updateSystemFields("PosInvoice", d.name(), d.version(), Map.of("next_attempt", "2026-01-01T00:00:00+07:00")));
+        }
+    }
+
+    @Test
+    @TestSecurity(user = BOSS, roles = "/tenants/inv-prepare/admin")
+    void whatGoesWrongBeforeTheCallDoesNotCountAsOne() {
+        String t = "inv-prepare";
+        shop(t, "VND", "Deduction");
+        String shift = shift(t, "K1", AN);
+        Document sale = sell(t, shift, Map.of(), "LATTE 2 54000 8 8000");
+        Document back = giveBack(t, shift, sale, 1, 54_000);
+        vietnamIsLive(t);
+        jobs.runFor(t);
+        Map<String, Object> broken = new HashMap<>();
+        broken.put("correction", null);
+        set(t, back, broken);
+        due(t, back);
+        jobs.runFor(t);
+        assertEquals("Pending 0 pos.invoice.not-prepared null null", said(t, back, "status", "attempts", "reason_code", "asked_at", "environment"));
+    }
+
+    @Test
+    @TestSecurity(user = BOSS, roles = "/tenants/inv-canary/admin")
+    void anInvoiceUnderWayGoesOnWhenItsProviderServesAgain() {
+        String t = "inv-canary";
+        shop(t, "VND", "Deduction");
+        service.background = true;
+        approve(t, background()).statusCode(200);
+        Document sale = latte(t, shift(t, "K1", AN));
+        jobs.runFor(t);
+        assertEquals("Pending 1", said(t, sale, "status", "attempts"));
+        service.background = false;
+        approve(t, vietnam("other-einvoice-vn")).statusCode(200);
+        due(t, sale);
+        jobs.runFor(t);
+        assertEquals("Unclear", status(t, sale));
+        service.background = true;
+        approve(t, background()).statusCode(200);   // the trial was no success
+        service.finished.add(sale.name());
+        jobs.runFor(t);
+        assertEquals("Issued", said(t, sale, "status"));
+        assertEquals(1, service.issued.size());
+    }
+
+    // --- What accountants decide ---
+
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-hand/accountant")
+    void anInvoiceMadeInThePortalIsEnteredAndNothingIsSentAnyMore() {
+        String t = "inv-hand";
+        shop(t, "VND", "Deduction");
+        String shift = shift(t, "K1", AN);
+        approvedBySomebodyElse(t, vietnam("test.retail-vn"));
+        Document refused = sell(t, shift, Map.of("buyer_tax_code", "123"), "LATTE 2 54000 8 8000");
+        Document second = sell(t, shift, Map.of("buyer_tax_code", "123"), "LATTE 1 54000 8 4000");
+        jobs.runFor(t);
+        assertEquals("Refused", status(t, refused));
+        String url = "/api/doc/PosInvoice/";
+        in(t).body("{\"record_number\":\"77\",\"record_reason\":\"made in the portal\"}").put(url + refused.name()).then().statusCode(422).body("details.code", contains("pos.invoice.record-incomplete"));
+        String made = "{\"record_series\":\"1C26TSE\",\"record_number\":\"%s\",\"record_reason\":\"made in the portal\"}";
+        in(t).body(made.formatted("76")).put(url + refused.name()).then().statusCode(200).body("data.status", equalTo("Issued"));
+        in(t).body(made.formatted("77")).put(url + refused.name()).then().statusCode(200)   // the first was a slip
+                .body("data.status", equalTo("Issued")).body("data.recorded", equalTo(true)).body("data.open", equalTo(false)).body("data.series", equalTo("1C26TSE")).body("data.number", equalTo("77"))
+                .body("data.record_number", nullValue()).body("data.releases.decision", contains("Entered by hand", "Entered by hand")).body("data.releases.released_by", contains(BINH, BINH));
+        in(t).body(made.formatted("77")).put(url + second.name()).then().statusCode(422).body("details.code", contains("pos.invoice.number-taken"));
+        in(t).body("{\"buyer_name\":\"x\"}").put(url + refused.name()).then().statusCode(422).body("details.code", contains("pos.invoice.not-now"));
+
+        // A return of it cannot be sent either. Not even another version of the plugin tries.
+        Document back = giveBack(t, shift, refused, 1, 54_000);
+        jobs.runFor(t);
+        assertEquals("Refused 0 pos.invoice.original-recorded", said(t, back, "status", "attempts", "reason_code"));
+        int asked = service.asked.size();
+        approvedBySomebodyElse(t, vietnam("other-einvoice-vn"));
+        jobs.runFor(t);
+        assertTrue(!service.asked.contains(back.name()) && service.asked.subList(asked, service.asked.size()).stream().noneMatch(refused.name()::equals), service.asked.toString());
+        in(t).body(made.formatted("78")).put(url + back.name()).then().statusCode(200).body("data.status", equalTo("Issued"));
+        in(t).get("/api/doc/PosInvoice?open=true").then().body("name", contains(second.name()));
+    }
+
+    // --- What was sold for less ---
+
+    /** Combos and percentages leave amounts that no single price explains. A return gives back a part of them, to the dong. */
+    @Test
+    @TestSecurity(user = BOSS, roles = "/tenants/inv-offers/admin")
+    void salesAndReturnsWithDiscountsAndCombosAddUpToTheDong() {
+        String t = "inv-offers";
+        shop(t, "VND", "Deduction");
+        java.util.Random random = new java.util.Random(11);
+        try (FakeSepay sepay = new FakeSepay()) {
+            sepayIsLive(t, sepay);
+            enter(t, "environment", "production");
+            String book = TenantContext.call(t, () -> {
+                store.insert("TaxCategory", Map.of("code", "VAT8", "receipt_label", "VAT 8%", "rate_percent", 8), "fixture");
+                store.insert("TaxCategory", Map.of("code", "VAT10", "receipt_label", "VAT 10%", "rate_percent", 10), "fixture");
+                for (String i : List.of("TEA 33333 VAT8", "CAKE 24900 VAT10", "WATER 9900 VAT8")) {
+                    String[] p = i.split(" ");
+                    store.insert("Item", Map.of("code", p[0], "title", p[0], "group", "G", "stock_unit", "CUP", "sellable", true, "sale_price", Integer.parseInt(p[1]), "tax_category", p[2]), "fixture");
+                }
+                String today = clock.today().toString();
+                for (Map<String, Object> offer : List.of(
+                        Map.<String, Object>of("title", "Set", "kind", "Combo", "combo_price", 49_999, "priority", 5, "combo", List.of(Map.of("item", "TEA"), Map.of("item", "CAKE")), "start_date", today),
+                        Map.<String, Object>of("title", "Off", "kind", "PercentOff", "percent", 7, "applies_to", List.of(Map.of("item", "TEA"), Map.of("item", "WATER")), "start_date", today))) {
+                    store.submit("PosPromotion", store.insert("PosPromotion", offer, "fixture").name()).orElseThrow();
+                }
+                return store.insert("PosPriceBook", Map.of(), "fixture").name();
+            });
+            String shift = shift(t, "K1", AN);
+            for (int n = 0; n < 6; n++) {
+                Document sale = priced(t, shift, book, "TEA " + (2 + random.nextInt(5)), "CAKE " + (1 + random.nextInt(4)), "WATER " + (1 + random.nextInt(3)));
+                assertTrue(TenantContext.call(t, () -> sale.money("discount").minorUnits()) > 0);
+                Map<String, Integer> left = new LinkedHashMap<>();
+                sale.rows("lines").forEach(l -> left.put(l.id(), Integer.parseInt(l.getString("quantity"))));
+                List<Document> all = new ArrayList<>(List.of(sale));
+                while (left.values().stream().anyMatch(q -> q > 0)) {
+                    Map<String, Integer> pieces = new LinkedHashMap<>();
+                    left.forEach((line, q) -> { if (q > 0 && random.nextBoolean()) pieces.put(line, 1 + random.nextInt(q)); });
+                    if (pieces.isEmpty()) continue;
+                    pieces.forEach((line, q) -> left.merge(line, -q, Integer::sum));
+                    all.add(giveBack(t, shift, sale, pieces));
+                }
+                settle(t, all);
+                long total = 0;
+                long tax = 0;
+                for (Document r : all) {
+                    JsonNode sent = sepay.bodies.get(r.name());
+                    long net = 0;
+                    long vat = 0;
+                    for (JsonNode i : sent.path("items")) {   // as SePay works it out
+                        net += i.path("quantity").decimalValue().multiply(i.path("unit_price").decimalValue()).subtract(i.path("discount_amount").decimalValue())
+                                .setScale(0, java.math.RoundingMode.HALF_UP).longValueExact();
+                        vat += i.path("tax_amount").asLong();
+                    }
+                    int sign = r == sale ? 1 : -1;
+                    long paid = TenantContext.call(t, () -> r.money("total").minorUnits());
+                    assertEquals(sign * paid, sent.path("total_amount").asLong());
+                    assertEquals(sign * paid, net + vat, sent.toString());
+                    assertEquals(sign * TenantContext.call(t, () -> r.money("tax").minorUnits()), vat);
+                    total += net + vat;
+                    tax += vat;
+                }
+                assertEquals("0 0", total + " " + tax);   // everything was given back
+            }
+        } finally {
+            forget(t);
+        }
+    }
+
+    /** What a till with this price book rings up. */
+    private Document priced(String tenant, String shift, String book, String... lines) {
+        return TenantContext.call(tenant, () -> {
+            Map<String, Object> r = receipt(shift);
+            List<Cart.Line> cart = new ArrayList<>();
+            for (String line : lines) cart.add(new Cart.Line("r" + cart.size(), line.split(" ")[0], Integer.parseInt(line.split(" ")[1]), List.of()));
+            Priced priced = books.version(book).orElseThrow().price(new Cart("S1", clock.now().toLocalDateTime(), cart));
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (int i = 0; i < lines.length; i++) {
+                Priced.Line p = priced.lines().get(i);
+                Map<String, Object> row = new HashMap<>(Map.of("item", cart.get(i).item(), "quantity", Integer.parseInt(lines[i].split(" ")[1]), "unit_price", p.unitPrice(), "discount", p.discount(), "net", p.net(),
+                        "tax_rate", p.taxRate(), "tax", p.tax()));
+                if (p.promotion() != null) row.put("promotion", p.promotion());
+                rows.add(row);
+            }
+            r.putAll(Map.of("price_book", book, "lines", rows, "total", priced.total(), "payments", List.of(Map.of("method", "Cash", "amount", priced.total()))));
+            return submitted(r, AN);
+        });
+    }
+
+    /** @param pieces how many of each line; what they are worth is for the server to say */
+    private Document giveBack(String tenant, String shift, Document original, Map<String, Integer> pieces) {
+        return TenantContext.call(tenant, () -> {
+            Map<String, Object> r = receipt(shift);
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (Document.Row line : original.rows("lines")) {
+                if (pieces.containsKey(line.id())) rows.add(Map.of("item", line.getString("item"), "original_line", line.id(), "quantity", pieces.get(line.id())));
+            }
+            r.putAll(Map.of("kind", "Return", "original", original.name(), "lines", rows));
+            Document draft = store.insert("PosSale", r, BOSS);
+            store.update("PosSale", draft.name(), Map.of("payments", List.of(Map.of("method", "Cash", "amount", draft.get("total"))))).orElseThrow();
+            return store.submit("PosSale", draft.name()).orElseThrow();
+        });
     }
 
     // --- What the provider is told ---

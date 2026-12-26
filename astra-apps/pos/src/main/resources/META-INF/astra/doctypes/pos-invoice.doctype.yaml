@@ -16,10 +16,14 @@ fields:
   - { name: store,          type: Link,     options: Store, read-only: true, in-list: true, projected: true, label: Store }
   - { name: business_date,  type: Date,     read-only: true, in-list: true, projected: true, label: Business date }
   - { name: tax_method,     type: Select,   options: [Deduction, Direct], read-only: true, label: Tax method of the receipt }
-  # Pending: waits for its turn, reason says for what. Issuing: a pod is asking the provider. Refused: the provider needs
-  # something corrected first; saving the document asks again.
-  - { name: status,         type: Select,   options: [Pending, Pending (no provider), Issuing, Issued, Refused], read-only: true, in-list: true, projected: true, label: Status }
+  # Pending: waits for its turn, reason says for what. Issuing: a pod is asking the provider. Refused: there is no invoice,
+  # and the provider needs something corrected first; saving the document asks again. Unclear: there may be one that nobody
+  # can tell us of; nothing is sent until a person has looked. Issued (test): made in a test environment, so it counts for
+  # nothing and the receipt still has no invoice.
+  - { name: status,         type: Select,   options: [Pending, Pending (no provider), Issuing, Issued, Issued (test), Refused, Unclear], read-only: true, in-list: true, projected: true, label: Status }
   - { name: open,           type: Check,    read-only: true, in-list: true, projected: true, label: No invoice yet }
+  # Where the provider was asked, and where the invoice was made if there is one. Empty as long as nobody was asked.
+  - { name: environment,    type: Select,   options: [Production, Test], read-only: true, in-list: true, projected: true, label: Environment }
   # The code of the reason, to list all invoices that wait for or were refused because of the same thing.
   - { name: reason_code,    type: Data,     read-only: true, in-list: true, projected: true, label: Kind of reason }
   # An invoice was issued and something about it is not as it should be; reason says what.
@@ -40,6 +44,7 @@ fields:
   - { name: lookup_code,    type: Data,     read-only: true, label: Lookup code }
   - { name: issued_at,      type: Datetime, read-only: true, label: Issued at }
   - { name: provider,       type: Data,     read-only: true, label: Provider }        # app@version that was asked last
+  - { name: sent_to,        type: Data,     read-only: true, label: Account at the provider }   # no secret; as the provider's plugin names it
   # Calls whose end is not known to have made no invoice. Above zero, one may exist although none is written here.
   - { name: attempts,       type: Int,      read-only: true, label: Attempts }
   - { name: next_attempt,   type: Datetime, read-only: true, label: Next attempt }    # while Issuing: when another pod may take over
@@ -50,7 +55,13 @@ fields:
   # For an invoice that may exist: an accountant or an admin has made sure at the provider that it does not, and says how.
   # Saving moves the sentence into a row of releases and has the invoice sent again.
   - { name: resend_reason,  type: Text,     pii: true, label: Send again because }
-  - { name: releases,       type: Table,    options: PosInvoiceRelease, read-only: true, label: Sent again }
+  # An invoice that an accountant or an admin made or found in the provider's portal. Saving all three moves them to series,
+  # number and a row of releases, and nothing is sent for this receipt any more.
+  - { name: record_series,  type: Data,     label: Series of the invoice made elsewhere }
+  - { name: record_number,  type: Data,     label: Number of the invoice made elsewhere }
+  - { name: record_reason,  type: Text,     pii: true, label: Why it was made elsewhere }
+  - { name: recorded,       type: Check,    read-only: true, in-list: true, label: Entered by hand }
+  - { name: releases,       type: Table,    options: PosInvoiceRelease, read-only: true, label: What people decided }
 
 permissions:
   - { role: admin,         read: true, write: true }
@@ -71,8 +82,9 @@ translations:
       store: Cửa hàng
       business_date: Ngày kinh doanh
       tax_method: { label: Phương pháp tính thuế của phiếu, options: { Deduction: Khấu trừ, Direct: Trực tiếp } }
-      status: { label: Trạng thái, options: { Pending: Đang chờ, Pending (no provider): Đang chờ (chưa có nhà cung cấp), Issuing: Đang phát hành, Issued: Đã phát hành, Refused: Bị từ chối } }
+      status: { label: Trạng thái, options: { Pending: Đang chờ, Pending (no provider): Đang chờ (chưa có nhà cung cấp), Issuing: Đang phát hành, Issued: Đã phát hành, Issued (test): Đã phát hành thử, Refused: Bị từ chối, Unclear: Chưa rõ } }
       open: Chưa có hóa đơn
+      environment: { label: Môi trường, options: { Production: Thật, Test: Thử nghiệm } }
       reason_code: Loại lý do
       to_check: Kế toán cần kiểm tra
       reason: Lý do
@@ -87,9 +99,14 @@ translations:
       lookup_code: Mã tra cứu
       issued_at: Phát hành lúc
       provider: Nhà cung cấp
+      sent_to: Tài khoản tại nhà cung cấp
       attempts: Số lần gọi
       next_attempt: Lần gọi tiếp theo
       tracking: Mã theo dõi
       asked_at: Lần gọi chưa có trả lời
       resend_reason: Gửi lại vì
-      releases: Các lần gửi lại
+      record_series: Ký hiệu của hóa đơn lập nơi khác
+      record_number: Số của hóa đơn lập nơi khác
+      record_reason: Lý do lập nơi khác
+      recorded: Nhập tay
+      releases: Các quyết định của người phụ trách

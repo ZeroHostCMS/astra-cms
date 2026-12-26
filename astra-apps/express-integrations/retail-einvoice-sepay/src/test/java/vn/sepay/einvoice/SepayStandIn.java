@@ -28,10 +28,15 @@ final class SepayStandIn extends Clock implements PartnerHttp {
     final Map<String, Map<String, Object>> invoices = new LinkedHashMap<>();
     int tokens;
     boolean down;
+    /** What it says is left; it does not say so when this is null, and never counts by itself. */
+    String quota = "500";
+    int usageCalls;
     /** Takes the next request and loses the answer. */
     boolean loseAnswer;
-    /** What the next request is answered with: status, code. */
+    /** What the next request is answered with: status, code; without a code it is no JSON. */
     Object[] refuse;
+    /** What that request asked for. */
+    Object refused;
     /** What the requests end with instead of an invoice. */
     String fail;
     String providerStatus = "4";
@@ -58,6 +63,10 @@ final class SepayStandIn extends Clock implements PartnerHttp {
         if (path.startsWith("/v1/provider-accounts?")) return data(Map.of("items", List.of(Map.of("id", "ACC", "active", true), Map.of("id", "OLD", "active", false))));
         if (path.equals("/v1/provider-accounts/ACC")) return data(Map.of("id", "ACC", "active", true, "templates", templates));
         if (path.equals("/v1/business-locations")) return data(stores);
+        if (path.equals("/v1/usage")) {
+            usageCalls++;
+            return quota == null ? error(500, "INTERNAL") : data(Map.of("quota_remaining", quota));
+        }
         if (path.startsWith("/v1/invoices/create/check/")) {
             Object request = requests.get(path.substring("/v1/invoices/create/check/".length()));
             return request == null ? error(404, "NOT_FOUND") : data(request);
@@ -81,8 +90,9 @@ final class SepayStandIn extends Clock implements PartnerHttp {
         String reference = Json.text(body, "reference_code");
         if (refuse != null) {
             Object[] with = refuse;
+            refused = body;
             refuse = null;
-            return error((Integer) with[0], (String) with[1]);
+            return with[1] == null ? new Response((Integer) with[0], "<html>Bad gateway</html>") : error((Integer) with[0], (String) with[1]);
         }
         if (invoices.containsKey(reference)) return error(409, "EINVOICE_DOCUMENT_EXISTED");
         sent.add(body);
@@ -93,6 +103,12 @@ final class SepayStandIn extends Clock implements PartnerHttp {
             throw new IllegalStateException("timed out");
         }
         return new Response(url.endsWith("adjust") ? 202 : 200, Json.write(Map.of("success", true, "data", Map.of("tracking_code", request))));
+    }
+
+    /** As another account or environment, which knows nothing of all this. */
+    void forgetEverything() {
+        invoices.clear();
+        requests.clear();
     }
 
     /** The background worker of SePay comes round. */

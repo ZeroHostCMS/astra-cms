@@ -63,7 +63,8 @@ class Sepay:
 
     Any client_id is a shop of its own; its client_secret is "sandbox-" followed by the ID. The tax code of the buyer asks
     for trouble: 0000000001 the quota is used up, 0000000002 the result is not confirmed, 0000000003 the invoice fails,
-    0000000004 the invoice is issued but the tax authority does not accept it, 0000000005 the answer never comes."""
+    0000000004 the invoice is issued but the tax authority does not accept it, 0000000005 the answer never comes,
+    0000000006 the request is taken and fails for want of quota the first time, and there is none for ten seconds."""
 
     TOKEN_SECONDS = int(os.environ.get("SEPAY_TOKEN_SECONDS", "86400"))
     WORK_SECONDS = float(os.environ.get("SEPAY_WORK_SECONDS", "1"))
@@ -74,6 +75,8 @@ class Sepay:
         self.tokens = {}    # token -> (shop, valid until)
         self.requests = {}  # (shop, tracking code) -> request
         self.invoices = {}  # (shop, reference) -> invoice
+        self.empty = {}     # shop -> until when it has no quota
+        self.starved = set()  # (shop, reference) that has failed for want of quota
         self.numbers = itertools.count(1)
 
     def handle(self, method, path, headers, raw):
@@ -122,7 +125,7 @@ class Sepay:
         if path == "/v1/business-locations":
             return 200, {"success": True, "data": []}
         if path == "/v1/usage":
-            return 200, {"data": {"quota_remaining": "500"}}
+            return 200, {"data": {"quota_remaining": "0" if time.time() < self.empty.get(shop, 0) else "500"}}
         if path.startswith("/v1/invoices/create/check/"):
             request = self.requests.get((shop, path.rsplit("/", 1)[1]))
             if request is None:
@@ -177,6 +180,12 @@ class Sepay:
                 continue
             if request["wish"] in ("0000000002", "0000000003"):
                 request.update(status="Failed", message=self.UNCONFIRMED if request["wish"] == "0000000002" else "Mã số thuế người mua không hợp lệ")
+                continue
+            key = (shop, request["reference_code"])
+            if request["wish"] == "0000000006" and key not in self.starved:
+                self.starved.add(key)
+                self.empty[shop] = time.time() + 10
+                request.update(status="Failed", message="Đã dùng hết hạn mức hóa đơn của gói dịch vụ")
                 continue
             body, items = request["body"], request["items"]
             net = sum(round(i.get("quantity", 1) * i.get("unit_price", 0) - i.get("discount_amount", 0)) for i in items)

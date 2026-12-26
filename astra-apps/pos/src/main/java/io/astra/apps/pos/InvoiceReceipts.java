@@ -44,8 +44,9 @@ class InvoiceReceipts {
     /**
      * @param invoice of this receipt
      * @param buyer   the invoice that names the buyer: the same one, or for a return that of the original
+     * @param destination where the provider said that it will go
      */
-    Receipt of(Document sale, Document invoice, Document buyer, Seller seller) {
+    Receipt of(Document sale, Document invoice, Document buyer, Seller seller, String destination) {
         List<Document.Row> rows = sale.rows("lines");
         Map<String, Document> items = docs.getAll("Item", rows.stream().map(r -> r.getString("item")).distinct().toList());
         Map<String, Document> units = docs.getAll("UoM", items.values().stream().map(i -> i.getString("stock_unit")).distinct().toList());
@@ -63,7 +64,7 @@ class InvoiceReceipts {
                 new Store(store.name(), store.getString("title"), store.getString("address")), sale.getString("register"), buyer(buyer),
                 sale.currencyOf("total").getCurrencyCode(), method(invoice.getString("tax_method")),
                 lines, amount(sale.money("discount")), amount(sale.money("total")), amount(sale.money("tax")),
-                sale.rows("payments").stream().map(p -> new Payment(p.getString("method"), amount(p.money("amount")))).toList(), false);
+                sale.rows("payments").stream().map(p -> new Payment(p.getString("method"), amount(p.money("amount")))).toList(), false, destination);
     }
 
     /** The device's time, unless its clock was found to be wrong. */

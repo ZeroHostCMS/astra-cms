@@ -104,7 +104,7 @@ public class RetailInvoiceSlot implements SlotContract {
     private Receipt sample(Seller seller, String number) {
         return new Receipt(UUID.randomUUID().toString(), number, now(), null, seller, new Store("TRIAL", "Trial", seller.address()), "TRIAL", null,
                 tenant.baseCurrency().getCurrencyCode(), receipts.taxMethod(), List.of(new Line("TRIAL", "Trial", BigDecimal.ONE, null, AMOUNT, 0, AMOUNT, null, 0)),
-                0, AMOUNT, 0, List.of(new Payment(SaleForm.CASH, AMOUNT)), true);
+                0, AMOUNT, 0, List.of(new Payment(SaleForm.CASH, AMOUNT)), true, null);
     }
 
     private static void requireSame(Invoice first, Invoice repeated) {
