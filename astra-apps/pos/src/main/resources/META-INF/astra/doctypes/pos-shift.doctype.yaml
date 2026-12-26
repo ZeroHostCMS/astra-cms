@@ -46,6 +46,8 @@ fields:
   - { name: cash_total,      type: Currency, read-only: true, label: Cash taken less given back }
   - { name: vietqr_total,    type: Currency, read-only: true, label: VietQR received less sent back }
   - { name: stock_open,      type: Int,      read-only: true, label: Receipts whose stock is not complete }   # to be corrected with a StockCount or a StockEntry
+  # Items neither kept in stock nor with a recipe. Nothing is missing, so this does not mark the shift; a receipt that is among the ones above is not here.
+  - { name: without_recipe,  type: Int,      read-only: true, label: Receipts with items that have no recipe }
   - { name: drafts,          type: Int,      read-only: true, label: Receipts never submitted }   # without returns that name no payment: those only show what would be given back
   # Nobody has to have done anything wrong: a till without a connection for long, or one whose clock is not set, does this too.
   - { name: prices_to_check, type: Int,      read-only: true, label: Receipts whose price was not confirmed }   # price_check is not OK; late ones included
@@ -101,6 +103,7 @@ translations:
       cash_total: Tiền mặt thu trừ chi trả
       vietqr_total: VietQR nhận trừ chuyển trả
       stock_open: Số phiếu chưa trừ đủ kho
+      without_recipe: Số phiếu có món không có công thức
       drafts: Số phiếu chưa duyệt
       prices_to_check: Số phiếu chưa xác nhận được giá
       times_to_check: Số phiếu có giờ không khớp

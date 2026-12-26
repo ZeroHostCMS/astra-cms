@@ -367,12 +367,7 @@ class PosShiftCloseTest {
     @TestSecurity(user = AN, roles = "/tenants/close-stock/store-manager")
     void inventoryAccountsFollowTheStock() {
         shop("close-stock");
-        TenantContext.run("close-stock", () -> {
-            store.insert("Company", Map.of("legal_name", "Cafe", "tax_code", "0100000000", "address", "x", "tax_method", "Deduction"), "fixture");
-            store.insert("TaxCategory", Map.of("code", "VAT8", "receipt_label", "VAT 8%", "rate_percent", 8), "fixture");
-            store.insert("TaxCategory", Map.of("code", "NONE", "receipt_label", "No VAT", "treatment", "Exempt"), "fixture");
-            store.update("Item", "WATER", Map.of("sellable", true, "sale_price", 10_000, "tax_category", "VAT8")).orElseThrow();
-        });
+        menu("close-stock");
         String menu = priceBook("close-stock");   // every price is confirmed, so only the stock can mark a shift
         String one = shift("close-stock", "K1", AN);
         String two = shift("close-stock", "K3", AN);
@@ -390,9 +385,94 @@ class PosShiftCloseTest {
         sold("close-stock", by(priceBook("close-stock"), sale("close-stock", two, 4, 20_000, 0, "TEA 1 20000 - 0 0")));
         close("close-stock", one, OPENING + 10_000);
         close("close-stock", two, OPENING + 30_000 - 10_000 + 10_000 + 20_000);
-        figures(shiftNow("close-stock", one), "stock_open 0", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review false");
-        figures(shiftNow("close-stock", two), "stock_open 1", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review true");
+        figures(shiftNow("close-stock", one), "stock_open 0", "without_recipe 0", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review false");
+        figures(shiftNow("close-stock", two), "stock_open 0", "without_recipe 1", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review false");
         assertBooksAgree("close-stock");
+    }
+
+    /** Water at 10,000 with VAT is on the menu, so that a book can confirm prices. */
+    private void menu(String tenant) {
+        TenantContext.run(tenant, () -> {
+            store.insert("Company", Map.of("legal_name", "Cafe", "tax_code", "0100000000", "address", "x", "tax_method", "Deduction"), "fixture");
+            store.insert("TaxCategory", Map.of("code", "VAT8", "receipt_label", "VAT 8%", "rate_percent", 8), "fixture");
+            store.insert("TaxCategory", Map.of("code", "NONE", "receipt_label", "No VAT", "treatment", "Exempt"), "fixture");
+            store.update("Item", "WATER", Map.of("sellable", true, "sale_price", 10_000, "tax_category", "VAT8")).orElseThrow();
+        });
+    }
+
+    /** Something made to order for 20,000 without VAT. */
+    private void drink(String code) {
+        store.insert("Item", Map.of("code", code, "title", code, "group", "G", "stock_unit", "PC", "stocked", false, "sellable", true, "sale_price", 20_000, "tax_category", "NONE"), "fixture");
+    }
+
+    private void recipe(String item, String size, String ingredient, String unit) {
+        store.submit("Recipe", store.insert("Recipe", Map.of("item", item, "size", size, "ingredients", List.of(Map.of("item", ingredient, "quantity", 1, "unit", unit))), "fixture").name()).orElseThrow();
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-norecipe/store-manager")
+    void aShopWithoutRecipesIsNotToldToReviewEveryShift() {
+        shop("close-norecipe");
+        menu("close-norecipe");
+        TenantContext.run("close-norecipe", () -> List.of("TEA", "COFFEE").forEach(this::drink));
+        String book = priceBook("close-norecipe");
+        String shift = shift("close-norecipe", "K1", AN);
+        Document tea = sold("close-norecipe", by(book, sale("close-norecipe", shift, 1, 20_000, 0, "TEA 1 20000 - 0 0")));
+        sold("close-norecipe", by(book, sale("close-norecipe", shift, 2, 50_000, 0, "TEA 1 20000 - 0 0", "COFFEE 1 20000 - 0 0", "WATER 1 10000 8 741 0")));
+        sold("close-norecipe", by(book, water("close-norecipe", shift, 3)));
+        sold("close-norecipe", giveBack("close-norecipe", shift, 4, tea, 20_000, 0, true));
+        close("close-norecipe", shift, OPENING + 60_000);
+        figures(shiftNow("close-norecipe", shift), "without_recipe 3", "stock_open 0", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review false");
+        assertBooksAgree("close-norecipe");
+    }
+
+    /** One shift for each kind of goods that should have left the stock and did not; every price is confirmed. */
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-gaps/store-manager")
+    void goodsThatShouldHaveBeenTakenMarkTheShift() {
+        String t = "close-gaps";
+        shop(t);
+        menu(t);
+        TenantContext.run(t, () -> {
+            List.of("TEA", "OLD", "UNIT", "SIZED", "TOPPED").forEach(this::drink);
+            for (String ingredient : List.of("SYRUP", "CREAM", "JELLY")) {
+                store.insert("Item", Map.of("code", ingredient, "title", ingredient, "group", "G", "stock_unit", "PC", "stocked", true), "fixture");
+            }
+            store.insert("UoM", Map.of("code", "BOX", "title", "Box"), "fixture");
+            store.update("Item", "CREAM", Map.of("units", List.of(Map.of("unit", "BOX", "factor", 10)))).orElseThrow();
+            recipe("OLD", "", "SYRUP", "PC");
+            recipe("UNIT", "", "CREAM", "BOX");
+            recipe("SIZED", "L", "WATER", "PC");
+            recipe("TOPPED", "", "WATER", "PC");
+            store.insert("ModifierGroup", Map.of("code", "TOP", "title", "Topping", "applies_to", List.of(Map.of("item", "TOPPED")), "options", List.of(Map.of("code", "J", "title", "Jelly")),
+                    "effects", List.of(Map.of("option", "J", "item", "JELLY", "quantity", 1, "unit", "PC"))), "fixture");
+            // Changed after they were used
+            store.update("Item", "SYRUP", Map.of("stocked", false)).orElseThrow();
+            store.update("Item", "CREAM", Map.of("units", List.of())).orElseThrow();
+            store.update("Item", "JELLY", Map.of("stocked", false)).orElseThrow();
+        });
+        String book = priceBook(t);
+        int number = 0;
+        for (String kind : List.of("OLD NotStocked", "UNIT UnknownUnit", "SIZED NoRecipeForSize", "TOPPED NoRecipe", "WATER Refused")) {
+            String item = kind.split(" ")[0];
+            String shift = shift(t, "K1", AN);
+            boolean refused = item.equals("WATER");
+            if (refused) TenantContext.run(t, () -> store.update("Warehouse", "W1", Map.of("active", false)).orElseThrow());   // nothing leaves it any more
+            // Goods without a recipe on the same receipt do not hide what is missing
+            Map<String, Object> sale = by(book, refused ? sale(t, shift, ++number, 30_000, 0, "WATER 1 10000 8 741 0", "TEA 1 20000 - 0 0")
+                    : sale(t, shift, ++number, 40_000, 0, item + " 1 20000 - 0 0", "TEA 1 20000 - 0 0"));
+            if (item.equals("TOPPED")) sale.put("lines", List.of(withOption(line("TOPPED 1 20000 - 0 0"), "TOP:J"), line("TEA 1 20000 - 0 0")));
+            sold(t, sale);
+            List<String> reasons = TenantContext.call(t, () -> store.get("PosSaleCost", (String) sale.get("receipt_number"))).orElseThrow().rows("gaps").stream().map(g -> g.getString("reason")).toList();
+            assertTrue(reasons.contains(kind.split(" ")[1]), kind + " in " + reasons);
+            close(t, shift, OPENING + (refused ? 30_000 : 40_000));
+            figures(shiftNow(t, shift), "stock_open 1", "without_recipe 0", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review true");
+        }
+    }
+
+    private static Map<String, Object> withOption(Map<String, Object> line, String options) {
+        line.put("options", options);
+        return line;
     }
 
     @Test
