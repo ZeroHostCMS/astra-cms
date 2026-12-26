@@ -19,9 +19,9 @@ Start with the [project README](../README.md). This page lists everything in `do
 | --- | --- |
 | [What runs today](what-runs-today.md) | Every demo command, and each mechanism with the code that implements it |
 | [Tour](tour.md) | The whole platform in one video and one page, with commands and limits for each chapter |
-| [Point of sale](pos.md) | For a shop owner and whoever installs it: from an empty shop to the first sale, a day at the till, and the limits |
+| [Point of sale](pos.md) | For a shop owner and whoever installs it: from an empty shop to the first sale, a day at the till, the café demo, and the limits |
 | [DocType JSONB benchmark](benchmark-doctype-jsonb-the-right-way.md) | Measured limits of the storage model (Vietnamese) |
-| [Plugin tiers benchmark](benchmark.md) | Cost per tier, layered pricing, hot swap, rollout under traffic (Vietnamese) |
+| [Benchmark of the plugin tiers and the point of sale](benchmark.md) | Cost per tier, layered pricing, hot swap, rollout under traffic; sales per second into one warehouse, loading the price book, closing a shift (Vietnamese) |
 
 ## Build on it
 

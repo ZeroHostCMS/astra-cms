@@ -21,22 +21,55 @@ Trang này dành cho chủ quán và người cài đặt. Trang chỉ nói về
 ## Dùng thử với quán demo
 
 ```bash
-make k3d-up && make demo-seed             # toàn bộ nền tảng và dữ liệu demo, trên Kubernetes ở máy bạn
+make k3d-up                               # toàn bộ nền tảng, trên Kubernetes ở máy bạn
+make demo-seed                            # dữ liệu demo, chỉ chạy một lần
 open http://localhost:8080/pos/           # máy bán hàng
 open http://localhost:8080/desk/          # Desk, nơi thiết lập quán
 ```
 
-`make demo-seed` tạo sẵn một quán cà phê trong tenant `saigon-express`: một quầy, ba món để bán, công thức và hàng trong kho. Mật khẩu của mọi người là `Astra@123`.
+`make demo-seed` tạo sẵn một quán cà phê trong tenant `demo-cafe`: hai cửa hàng, mỗi cửa hàng một quầy, 30 món có cỡ, tùy chọn và công thức, hàng có sẵn trong kho, và phiếu bán của 14 ngày qua. Mật khẩu của mọi người là `Astra@123`.
 
 | Người dùng | Vai trò | Làm gì |
 | --- | --- | --- |
-| `phuc` | quản lý cửa hàng | Đăng nhập máy bán hàng trước và chọn quầy cho máy này |
-| `yen` | thu ngân | Sau đó mở ca và bán hàng |
-| `khoa` | kế toán | Tài khoản kế toán, thuế, tài khoản ngân hàng |
-| `mai` | quản trị viên | Làm được mọi việc ở trên |
-| `aibot` | `release-bot` | Tài khoản của AI agent: chỉ đề xuất, không duyệt được |
+| `vy` | quản lý cửa hàng | Đăng nhập máy bán hàng trước và chọn quầy cho máy này |
+| `bao`, `tam` | thu ngân của cửa hàng CAFE1 (quầy K1) và CAFE2 (quầy K2) | Sau đó mở ca và bán hàng |
+| `nga` | kế toán | Tài khoản kế toán, thuế, tài khoản ngân hàng |
+| `quan` | quản trị viên | Làm được mọi việc ở trên |
+| `cafebot` | `release-bot` | Tài khoản của AI agent: chỉ đề xuất, không duyệt được |
 
-Tài khoản ngân hàng của bản demo là giả. Đừng chuyển tiền vào đó.
+Tài khoản ngân hàng của bản demo là giả. Đừng chuyển tiền vào đó. Tenant `saigon-express` có một quán nhỏ hơn, bán ba món và chưa có phiếu nào: quản lý `phuc`, thu ngân `yen`.
+
+### Xem một ngày ở quầy
+
+```bash
+make demo-pos                             # HEADED=1 để thấy trình duyệt, PAUSE=0 để không phải bấm Enter
+```
+
+Script dùng máy bán hàng thật trong trình duyệt và kiểm tra từng con số trên máy chủ:
+
+1. `vy` gắn trình duyệt với quầy K1, `bao` mở ca.
+2. Bán hai phiếu, một phiếu tiền mặt và một phiếu VietQR.
+3. Ngắt mạng rồi bán thêm hai phiếu. Có mạng lại, máy chủ có mỗi phiếu đúng một lần.
+4. `bao` thử nhận trả một chai nước và bị từ chối. `vy` nhận trả được.
+5. Đếm tiền và đóng ca.
+6. Một khuyến mãi được đề xuất bằng tài khoản `cafebot`, sau khi tính lại trên các phiếu bán có sẵn. Máy chủ từ chối cho tài khoản đó duyệt.
+7. Khuyến mãi được duyệt bằng tài khoản `vy`. Máy bán hàng tính giá đã giảm, và trở về giá cũ khi khuyến mãi bị dừng.
+
+**Script làm tất cả những việc này, bằng tài khoản của những người đó. Không có mô hình AI nào chạy, và không có ai quyết định gì:** đề xuất là một lệnh gọi tool viết sẵn, còn phím Enter chỉ để đi tiếp. Muốn một agent thật đề xuất, hãy xem phần [Khuyến mãi](#khuyến-mãi-agent-đề-xuất-người-duyệt).
+
+Cần có Node 22.7 trở lên và `playwright-core` kèm Chromium; script cho biết cách cài. Script lấy quầy K1 khỏi máy đang gắn với quầy đó, nên đừng chạy khi có người đang bán ở quầy hoặc khi máy đó còn phiếu chưa gửi. Nếu quầy K1 còn ca đang mở, script dừng lại và cho biết là ca nào. Bạn chạy lại bao nhiêu lần cũng được.
+
+Trên **Docker Compose**, hãy chạy `make infra-up && make dev` trong một cửa sổ terminal, rồi `make demo-seed` và `make demo-pos` trong cửa sổ khác. Bản demo đã được chạy trên Compose với máy chủ đã đóng gói, chưa chạy với `make dev`, và đã được chạy trên một cụm k3d mới.
+
+### Những gì không thật trong dữ liệu demo
+
+Phiếu bán của 14 ngày qua là dữ liệu bịa. Máy chủ ghi ca, phiếu, kho và sổ cái của chúng theo **ngày nạp dữ liệu**; chỉ giờ của từng lần bán nằm trong quá khứ. Vì vậy:
+
+- Những gì tính theo ngày kinh doanh, như sổ cái hay việc tính lại khuyến mãi, thấy tất cả các phiếu này vào ngày nạp dữ liệu. Trong ngày đó, tính lại cho "1 ngày" sẽ gồm cả hai tuần. Những ngày sau, số ngày phải đủ để lùi về ngày nạp dữ liệu.
+- Khuyến mãi theo giờ hoặc theo thứ dùng giờ của từng lần bán, nên được tính như thật.
+- Mỗi ca này bị đánh dấu cần xem lại, vì phiếu bán có giờ sớm hơn lúc mở ca. Script duyệt bản xem lại bằng tài khoản `vy` và ghi đúng lý do đó.
+
+`CAFE_DAYS=0 make demo-seed` thì không tạo các phiếu bán này. Bước 6 của `make demo-pos` cần chúng. Muốn làm lại từ đầu, hãy chạy `make demo-reset`, lệnh này xóa mọi tenant demo, rồi chạy `make demo-seed`.
 
 ## Thiết lập quán của bạn
 
@@ -208,14 +241,14 @@ Hàng đóng gói được nhập lại kho, đồ đã pha chế thì không. Q
 
 Ca đã đóng thì không sửa được nữa. Phiếu đến sau đó vẫn được nhận, số phiếu có thêm `-L` ở cuối và được ghi sổ riêng, còn ca được đánh dấu *Cần xem lại*. Quản lý, kế toán hoặc quản trị viên kiểm tra rồi duyệt một **Pos Shift Review** ghi lại điều đã thấy.
 
+Vì vậy có thể có hai phiếu in cùng một số. Hãy so giờ và tổng tiền.
+
 Ca cũng được đánh dấu khi có phiếu chưa được duyệt, khi có hàng đáng lẽ phải trừ kho mà chưa trừ, và trong hai trường hợp sau. Ca và bản xem lại đều cho biết mỗi loại có bao nhiêu phiếu:
 
 - *Số phiếu chưa xác nhận được giá.* Giá khác với bảng giá, máy chủ không kiểm tra được, hoặc máy bán theo thực đơn đã thay đổi trước khi mở ca. Trong danh sách phiếu bán, cột kiểm tra giá cho biết là trường hợp nào.
-- *Số phiếu có giờ không khớp.* Đồng hồ của thiết bị sai quá 10 phút, hoặc phiếu ghi giờ bán trước khi mở ca.
+- *Số phiếu có giờ không khớp.* Đồng hồ của thiết bị sai quá 10 phút, hoặc phiếu ghi giờ bán sớm hơn lúc mở ca quá 10 phút.
 
 Không nhất thiết có ai làm sai: máy mất kết nối lâu hoặc chưa chỉnh đồng hồ cũng gây ra điều này. Một ngày mất kết nối không làm ca bị đánh dấu, kể cả khi thực đơn thay đổi trong ngày. Thực đơn đổi qua đổi lại thì có thể: khi có người sửa thực đơn về lại như trước, ví dụ hết giờ giá buổi tối hoặc món đã hết hàng nên lại bị tắt, phiếu bán theo thực đơn kia mà đến sau đó vẫn bị đánh dấu dù giá đúng. Nếu giá thay đổi theo giờ, hãy dùng khuyến mãi có giờ áp dụng: cách này không làm thực đơn thay đổi. Hãy so các phiếu với thực đơn của ngày hôm đó và hỏi thu ngân.
-
-Vì vậy có thể có hai phiếu in cùng một số. Hãy so giờ và tổng tiền.
 
 ## Khuyến mãi: agent đề xuất, người duyệt
 
@@ -224,7 +257,7 @@ Quản lý cửa hàng nhập và duyệt **Pos Promotion** trong Desk: giảm t
 AI agent có thể soạn sẵn khuyến mãi. Agent dùng **tài khoản riêng** với vai trò `release-bot`. Đừng bao giờ đưa cho agent token của quản lý hay chủ quán, vì với token đó nó duyệt được.
 
 ```bash
-scripts/mcp-claude.sh aibot saigon-express     # kết nối Claude Code làm agent của quán demo
+scripts/mcp-claude.sh cafebot demo-cafe       # kết nối Claude Code làm agent của quán demo
 ```
 
 Kết nối có hiệu lực khoảng một giờ; hết giờ thì chạy lại lệnh. Với quán của bạn, trước tiên hãy đăng nhập Desk một lần bằng tài khoản của agent để đặt mật khẩu. Script lấy mật khẩu đó từ `DEMO_PASSWORD` và cần client `astra-dev-cli`, nên chỉ dùng để thử.
