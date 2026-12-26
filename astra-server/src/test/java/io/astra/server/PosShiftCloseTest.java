@@ -143,6 +143,15 @@ class PosShiftCloseTest {
 
     // --- Receipts ---
 
+    /** Stores the menu as it is now, as a till does that asks for it, and returns its version. */
+    private static String priceBook(String tenant) { return in(tenant).body("{}").post("/api/doc/PosPriceBook").then().statusCode(201).extract().path("name"); }
+
+    /** The sale by a book that the server knows, so that it can confirm the price. */
+    private static Map<String, Object> by(String book, Map<String, Object> sale) {
+        sale.put("price_book", book);
+        return sale;
+    }
+
     /** {@code item quantity price-of-one vat-rate vat discount}; a rate of {@code -} is an item without VAT. */
     private static Map<String, Object> line(String text) {
         String[] p = text.split(" ");
@@ -358,23 +367,31 @@ class PosShiftCloseTest {
     @TestSecurity(user = AN, roles = "/tenants/close-stock/store-manager")
     void inventoryAccountsFollowTheStock() {
         shop("close-stock");
+        TenantContext.run("close-stock", () -> {
+            store.insert("Company", Map.of("legal_name", "Cafe", "tax_code", "0100000000", "address", "x", "tax_method", "Deduction"), "fixture");
+            store.insert("TaxCategory", Map.of("code", "VAT8", "receipt_label", "VAT 8%", "rate_percent", 8), "fixture");
+            store.insert("TaxCategory", Map.of("code", "NONE", "receipt_label", "No VAT", "treatment", "Exempt"), "fixture");
+            store.update("Item", "WATER", Map.of("sellable", true, "sale_price", 10_000, "tax_category", "VAT8")).orElseThrow();
+        });
+        String menu = priceBook("close-stock");   // every price is confirmed, so only the stock can mark a shift
         String one = shift("close-stock", "K1", AN);
         String two = shift("close-stock", "K3", AN);
         // W2 is empty: three bottles leave at no value, on account 156
-        Map<String, Object> early = sale("close-stock", two, 1, 30_000, 0, "WATER 3 10000 8 2222 0");
+        Map<String, Object> early = by(menu, sale("close-stock", two, 1, 30_000, 0, "WATER 3 10000 8 2222 0"));
         Document sold = sold("close-stock", early);
         assertEquals("0 156", TenantContext.call("close-stock", () -> store.get("PosSaleCost", (String) early.get("receipt_number"))).map(c -> plain(c.get("value")) + " " + c.getString("account")).orElseThrow());
         TenantContext.run("close-stock", () -> receive("W2", "WATER", 10, 4500));   // the three that were missing get their value now
         sold("close-stock", giveBack("close-stock", two, 2, sold, 10_000, 0, true));
-        sold("close-stock", water("close-stock", two, 3));
-        sold("close-stock", water("close-stock", one, 1));
+        sold("close-stock", by(menu, water("close-stock", two, 3)));
+        sold("close-stock", by(menu, water("close-stock", one, 1)));
         // An item that is unknown to the stock ledger by now: sold, and nothing taken
-        TenantContext.run("close-stock", () -> store.insert("Item", Map.of("code", "TEA", "title", "TEA", "group", "G", "stock_unit", "PC", "stocked", false), "fixture"));
-        sold("close-stock", sale("close-stock", two, 4, 20_000, 0, "TEA 1 20000 - 0 0"));
+        TenantContext.run("close-stock", () -> store.insert("Item", Map.of("code", "TEA", "title", "TEA", "group", "G", "stock_unit", "PC", "stocked", false,
+                "sellable", true, "sale_price", 20_000, "tax_category", "NONE"), "fixture"));
+        sold("close-stock", by(priceBook("close-stock"), sale("close-stock", two, 4, 20_000, 0, "TEA 1 20000 - 0 0")));
         close("close-stock", one, OPENING + 10_000);
         close("close-stock", two, OPENING + 30_000 - 10_000 + 10_000 + 20_000);
-        figures(shiftNow("close-stock", one), "stock_open 0", "prices_to_check 1", "needs_review true");   // by the price alone: the sale names no price book
-        figures(shiftNow("close-stock", two), "stock_open 1", "needs_review true");
+        figures(shiftNow("close-stock", one), "stock_open 0", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review false");
+        figures(shiftNow("close-stock", two), "stock_open 1", "prices_to_check 0", "times_to_check 0", "drafts 0", "needs_review true");
         assertBooksAgree("close-stock");
     }
 
