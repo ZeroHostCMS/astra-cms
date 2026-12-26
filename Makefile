@@ -63,7 +63,7 @@ demo-tiers:       ## plugin tiers 0/1/2 on k3d (T0 T0b T1a T1b T2a T2b); SCENES=
 demo-traffic:     ## steady demo traffic with the serving pod per line; MODE=orders|ops RATE=4 DURATION=60
 	scripts/demo-traffic.sh $(or $(BASE),http://localhost:8080)
 
-demo-reset:       ## delete the demo tenants from the Docker Compose database
+demo-reset:       ## delete the demo tenants from the k3d cluster or the Docker Compose database
 	scripts/demo-reset.sh
 
 demo-sso:         ## SAML SSO and SCIM provisioning scenes; SCENES="1 5" picks scenes, PAUSE=0 runs straight through
