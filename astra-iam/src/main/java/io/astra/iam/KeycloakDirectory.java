@@ -90,7 +90,8 @@ public class KeycloakDirectory {
     }
 
     public Tenant updateTenant(String id, String name, Boolean publicSignup) {
-        GroupRepresentation g = group(TENANTS_ROOT + "/" + id).orElseThrow(() -> IamException.notFound(Message.of("iam.tenant.not-found", "tenant", id)));
+        requireTenant(id);   // before anything is written: the path of a role leads to a group too
+        GroupRepresentation g = group(TENANTS_ROOT + "/" + id).orElseThrow();
         Tenant current = toTenant(g);
         g.setAttributes(attributes(name == null || name.isBlank() ? current.name() : name,
                 publicSignup == null ? current.publicSignup() : publicSignup));
@@ -130,8 +131,11 @@ public class KeycloakDirectory {
         try {
             realm().users().get(id).resetPassword(cred);
         } catch (WebApplicationException e) {
-            realm().users().get(id).remove(); // do not leave a user without a usable credential
+            removeUnused(id, e);   // do not leave a user without a usable credential
             throw IamException.badRequest(Message.of("iam.password.rejected"));
+        } catch (RuntimeException e) {   // no answer: a second attempt would find the account and give it a role, but no password
+            removeUnused(id, e);
+            throw e;
         }
         return id;
     }
@@ -159,7 +163,7 @@ public class KeycloakDirectory {
             UserResource user = realm().users().get(userId);
             if (user.groups().isEmpty()) user.remove();
         } catch (RuntimeException e) {
-            LOG.errorf(e, "the account %s has no role and could not be removed", userId);
+            LOG.errorf(e, "the account %s was not completed and could not be removed", userId);
             cause.addSuppressed(e);
         }
     }

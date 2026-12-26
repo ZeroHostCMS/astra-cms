@@ -194,7 +194,7 @@ Role changes made by a tenant admin reach the user's token at the next refresh, 
 | `/api/doc/{DocType}` | tenant member | Generated document API, checked against the DocType's `permissions` |
 
 A role added to the platform later gets its group in an older tenant when somebody is first given that role through
-these requests. Until then the tenant's SCIM groups do not show it.
+these requests. Until then the tenant's SCIM groups do not show it, so an identity provider cannot assign it either.
 
 Tenant roles are listed in `astra.iam.tenant-roles` (`application.yml` of `astra-server`): `admin`, `editor`,
 `author`, `reader`, `sales`, `ops`, `care`, `accountant`, `hr`, `dispatcher`, `release-bot`, `cashier` and

@@ -156,7 +156,7 @@ Các bước cần làm. Lần chạy đó đã làm các bước 2 đến 6 the
 1. Tìm [giá trị mặc định sai](#gia-tri-mac-dinh-sai) trong các app riêng của bạn.
 2. Dừng máy chủ cũ.
 3. Sao lưu cơ sở dữ liệu, ví dụ bằng `pg_dump -Fc`.
-4. Thêm client của máy bán hàng, `astra-pos`, vào Keycloak bằng `scripts/keycloak-sync-realm.sh`, [không có `--demo`](pos.vi.md#dành-cho-người-cài-đặt). Với các stack chạy trên máy, `make k3d-up` và `make infra-up` tự làm việc này, kể cả thêm người dùng demo.
+4. Thêm client của máy bán hàng, `astra-pos`, vào Keycloak bằng `scripts/keycloak-sync-realm.sh`, [không có `--demo`](pos.vi.md#dành-cho-người-cài-đặt). Với các stack chạy trên máy, `make k3d-up` và `make infra-up` tự làm việc này, kể cả thêm người dùng demo. Nếu trước đây bạn đã chạy script trên realm có người dùng thật, hãy [xóa người dùng demo](#người-dùng-demo-do-script-realm-để-lại).
 5. Khởi động máy chủ mới. Máy chủ tự chạy migration cho cơ sở dữ liệu.
 6. Với các stack của repository này, chạy `scripts/db-setup.sh compose` hoặc `scripts/db-setup.sh k3d`.
 
@@ -165,7 +165,7 @@ Những gì thay đổi:
 - **Sổ cái.** `V9__ledger_currency.sql` đổi các cột số tiền của sổ cái sang bốn chữ số thập phân và thêm các cột tiền giao dịch. Migration ghi lại cả bảng dưới khóa độc quyền, nên việc hạch toán phải chờ trong lúc nó chạy. Không bút toán nào đổi giá trị. Trên một máy laptop (PostgreSQL 16 trong Docker), một triệu bút toán, 185 MB kể cả index, mất 4,8 giây; hãy đo trên bản sao sổ cái của bạn.
 - **Các tháng của sổ cái.** `V12__ledger_months.sql` chuyển các bút toán trong phân vùng mặc định của sổ cái về đúng tháng của chúng rồi xóa phân vùng đó. Không bút toán nào thay đổi. Nếu một bút toán đã chuyển khác đi ở bất kỳ cột nào, hoặc số bút toán, tổng nợ và tổng có của một tenant không còn như trước, migration được rollback và kernel không khởi động. Migration cũng dừng như vậy, và nêu rõ ngày hoặc bảng, khi một bút toán có ngày không thể tạo tháng hoặc khi một bảng khác đã mang tên của tháng cần tạo. Mỗi tháng được tạo cần vài khóa cùng lúc: 600 tháng trong phân vùng mặc định chạy được với thiết lập mặc định của PostgreSQL, còn 1.500 thì không; nếu có nhiều đến vậy, hãy tăng `max_locks_per_transaction` và khởi động lại PostgreSQL. Migration giữ khóa độc quyền trên toàn bộ sổ cái cho đến khi commit, nên việc hạch toán và báo cáo của mọi tenant phải chờ. Trước đó nó chờ các transaction đang mở đã dùng sổ cái, và lúc ấy mọi người khác đã phải chờ sau nó: đừng chạy khi `pg_dump` hoặc một báo cáo dài đang chạy. Trên một máy laptop đang bận (PostgreSQL 16 trong Docker), 100.000 bút toán trong phân vùng mặc định bên cạnh một triệu bút toán ở các tháng thường mất 1,4 đến 2,9 giây; hãy đo trên bản sao sổ cái của bạn. Sau đó các pod bản cũ vẫn hoạt động, trừ khi một pod nhớ nhầm rằng một tháng đã được tạo: pod đó không ghi được vào tháng ấy cho đến khi được thay. Tháng mà một pod như vậy đang tạo dở trong lúc migration chạy có thể tạm thời chấp nhận `TRUNCATE`; các pod mới tìm những tháng như vậy mỗi phút (`astra.ledger.check-every`) và thêm trigger. Từ phiên bản này, bút toán có ngày sớm hơn mười năm trước hoặc muộn hơn một năm sau bị từ chối với `ledger.date.out-of-range`; các bút toán đã có ngày như vậy vẫn còn và vẫn đảo được.
 - **Bảng mới và thống kê.** `V10__stock_ledger.sql` và `V11__idempotency.sql` chỉ thêm bảng, cho sổ kho và cho khóa của các request gửi lặp lại. `V13__document_statistics.sql` để PostgreSQL chạy analyze trên các bảng chứng từ sau một số lần thay đổi cố định; migration này không đổi chứng từ nào, và khóa của nó không phải chờ ai đang đọc hay ghi.
-- **Vai trò mới của tenant.** Không cần làm gì cho `cashier`, `store-manager` hay vai trò nào khác mà tenant cũ chưa có. Nhóm của vai trò đó trong Keycloak được tạo khi có người đầu tiên được gán vai trò qua `/api/iam/tenants/{tenant}/members`.
+- **Vai trò mới của tenant.** Tenant cũ chưa có nhóm Keycloak cho `cashier`, `store-manager` và các vai trò mới khác. Nhóm của một vai trò được tạo khi có người đầu tiên được gán vai trò đó qua `/api/iam/tenants/{tenant}/members`, nên không cần làm gì nếu thêm người bằng cách này. **Tenant có người dùng do nhà cung cấp danh tính quản lý qua SCIM** cần thêm một bước: SCIM chỉ cho thấy những nhóm đã có, nên trước tiên hãy gán mỗi vai trò mới cho một người qua địa chỉ trên. Sau đó nhà cung cấp danh tính mới gán được vai trò này.
 - **Lọc khoảng trên số tiền.** Kernel thêm cho mỗi trường Currency materialised một cột mới, `m4_<field>`, tính theo phần vạn, và điền dữ liệu ở nền. Trong lúc đó bộ lọc trả kết quả như cũ, chỉ chậm hơn. Cột cũ `m_<field>` vẫn còn và vẫn được ghi, nên bản cũ vẫn đọc đúng số. Một migration sau này có thể bỏ cột đó.
 - **Rollback.** Các pod bản cũ đang chạy vẫn hoạt động, nhưng pod bản cũ khởi động sau migration sẽ dừng với lỗi "applied migration not resolved locally" kèm số của một migration, từ 9 trở đi. Hãy đặt `QUARKUS_FLYWAY_IGNORE_MIGRATION_PATTERNS=*:future` cho bản cũ trước khi nâng cấp, hoặc khi rollback. Bản cũ không biết về tiền tệ, nên nó đọc số tiền của đơn dùng loại tiền thứ hai như thể theo tiền tệ gốc. Với thiết lập đó, 0.1.0 đã khởi động trên một cơ sở dữ liệu đã nâng cấp và nhận đơn mới. Bản đó không biết phần bán hàng tại quầy và kho: những gì đã nhập ở đó vẫn nằm trong cơ sở dữ liệu, nhưng không xem hay sửa được cho đến khi bạn nâng cấp lại. Chỉ phục hồi bản sao lưu khi chính dữ liệu bị sai, vì mọi thứ từ lúc sao lưu trở đi bị mất và các số chứng từ được dùng lại, kể cả những số mà hãng vận chuyển hoặc khách hàng đã có.
 - **Múi giờ mặc định.** Ngày nghiệp vụ của tenant không khai `time_zone` nay theo `ASTRA_DEFAULT_TIME_ZONE`, mặc định là `UTC`. Trước đây cước luôn tính theo giờ Việt Nam ở mọi bản triển khai; `deploy/k8s/base` đặt `Asia/Ho_Chi_Minh` để giữ như vậy. Hãy đặt biến này trong bản triển khai của bạn.
@@ -181,3 +181,33 @@ Những gì thay đổi:
   Trường Check cần `true` hoặc `false` không có dấu ngoặc kép, không dùng `"true"` hay `1`. Trường Int cần số nguyên không có dấu ngoặc kép, `3` chứ không phải `"3"` hay `1.5`. Trường Float cần một số. Lệnh trên tìm các trường viết trên một dòng, như trong repository này; với cách viết khác, hãy tự xem lại. Giá trị mặc định sai trong overlay của tenant không làm máy chủ dừng: trường đó không lấy giá trị mặc định từ overlay, và log ghi lại điều này.
 - **Câu trả lời của API.** Chứng từ có số tiền nay có thêm `currency`, và lỗi có `code`, kèm `params` hoặc `details`. `error` và `errors` vẫn còn.
 - **Plugin.** Các jar `CarrierAdapter` và `EInvoiceProvider` đã biên dịch vẫn chạy, nhưng plugin hóa đơn bỏ qua `InvoiceRequest.currency` phải được build lại trước khi tenant của nó dùng loại tiền thứ hai. Code tạo `PriceLine`, `QuoteLines`, `QuoteRequest`, `DocTypeDefinition` hoặc `Releases.Artifact`, hay cài đặt `PluginContext` hoặc `GeneralLedger`, phải biên dịch lại với SPI mới.
+
+### Người dùng demo do script realm để lại
+
+Trước phiên bản này, `scripts/keycloak-sync-realm.sh` thêm người dùng demo của repository vào mọi realm mà nó chạy trên đó, với mật khẩu ai cũng biết là `Astra@123`. Nếu bạn từng chạy script, hoặc chạy với `--demo`, trên realm có người dùng thật, hãy xóa những người dùng này. Người đầu tiên, `platform`, quản trị mọi tenant.
+
+Hãy chạy lệnh sau trong bản mã nguồn của phiên bản này, với mật khẩu của người dùng `admin` trong Keycloak đặt ở `KC_ADMIN_PASSWORD`. Lệnh không thay đổi gì. Nó liệt kê những người dùng trùng tên với người dùng demo, kèm địa chỉ email và ngày tạo:
+
+```bash
+KC=https://your-keycloak/auth
+TOKEN=$(curl -sf "$KC/realms/master/protocol/openid-connect/token" -d grant_type=password -d client_id=admin-cli \
+  -d username=admin --data-urlencode "password=$KC_ADMIN_PASSWORD" | jq -r .access_token)
+jq -r '.users[] | select(.serviceAccountClientId == null) | .username' deploy/keycloak/realm/astra-realm.json |
+while read -r name; do
+  curl -sf -G -H "Authorization: Bearer $TOKEN" "$KC/admin/realms/astra/users" -d exact=true --data-urlencode "username=$name" |
+    jq -r '.[] | [.username, .email, (.createdTimestamp / 1000 | floor | todate)] | @tsv'
+done
+```
+
+**Hãy xem kỹ trước khi xóa.** Đó là những tên thường gặp như `lan`, `minh` hoặc `demo`, và có thể là tên của một người thật ở chỗ bạn. Script chưa bao giờ sửa một tài khoản đã có từ trước. Người dùng demo có địa chỉ kết thúc bằng `.test` và được tạo vào lúc chạy script. Nếu có người đang làm việc bằng một tài khoản demo, hãy cấp cho họ tài khoản riêng trước.
+
+Sau đó hãy xóa trong realm `astra`, ở trang quản trị Keycloak, theo thứ tự này:
+
+1. Identity provider `acme-corp` và cả realm `acme-corp-idp`. Người dùng ở đó cũng có mật khẩu ai cũng biết, và sẽ có tài khoản mới ở lần đăng nhập sau. Tài khoản đến từ đó có tên `acme-corp.linh` và `acme-corp.bao`; hãy xóa cả hai nếu có.
+2. Những người dùng demo trong danh sách.
+3. Các client `astra-dev-cli`, `scim-acme` và `scim-globex`. Client đầu đổi mật khẩu lấy token, còn secret của hai client kia ai cũng biết.
+4. Các nhóm `acme`, `globex`, `saigon-express`, `hanoi-express`, `angkor-express` và `demo-cafe` trong `tenants`, trừ khi đó là tenant của bạn. Hãy xem thành viên của các nhóm vai trò bên trong trước: ai ở trong đó sẽ mất vai trò.
+
+**Giữ lại client `astra-server`**, vì máy chủ cần nó. Nếu secret vẫn là `astra-server-local-secret`, hãy tạo secret mới, đặt vào `ASTRA_KEYCLOAK_CLIENT_SECRET` rồi khởi động lại máy chủ.
+
+Nếu người ngoài truy cập được Keycloak đó, hãy tìm cả những tài khoản và thành viên mà bạn không biết: `platform` có thể đã tạo ra chúng.
