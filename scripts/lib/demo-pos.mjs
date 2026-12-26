@@ -13,7 +13,9 @@ const { chromium } = createRequire(path.join(process.env.PLAYWRIGHT_DIR, 'here.j
 const BASE = process.argv[2].replace(/\/$/, '');
 const TENANT = 'demo-cafe';
 const REGISTER = 'K1';
-const [CASHIER, MANAGER, AGENT] = ['bao', 'vy', 'cafebot'];
+const [CASHIER, MANAGER, ACCOUNTANT, AGENT] = ['bao', 'vy', 'nga', 'cafebot'];
+const COMPANY = { taxCode: '0000000009', name: 'Công ty Khách Demo (không có thật)', address: '2 Đường Demo, TP. Hồ Chí Minh' };
+const SANDBOX = 'http://partner-sandbox:8090';   // the stand-in for the invoice service, inside the k3d cluster
 const OPENING_CASH = 500_000;
 const LARGE_LATTE = 55_000;
 const TEA = { item: 'TRADAO', size: 'M', price: 45_000, percent: 20 };
@@ -39,6 +41,36 @@ async function title(what) {
 const salesOf = (shift) => api(MANAGER, 'GET', `/api/doc/PosSale?shift=${shift}&docstatus=1&limit=200`);
 const openShifts = () => api(MANAGER, 'GET', `/api/doc/PosShift?open_register=${REGISTER}&limit=1`);
 const promotion = (name) => api(MANAGER, 'GET', `/api/doc/PosPromotion/${name}`);
+
+const invoiceOf = async (receipt) => (await api(ACCOUNTANT, 'GET', `/api/doc/PosInvoice/${receipt}`)).data;
+
+/**
+ * Whether receipts get invoices here. The demo sells under an invented name, so it does not start where that could reach
+ * anything but the stand-in.
+ */
+async function invoiceProvider() {
+  const releases = (await api(ACCOUNTANT, 'GET', '/api/doc/AppRelease?slot=einvoice.retail&docstatus=1&limit=100')).filter((r) => ['Live', 'Canary'].includes(r.data.stage));
+  for (const { name } of releases) {
+    const { data } = await api(ACCOUNTANT, 'GET', `/api/doc/AppRelease/${name}`);
+    const reach = data.self_test?.match(/network \[([^\]]*)\]/)?.[1].split(', ') ?? [];
+    if (!reach.length || reach.some((origin) => origin !== SANDBOX)) throw new Error(`The invoice plugin of ${TENANT} (${name}) may reach ${reach.join(', ') || 'an unknown address'} and not only the stand-in ${SANDBOX}. The demo would send it invented sales, so nothing was done`);
+  }
+  return releases.length > 0;
+}
+
+/** The invoice of a receipt, once it is issued. A few seconds as a rule; the job may have others to do first. */
+async function issued(receipt) {
+  for (let i = 0; i < 120; i++) {
+    const invoice = await invoiceOf(receipt);
+    if (invoice.status === 'Issued (test)') {
+      assert.deepEqual([invoice.environment, invoice.to_check ?? false, !!invoice.number], ['Test', false, true]);
+      return invoice;
+    }
+    assert.ok(['Pending', 'Issuing'].includes(invoice.status), `the invoice of ${receipt} is ${invoice.status}: ${invoice.reason}`);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  throw new Error(`the invoice of ${receipt} was not issued within two minutes: ${JSON.stringify(await invoiceOf(receipt))}`);
+}
 
 /** The answer to a request that has to be refused. */
 async function refused(user, method, url, body) {
@@ -141,16 +173,30 @@ async function demo(page, context, left) {
   assert.equal((await salesOf(shift)).length, 4);
   ok('connected again: the server has 4 receipts, each one once');
 
-  // Tax invoices (PosInvoice) for these sales belong here, between the sale and the return.
+  await title('A company buys and wants an electronic invoice');
+  const order = await sell(page, { pieces: 3, total: 3 * WATER, buyer: COMPANY });
+  await sentAll(page);
+  const sold = await checkSale(shift, order);
+  ok(`${order.number}: 3 bottles for ${vnd(order.total)}; the cashier entered ${COMPANY.name}, tax code ${COMPANY.taxCode}`);
+  let invoice;
+  if (invoices) {
+    console.log('  The invoice service is a stand-in (partner-sandbox) and not SePay. The invoice is a test and counts for nothing.');
+    invoice = await issued(order.id);
+    assert.deepEqual([invoice.kind, invoice.buyer_name, invoice.buyer_tax_code], ['Sale', COMPANY.name, COMPANY.taxCode]);
+    ok(`test invoice ${invoice.series} number ${invoice.number}, made in the background after the sale`);
+  } else {
+    console.log('  Left out: the invoice. No plugin for invoices is released here; the seed releases one on the k3d cluster, which has a stand-in for the service.');
+    assert.equal((await invoiceOf(order.id)).receipt, order.id);
+    ok('the receipt has its PosInvoice, which waits for a provider');
+  }
 
-  await title('A customer brings a bottle back');
-  const bottle = await checkSale(shift, offline[0]);
-  const own = await refused(CASHIER, 'POST', '/api/doc/PosSale', { kind: 'Return', original: offline[0].id, shift, receipt_id: uuidV7(Date.now(), (bytes) => crypto.getRandomValues(bytes)), receipt_number: offline[0].number.replace(/\d+$/, '9999'),
-    device_time: new Date().toISOString(), lines: [{ item: bottle.lines[0].item, original_line: bottle.lines[0].row_id, quantity: 1 }], payments: [] });
+  await title('The company brings a bottle back');
+  const own = await refused(CASHIER, 'POST', '/api/doc/PosSale', { kind: 'Return', original: order.id, shift, receipt_id: uuidV7(Date.now(), (bytes) => crypto.getRandomValues(bytes)), receipt_number: order.number.replace(/\d+$/, '9999'),
+    device_time: new Date().toISOString(), lines: [{ item: sold.lines[0].item, original_line: sold.lines[0].row_id, quantity: 1 }], payments: [] });
   assert.deepEqual(own, { status: 403, code: 'pos.return.not-allowed' });
   ok(`${CASHIER} may not take goods back (403 ${own.code})`);
   await change(page, MANAGER);
-  await page.goto(`${BASE}/pos/#/receipt/${offline[0].id}`);
+  await page.goto(`${BASE}/pos/#/receipt/${order.id}`);
   await tap(page, 'take-back');
   await page.waitForSelector('.return-lines');
   await page.waitForTimeout(LOOK);
@@ -161,14 +207,21 @@ async function demo(page, context, left) {
   await page.locator('dialog[open] .dialog-footer .btn.primary, dialog[open] .dialog-footer .btn.danger').last().click();
   await page.waitForFunction(() => document.querySelector('.done-title'));
   const [back, ...more] = (await salesOf(shift)).filter((s) => s.data.kind === 'Return');
-  assert.deepEqual([more.length, back.data.original, Number(back.data.total)], [0, offline[0].id, WATER]);
-  ok(`${MANAGER} gave ${vnd(WATER)} back for ${offline[0].number}`);
+  assert.deepEqual([more.length, back.data.original, Number(back.data.total)], [0, order.id, WATER]);
+  ok(`${MANAGER} gave ${vnd(WATER)} back for ${order.number}`);
+  if (invoices) {
+    const correction = await issued(back.name);
+    assert.deepEqual([correction.kind, correction.original, correction.series], ['Return', order.id, invoice.series]);
+    assert.notEqual(correction.number, invoice.number, 'the return has the invoice of the sale');
+    assert.equal((await issued(order.id)).number, invoice.number, 'the invoice of the sale changed');
+    ok(`the return has a test invoice of its own, number ${correction.number}, which corrects number ${invoice.number}`);
+  }
 
   await title('Counting the drawer and closing the shift');
-  const cash = LARGE_LATTE + WATER + LARGE_LATTE - WATER;
+  const cash = 2 * LARGE_LATTE + (1 + 3 - 1) * WATER;
   const closed = await closeShift(page, shift, cash);
-  assert.deepEqual(['sales_count', 'sales_total', 'returns_total', 'vietqr_total'].map((f) => Number(closed[f])), [4, 2 * LARGE_LATTE + 3 * WATER, WATER, 2 * WATER]);
-  ok(`4 sales for ${vnd(Number(closed.sales_total))}, ${vnd(WATER)} given back, ${vnd(OPENING_CASH + cash)} in the drawer, difference 0`);
+  assert.deepEqual(['sales_count', 'sales_total', 'returns_total', 'vietqr_total'].map((f) => Number(closed[f])), [5, 2 * LARGE_LATTE + 6 * WATER, WATER, 2 * WATER]);
+  ok(`5 sales for ${vnd(Number(closed.sales_total))}, ${vnd(WATER)} given back, ${vnd(OPENING_CASH + cash)} in the drawer, difference 0`);
 
   await title('A promotion is proposed with the account of an AI agent');
   console.log(`  The proposal is a fixed tool call with the token of ${AGENT}; no model runs in this demo.`);
@@ -215,10 +268,11 @@ async function demo(page, context, left) {
   ok(`${CASHIER} closed shift ${second}`);
 }
 
+const invoices = await invoiceProvider();
 const [open] = await openShifts();
 if (open) throw new Error(`Register ${REGISTER} still has the open shift ${open.name}, perhaps from a demo that was stopped. Close it first: ${BASE}/pos/ as ${MANAGER}, or count and submit the PosShift in ${BASE}/desk/`);
 const { data: { device: held } } = await api(MANAGER, 'GET', `/api/doc/PosRegister/${REGISTER}`);
-console.log(`This script does what the people of the café would do, with their accounts: ${CASHIER} (cashier), ${MANAGER} (store manager) and ${AGENT} (AI agent).`);
+console.log(`This script does what the people of the café would do, with their accounts: ${CASHIER} (cashier), ${MANAGER} (store manager) and ${AGENT} (AI agent). ${ACCOUNTANT} (accountant) only reads the invoices.`);
 if (held) console.log(`Register ${REGISTER} is bound to a device, which loses it now. Receipts that still wait on that device are not looked for. Ctrl+C stops here.`);
 if (held) await wait(`Enter: take ${REGISTER} from its device`);
 await bind(null);

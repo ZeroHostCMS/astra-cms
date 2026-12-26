@@ -95,6 +95,15 @@ export function tillAt({ base: BASE, issuer: ISSUER, tenant: TENANT }) {
     return page.locator('.transfer-text dd').last().innerText();
   }
 
+  /** Who the invoice is for: any of taxCode, name, address and email. */
+  async function enterBuyer(page, buyer) {
+    await tap(page, 'buyer');
+    for (const [field, value] of Object.entries(buyer)) await page.fill(`#buyer-${field}`, value);
+    await page.waitForTimeout(LOOK);
+    await page.locator('dialog[open] .dialog-footer .btn.primary').click();
+    await page.waitForFunction((name) => document.querySelector('[data-focus="buyer"]')?.textContent.includes(name), buyer.name ?? buyer.taxCode);
+  }
+
   async function finish(page) {
     await tap(page, 'finish');
     await page.waitForFunction(() => location.hash.startsWith('#/receipt/'));
@@ -105,9 +114,10 @@ export function tillAt({ base: BASE, issuer: ISSUER, tenant: TENANT }) {
     return { id, number };
   }
 
-  async function sell(page, { item = 'NUOC', size, pieces = 1, total = WATER, method = 'Cash' } = {}) {
+  async function sell(page, { item = 'NUOC', size, pieces = 1, total = WATER, method = 'Cash', buyer } = {}) {
     for (let i = 0; i < pieces; i++) await put(page, item, size);
     const text = await pay(page, total, method);
+    if (buyer) await enterBuyer(page, buyer);
     const receipt = await finish(page);
     if (text) assert.equal(text, receipt.number, 'the transfer names the receipt');
     return { ...receipt, total, method };

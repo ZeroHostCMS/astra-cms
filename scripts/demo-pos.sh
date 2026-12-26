@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# The café demo: open a shift, sell, sell without a connection, take goods back, close; then a promotion is
-# proposed with the account of an AI agent, approved with that of a person, applied by the till, and stopped. The script does
-# all of it; no model runs. scripts/lib/demo-pos.mjs says what is checked.
+# The café demo: open a shift, sell, sell without a connection, sell to a company that wants an electronic invoice, take a
+# part of that back, close; then a promotion is proposed with the account of an AI agent, approved with that of a person,
+# applied by the till, and stopped. The script does all of it; no model runs. scripts/lib/demo-pos.mjs says what is checked.
+#
+# The invoices need the k3d cluster, which has a stand-in for the invoice service; without it that part is left out. They are
+# tests, and the demo does not start when the approved invoice plugin may reach anything but the stand-in.
 #
 #   scripts/demo-pos.sh [BASE]            (default: http://localhost:8080)
 #

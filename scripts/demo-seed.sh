@@ -11,6 +11,7 @@ set -euo pipefail
 BASE="${1:-http://localhost:8080}"
 cd "$(dirname "$0")/.."
 source scripts/lib/demo-common.sh
+source scripts/lib/k3d-context.sh
 SEEDER=demo   # admin of both demo tenants in the Keycloak realm; documents are owned by this user
 login "$SEEDER"   # cached here so the $(…) subshells below reuse the token
 
@@ -271,6 +272,35 @@ pos_cafe() {
 # reduction covers. No device is bound to a register: the manager does that on the till.
 # CAFE_DAYS says for how many past days sales are made as well; 0 makes none.
 CAFE_DAYS="${CAFE_DAYS:-14}"
+# Whether $BASE is the k3d cluster and has what the café needs to try electronic invoices: the partner sandbox, which imitates
+# the invoice service, and the café's access to it. Both come from scripts/k3d-up.sh.
+invoice_sandbox() (
+  require_stack "$BASE" && kube -n astra --request-timeout=10s get deployment partner-sandbox \
+    && kube -n astra --request-timeout=10s get secret astra-partners -o json \
+      | jq -e '.data["demo-cafe.retail-einvoice-sepay.environment"] // "" | @base64d == "sandbox"'
+) >/dev/null 2>&1
+
+# Releases the invoice plugin in its variant for the partner sandbox, which knows no address of the real service. The jar
+# runs for the first time when it is approved, so what the server has read in it is looked at before that.
+cafe_invoices() {
+  local T=demo-cafe jar=astra-apps/express-integrations/plugins/retail-einvoice-sepay-1.0.0-sandbox.jar draft name reach
+  if ! invoice_sandbox; then
+    echo "  no electronic invoices: they need the partner sandbox of the k3d cluster (make k3d-up). Every receipt waits without a provider"
+    return 0
+  fi
+  scripts/build-plugins.sh >/dev/null
+  draft=$(AS=quan call $T POST /api/doc/AppRelease "{\"slot\":\"einvoice.retail\",\"tier\":\"isolated-jvm\",\"notes\":\"For the partner sandbox only: test invoices\",\"artifact\":\"$(base64 < "$jar" | tr -d '\n')\"}")
+  name=$(jq -r .name <<<"$draft")
+  reach=$(jq -r '.data.self_test | capture("network \\[(?<all>[^]]*)\\]").all | split(", ") | unique | join(" ")' <<<"$draft")
+  if [[ $reach != http://partner-sandbox:8090 ]]; then
+    echo "FAILED ${name} may reach '${reach}' and not only the partner sandbox. It was not approved" >&2; exit 1
+  fi
+  AS=quan call $T POST "/api/doc/AppRelease/${name}/submit" >/dev/null
+  INVOICES=1
+  echo "  electronic invoices: $(jq -r '.data.app_id + " " + .data.version' <<<"$draft") released as ${name}, saved and approved with the account of quan."
+  echo "  It reaches only ${reach}, a stand-in for the service of SePay, so all invoices are tests"
+}
+
 seed_cafe() {
   local T=demo-cafe a num name type opened user doctype submit data
   echo "Tenant ${T} (admin quan)"
@@ -289,12 +319,13 @@ seed_cafe() {
   done < <(jq -r '[.as, .doctype, (if .submit then "?submit=true" else "" end), (.data | tojson)] | join("\u001f")' docs/demo-data/cafe/setup.jsonl)
   echo "  stores CAFE1 (register K1, cashier bao) and CAFE2 (register K2, cashier tam), store manager vy, accountant nga, AI agent cafebot"
   echo "  $(grep -c '"sellable"' docs/demo-data/cafe/setup.jsonl) menu items with sizes, options and recipes, opening stock of $opened, and a FAKE bank account for VietQR"
-  # The invoices of the sales get their settings here, before anything is sold.
+  cafe_invoices   # before anything is sold
   (( CAFE_DAYS > 0 )) || return 0
   command -v node >/dev/null || { echo "Node 22.7 or newer is required for the sales of the café; CAFE_DAYS=0 seeds it without any" >&2; exit 1; }
   echo "  sales of the last $CAFE_DAYS days: the server dates their shifts, receipts, stock and ledger today, and only the time of each sale lies in the past."
   echo "  It therefore marks every one of these shifts to be looked at, and this script reviews them with the account of vy and says that reason"
   node scripts/lib/demo-cafe-history.mjs "$BASE" "$ISSUER" $T "$CAFE_DAYS"
+  if [[ -n ${INVOICES:-} ]]; then echo "  Their receipts get test invoices in the background, dated today as well. That can go on after this script has ended"; fi
 }
 
 # STMS (vehicle routing): one fictional hub per tenant, three vehicles, twenty stops for STMS_DATE (default: today in

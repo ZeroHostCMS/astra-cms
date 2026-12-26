@@ -88,6 +88,9 @@ runs "the usual cluster" scripts/k3d-up.sh
 only k3d-astra; has 'k3d image import astra/server:dev astra/keycloak:dev astra/cdc:dev -c astra'; has 'image: astra/server:dev'
 has 'docker build -q -t astra/keycloak:dev deploy/keycloak'; has 'sync http://localhost:8080 realm=deploy/keycloak/realm/astra-realm.json context=k3d-astra'
 ok "without variables: the cluster astra, its images, port and realm"
+has 'apply --server-side --field-manager=astra-demo -f -'; has 'rollout restart deployment/partner-sandbox'
+if grep -q 'astra-partners.*production' "$CALLS"; then fail "the café got an access to a real invoice service"; fi
+ok "the café's access to the imitated invoice service is added to what the Secret has, and the imitation starts anew"
 fresh k3d-astra astra 8080
 runs "a phone in the same network" ASTRA_PUBLIC_URL=http://192.168.1.20:8080 scripts/k3d-up.sh
 only k3d-astra; has 'sync http://192.168.1.20:8080'; ok "the usual cluster at the address for a phone, as ever"
