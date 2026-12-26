@@ -16,17 +16,43 @@ make demo-iam        # sign-in, tenant roles, permissions, member provisioning, 
 make k3d-down
 
 # Astra Express: the courier demo from docs/use-case-01.md (full feature set on Option B; scripts need Bash 5)
-make demo-seed       # two tenants of orders, waybills, tickets, ledger and overlays, through the REST API
+make demo-seed       # tenants with orders, waybills, tickets, ledger and overlays, and a café, through the REST API
 open http://localhost:8080/desk/                  # metadata-driven Desk UI (+ /desk/compare.html)
 make demo-express    # 15 scenes; SCENES="4 5" PAUSE=0 to pick and skip pauses
 make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM
 make demo-tiers      # plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
+make demo-pos        # a day at the till of the café in a browser (pos.vi.md); HEADED=1, PAUSE=0
 scripts/mcp-claude.sh tuan saigon-express          # register Astra's MCP server with Claude Code
 
-# Benchmark plugin tiers (docs/benchmark.md)
+# Benchmark (docs/benchmark.md)
 scripts/bench/plugin-tiers/run-jvm.sh              # trong JVM: chi phí từng tier, các tầng giá, hot-swap, rò bộ nhớ (không cần Docker)
 scripts/bench/plugin-tiers/run-cluster.sh          # trên k3d: đơn/giây qua định giá xếp tầng, rollout dưới tải
+scripts/bench/pos/run.sh                           # điểm bán hàng: phiếu/giây vào một kho, bảng giá, đóng ca
 ```
+
+## Các script của stack ở máy bạn
+
+**Làm lại từ đầu.** `make demo-reset` xóa mọi dữ liệu của các tenant demo (`saigon-express`, `hanoi-express`, `angkor-express`, `demo-cafe`) và mọi thứ trong Redis, ở cụm k3d hoặc Docker Compose. Script cho biết sẽ xóa ở đâu, và khi chạy trên terminal thì chỉ xóa sau khi bạn gõ `yes`. `YES=1 make demo-reset` thì không hỏi. Khi không có terminal, ví dụ trong CI, script cũng không hỏi.
+
+**Nhầm cụm.** `make k3d-up` dừng lại khi `kubectl` đang trỏ tới một cụm khác với cụm được chọn. Chuyển về bằng `kubectl config use-context k3d-astra`. Script cũng dừng khi `ASTRA_PUBLIC_URL` là địa chỉ `http://` có cổng khác với cổng của cụm, vì địa chỉ đó dẫn tới một stack khác; địa chỉ `https://` không được kiểm tra. Lệnh reset, lệnh đồng bộ Keycloak và demo các tầng plugin cũng dừng khi gặp cụm khác.
+
+**Stack thứ hai chạy cạnh stack thường dùng** cần có tên riêng:
+
+```bash
+export ASTRA_K3D_CLUSTER=astra-two            # tên cụm (thường là astra)
+export ASTRA_K3D_PORT=18080                   # cổng của cụm trên máy này (thường là 8080)
+export ASTRA_IMAGE_TAG=two                    # tag của các image; không dùng dev, đó là tag của cụm thường dùng
+export ASTRA_KUBECONFIG=$HOME/astra-two.yaml  # đường dẫn đầy đủ tới một file mới; kubeconfig của bạn không bị sửa
+make k3d-up
+
+export KUBECONFIG=$ASTRA_KUBECONFIG           # cho các script khác
+make demo-seed BASE=http://localhost:18080    # demo nào cũng cần BASE
+make demo-reset && make k3d-down              # với cùng các biến này, nếu không sẽ là cụm thường dùng
+```
+
+Demo quán cà phê và các demo khác đã chạy trên một cụm mới nằm cạnh cụm thường dùng. Phần kiểm tra để không nhầm cụm được sửa sau đó. Phần này được test bằng `scripts/k3d-context-test.sh`, dùng bản giả của `k3d`, `kubectl` và Docker; phiên bản cuối của nó chưa chạy trên cụm thật.
+
+## Các cơ chế
 
 Những gì demo kiểm chứng, tất cả từ code thật trong repository này:
 

@@ -21,22 +21,55 @@ This page is for a shop owner, and for whoever installs the till. It describes w
 ## Try it with the demo shop
 
 ```bash
-make k3d-up && make demo-seed             # the whole platform and the demo data, on local Kubernetes
+make k3d-up                               # the whole platform on local Kubernetes
+make demo-seed                            # the demo data, once
 open http://localhost:8080/pos/           # the till
 open http://localhost:8080/desk/          # Desk, where the shop is set up
 ```
 
-`make demo-seed` fills the tenant `saigon-express` with a café: one register, three things to sell, recipes and stock. Everybody's password is `Astra@123`.
+`make demo-seed` fills the tenant `demo-cafe` with a café: two stores with one register each, 30 things to sell with sizes, options and recipes, opening stock, and sales of the last 14 days. Everybody's password is `Astra@123`.
 
 | User | Role | Does |
 | --- | --- | --- |
-| `phuc` | store manager | Sign in at the till first and choose the register for this device |
-| `yen` | cashier | Then open a shift and sell |
-| `khoa` | accountant | Accounts, taxes, the bank account |
-| `mai` | admin | Everything above |
-| `aibot` | `release-bot` | The account of an AI agent: it proposes and cannot approve |
+| `vy` | store manager | Sign in at the till first and choose the register for this device |
+| `bao`, `tam` | cashiers of the stores CAFE1 (register K1) and CAFE2 (K2) | Then open a shift and sell |
+| `nga` | accountant | Accounts, taxes, the bank account |
+| `quan` | admin | Everything above |
+| `cafebot` | `release-bot` | The account of an AI agent: it proposes and cannot approve |
 
-The bank account of the demo is fake. Do not send money to it.
+The bank account of the demo is fake. Do not send money to it. The tenant `saigon-express` has a smaller café with three things to sell and no sales yet: store manager `phuc`, cashier `yen`.
+
+### Watch a day at the till
+
+```bash
+make demo-pos                             # HEADED=1 shows the browser, PAUSE=0 does not wait for Enter
+```
+
+The script uses the real till in a browser and checks every figure on the server:
+
+1. `vy` gives the browser register K1, and `bao` opens a shift.
+2. Two sales, one in cash and one by VietQR.
+3. The connection is cut, and two more sales are made. When it is back, the server has each of them once.
+4. `bao` tries to take a bottle back and is refused. `vy` takes it back.
+5. The cash is counted and the shift is closed.
+6. A promotion is proposed with the account of `cafebot`, after a backtest on the seeded sales. The server refuses the approval with that account.
+7. It is approved with the account of `vy`. The till charges less, and the full price again once the promotion is stopped.
+
+**The script does all of this, with the accounts of these people. No AI model runs, and no person decides anything:** the proposal is a fixed call of the tool, and Enter only continues. To let a real agent propose, see [Promotions](#promotions-an-agent-proposes-a-person-approves).
+
+It needs Node 22.7 or newer and `playwright-core` with a Chromium; the script says how to get them. It takes register K1 from any device that has it, so do not run it while somebody sells there or while that device still has receipts to send. If register K1 still has an open shift, it stops and says which. You can run it again as often as you like.
+
+On **Docker Compose**, run `make infra-up && make dev` in one terminal, and `make demo-seed` and `make demo-pos` in another. The demo was run on Compose with the packaged server, not with `make dev`, and on a new k3d cluster.
+
+### What is not real in the demo data
+
+The sales of the last 14 days are made up. The server dates their shifts, receipts, stock and ledger entries with **the day of the seed**; only the time of each sale lies in the past. Therefore:
+
+- Whatever counts by business day, such as the ledger or a backtest, finds all of these sales on the day of the seed. On that day, a backtest over "1 day" sees the whole two weeks. Later, the days have to reach back to the day of the seed.
+- An offer for certain hours or weekdays goes by the time of each sale, so it is calculated as in real life.
+- Each of these shifts is marked for review, because its sales are older than the shift. The script reviews them with the account of `vy` and gives that reason.
+
+`CAFE_DAYS=0 make demo-seed` leaves these sales out. Step 6 of `make demo-pos` needs them. To start over, use `make demo-reset`, which deletes all demo tenants, and then `make demo-seed`.
 
 ## Set up your own shop
 
@@ -208,14 +241,14 @@ Packed goods go back into stock, drinks that were made do not. The manager can c
 
 A closed shift is final. A receipt that arrives later is accepted, gets `-L` behind its number and is posted on its own, and the shift is marked *To be reviewed*. A manager, an accountant or an admin looks into it and submits a **Pos Shift Review** with what they found.
 
+Two receipts can have the same number on paper because of this. Compare the time and the total.
+
 The shift is marked as well when receipts were never submitted, when goods should have been taken from stock and were not, and in these two cases. The shift and its review say how many receipts there are of each:
 
 - *Receipts whose price was not confirmed.* The price differs from the price book, the server could not check it, or the till sold by a menu that had changed before the shift was opened. In the list of sales, *Price check* tells which.
-- *Receipts whose time does not fit.* The clock of the device was wrong by more than 10 minutes, or the receipt says it was made before the shift.
+- *Receipts whose time does not fit.* The clock of the device was wrong by more than 10 minutes, or the receipt says it was made more than 10 minutes before the shift was opened.
 
 Nobody has to have done anything wrong: a till that was without a connection for long, or whose clock is not set, does this too. A day without a connection does not mark the shift, even when the menu changes during it. A menu that goes to and fro can: when it is changed back by hand to what it was before, such as evening prices that end or an item that is sold out and switched off again, a receipt made by the other menu that arrives after that is marked, although its price was right. For prices that change with the hour, use a promotion with hours: it does not change the menu. Compare the receipts with the menu of that day and ask the cashier.
-
-Two receipts can have the same number on paper because of this. Compare the time and the total.
 
 ## Promotions: an agent proposes, a person approves
 
@@ -224,7 +257,7 @@ A store manager can enter a **Pos Promotion** in Desk and submit it: a percentag
 An AI agent can prepare one. It gets **its own account** with the role `release-bot`. Never give it the token of a manager or the owner, because with that token it could approve.
 
 ```bash
-scripts/mcp-claude.sh aibot saigon-express     # connect Claude Code as the agent of the demo shop
+scripts/mcp-claude.sh cafebot demo-cafe       # connect Claude Code as the agent of the demo shop
 ```
 
 The connection lasts about an hour; run the command again to renew it. In your own shop, first sign in to Desk once with the agent's account and choose its password. The script takes that password from `DEMO_PASSWORD`, and it needs the client `astra-dev-cli`, so it is a tool for trying this out.

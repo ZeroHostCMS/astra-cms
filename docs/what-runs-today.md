@@ -16,17 +16,43 @@ make demo-iam        # sign-in, tenant roles, permissions, member provisioning, 
 make k3d-down
 
 # Astra Express: the courier demo from docs/use-case-01.md (full feature set on Option B; scripts need Bash 5)
-make demo-seed       # two tenants of orders, waybills, tickets, ledger and overlays, through the REST API
+make demo-seed       # tenants with orders, waybills, tickets, ledger and overlays, and a café, through the REST API
 open http://localhost:8080/desk/                  # metadata-driven Desk UI (+ /desk/compare.html)
 make demo-express    # 15 scenes; SCENES="4 5" PAUSE=0 to pick and skip pauses
 make demo-hrm && make demo-stms && make demo-sso   # HR and payroll, vehicle routing, SAML SSO + SCIM
 make demo-tiers      # plugin tiers 0/1/2, canary by pod, rollback, rules as data; PAUSE=0 runs straight through
+make demo-pos        # a day at the till of the café in a browser (pos.md); HEADED=1, PAUSE=0
 scripts/mcp-claude.sh tuan saigon-express          # register Astra's MCP server with Claude Code
 
-# Benchmarks of the plugin tiers (docs/benchmark.md)
+# Benchmarks (docs/benchmark.md)
 scripts/bench/plugin-tiers/run-jvm.sh              # in-process: cost per tier, pricing layers, hot swap, leaks (no Docker)
 scripts/bench/plugin-tiers/run-cluster.sh          # on k3d: orders/s through layered pricing, rollouts under traffic
+scripts/bench/pos/run.sh                           # point of sale: sales/s into one warehouse, price book, closing a shift
 ```
+
+## The scripts of the local stacks
+
+**Starting over.** `make demo-reset` deletes all data of the demo tenants (`saigon-express`, `hanoi-express`, `angkor-express`, `demo-cafe`) and everything in Redis, in the k3d cluster or in Docker Compose. It names the place, and on a terminal it deletes only after you type `yes`. `YES=1 make demo-reset` does not ask. Without a terminal, such as in CI, it does not ask either.
+
+**The wrong cluster.** `make k3d-up` stops when `kubectl` talks to another cluster than the one it is meant for. Go back with `kubectl config use-context k3d-astra`. It also stops when `ASTRA_PUBLIC_URL` is a plain `http://` address with another port than the cluster, because that leads to another stack; an `https://` address is not checked. The reset, the Keycloak sync and the plugin tiers demo stop at another cluster as well.
+
+**A second stack next to the usual one** needs names of its own:
+
+```bash
+export ASTRA_K3D_CLUSTER=astra-two            # name of the cluster (usually astra)
+export ASTRA_K3D_PORT=18080                   # its port on this machine (usually 8080)
+export ASTRA_IMAGE_TAG=two                    # tag of its images; not dev, which is the usual cluster's
+export ASTRA_KUBECONFIG=$HOME/astra-two.yaml  # full path of a new file; your own kubeconfig is not touched
+make k3d-up
+
+export KUBECONFIG=$ASTRA_KUBECONFIG           # for the other scripts
+make demo-seed BASE=http://localhost:18080    # and BASE for every demo
+make demo-reset && make k3d-down              # with the same variables, or they mean the usual cluster
+```
+
+The café demo and the other demos ran on a new cluster next to the usual one. The checks that tell the clusters apart were changed after that. They are tested by `scripts/k3d-context-test.sh`, which uses stand-ins for `k3d`, `kubectl` and Docker, and have not run on a cluster in their last version.
+
+## The mechanisms
 
 What the demo exercises, all from real code in this repository:
 

@@ -44,7 +44,7 @@ Three properties hold for every dynamic tier:
 | Pod identity | `astra-kernel` → `io.astra.kernel.cluster.PodIdentity` | `POD_NAME` from the downward API, the `X-Astra-Pod` header |
 | The slots of the demo app | `astra-apps/express` | `IntegrationSlots` (`carrier.booking`, `einvoice.issue`), `PricingSlots` (`pricing.base`, `pricing.customer`), `AnomalyDetector.Slot` (`ops.anomaly`) |
 | Callers of the slots | `astra-apps/express` | `LayeredPricing`, `CarrierBookingJob`, `EInvoiceJob`, `AnomalyDetector` |
-| Sample Tier 1 plugins | `astra-apps/express-integrations/` (separate Maven build) | `fastship-1.0.0`, `fastship-1.1.0`, `fastship-1.2.0-bad`, `einvoice-vn`, `einvoice-kh` |
+| Sample Tier 1 plugins | `astra-apps/express-integrations/` (built with everything else as plain jars; the server does not contain them, and `scripts/build-plugins.sh` collects them for upload) | `fastship-1.0.0`, `fastship-1.1.0`, `fastship-1.2.0-bad`, `einvoice-vn`, `einvoice-kh` |
 | Sample Wasm modules | `astra-apps/express/wasm/` (Rust) | `astra-pricing-pdk`, `khaigia-shopabc`, `anomaly-ops`, `tet-promo`, `runaway` |
 
 Business apps reach the platform through `astra-spi` only. A plugin jar sees `io.astra.spi.*` and the JDK, nothing
@@ -187,7 +187,7 @@ Keep no per-tenant state in fields: one instance serves every tenant that runs t
 | Tier 1 host only (fast, no Docker) | `./mvnw -pl astra-plugin-host -am test` | `IsolatedJvmHostTest`: isolation, hot swap under load, leak, bulkhead and breaker per tenant, zip bomb |
 | Release and rollout end to end | `./mvnw -pl astra-server -am test -Dtest=ReleaseRolloutTest` | canary by pod, promote, rollback, pins, approval rules, no code before approval |
 | Rules | `./mvnw -pl astra-kernel test` and `-Dtest=StandardTariffRulesTest` in `astra-server` | validator attacks; the rule set reproduces the old tariff on 864 cases |
-| Sample plugins | `./mvnw -f astra-apps/express-integrations/pom.xml test` | needs `./mvnw -pl astra-spi install` first |
+| Sample plugins | `./mvnw -pl astra-apps/express-integrations -am -amd test` | no Docker and nothing to install first |
 | Benchmarks | `scripts/bench/plugin-tiers/run-jvm.sh`, `run-cluster.sh` | see [benchmark.md](benchmark.md) |
 
 `TestPlugins` (in `astra-plugin-host` test sources) compiles a plugin jar from a Java snippet in memory, with
