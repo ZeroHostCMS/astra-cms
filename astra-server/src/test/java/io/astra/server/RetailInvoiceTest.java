@@ -708,8 +708,16 @@ class RetailInvoiceTest {
         Document asked = latte(t, shift);
         Document claimed = latte(t, shift);
         Document untouched = latte(t, shift);
-        set(t, asked, Map.of("attempts", 1, "provider", "former@1.0.0"));
-        set(t, claimed, Map.of("status", "Issuing", "attempts", 1, "provider", "former@1.0.0", "next_attempt", "2026-01-01T00:00:00+07:00"));
+        OffsetDateTime now = TenantContext.call(t, () -> clock.now()).toOffsetDateTime();
+        // The service may still be working on it, so nobody may have it sent again yet.
+        for (int minutes : List.of(-1, 1, 128)) {
+            set(t, asked, Map.of("attempts", 1, "provider", "former@1.0.0", "next_attempt", now.minusMinutes(minutes).toString()));
+            set(t, claimed, Map.of("status", "Issuing", "attempts", 1, "provider", "former@1.0.0", "next_attempt", now.minusMinutes(minutes).toString()));
+            jobs.runFor(t);
+            assertEquals("Pending Issuing", status(t, asked) + " " + status(t, claimed));
+            in(t).body("{\"resend_reason\":\"x\"}").put("/api/doc/PosInvoice/" + asked.name()).then().statusCode(422).body("details.code", contains("pos.invoice.under-way"));
+        }
+        for (Document d : List.of(asked, claimed)) set(t, d, Map.of("next_attempt", now.minusMinutes(131).toString()));
         jobs.runFor(t);
         for (Document d : List.of(asked, claimed)) assertEquals("Unclear pos.invoice.provider-gone", said(t, d, "status", "reason_code"));
         assertEquals("Pending (no provider)", status(t, untouched));
@@ -740,6 +748,7 @@ class RetailInvoiceTest {
         for (Document d : List.of(ordered, unanswered)) {
             assertEquals("Unclear 0 true pos.invoice.resend-refused", said(t, d, "status", "attempts", "may_exist", "reason_code"));
             assertTrue(invoice(t, d).getString("reason").contains("tax code of the buyer"), invoice(t, d).getString("reason"));
+            assertTrue(invoice(t, d).getString("reason").contains("Nobody looks for that one"), invoice(t, d).getString("reason"));
         }
         // Asking would send, so not even a new version of the plugin does; it tries only the one that was simply refused.
         int asked = service.asked.size();
