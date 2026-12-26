@@ -191,6 +191,7 @@ const vi = {
   buyerAddress: 'Địa chỉ',
   buyerEmail: 'Email nhận hóa đơn',
   buyerTaxCodeWrong: 'Mã số thuế có 10 số, 12 số, hoặc 10 số kèm 3 số của chi nhánh.',
+  buyerNameMissing: 'Hãy hỏi khách tên công ty: có mã số thuế công ty mà không có tên thì không xuất được hóa đơn.',
   buyerEmailWrong: 'Email chưa đúng, ví dụ: ketoan@congty.vn',
   buyerClear: 'Bỏ thông tin hóa đơn',
   // Receipt
@@ -563,6 +564,7 @@ const en = {
   buyerAddress: 'Address',
   buyerEmail: 'Email for the invoice',
   buyerTaxCodeWrong: 'A tax code has 10 digits, 12 digits, or 10 digits and 3 for the branch.',
+  buyerNameMissing: 'Ask the customer for the company’s name: with a company’s tax code, no invoice can be made without it.',
   buyerEmailWrong: 'This is not an email address, for example: accounts@company.vn',
   buyerClear: 'Remove invoice details',
   sold: 'Receipt saved',

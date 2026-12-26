@@ -68,6 +68,8 @@ test('VAT is added up for each rate, and a line without one shows none', () => {
 test('tax codes and mail addresses', () => {
   for (const good of ['0312345678', '0312345678-001', '0312345678001', '079123456789', '031 234 5678']) assert.ok(cart.taxCodeLooksRight(good), good);
   for (const bad of ['12345', '03123456789', '0312345678-1', 'abc']) assert.ok(!cart.taxCodeLooksRight(bad), bad);
+  for (const company of ['0312345678', '031 234 5678', '0312345678-001', '0312345678001']) assert.ok(cart.taxCodeNeedsName(company), company);
+  for (const other of ['079123456789', '079 123 456 789', '', '12345']) assert.ok(!cart.taxCodeNeedsName(other), other);
   assert.ok(cart.emailLooksRight('a@b.vn'));
   assert.ok(!cart.emailLooksRight('a@b'));
 });
