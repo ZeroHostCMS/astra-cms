@@ -49,7 +49,8 @@
  * @property {number} discount
  * @property {number} tax
  * @property {(Payment & {change: number})[]} payments
- * @property {?{status: string, number: ?string, lookup: ?string}} invoice   only from receipt(), once the server has told about it
+ * @property {?{status: string, number: ?string, lookup: ?string}} invoice   only from receipt(), once the server has told about it.
+ *   status: as in PosInvoice. Only 'Issued' is a real invoice; others can have a number too, see realInvoice() in cart.js
  *
  * @typedef {Object} Unsigned     receipts in the name of the user, made while nobody was signed in. They are not sent, and count among
  *   `waiting`. Null when there are none and while nobody is signed in. unconfirmed: the user has not said yet whether they are

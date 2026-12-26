@@ -1,7 +1,7 @@
 // Paper: an 80 mm receipt for the customer and a ticket for the bar, printed by the browser. The page is made as long as
 // its content, so that a roll printer does not feed a whole sheet.
 
-import { callNumber, taxByRate } from './cart.js';
+import { callNumber, realInvoice, taxByRate } from './cart.js';
 import { amount, dateTime, fill, h, money, percent } from './ui.js';
 
 const row = (left, right, kind) => h('div', { class: 'p-row' + (kind ? ' ' + kind : '') }, h('span', null, left), h('span', null, right));
@@ -10,6 +10,7 @@ export function receiptPaper({ t, state }, r) {
   const { company, store } = state;
   const isReturn = r.kind === 'Return';
   const gross = r.total + r.discount;
+  const invoice = realInvoice(r);   // of any other the paper says nothing: the customer could take it for a real one
   return h('article', { class: 'paper' },
     h('header', null,
       company ? h('strong', null, company.legalName) : null,
@@ -35,7 +36,7 @@ export function receiptPaper({ t, state }, r) {
     r.payments.map((p) => [
       row(p.method === 'Cash' ? t.cash : t.vietqr, amount(p.amount)),
       p.method === 'Cash' && p.tendered > p.amount ? [row(t.paperTendered, amount(p.tendered)), row(t.paperChange, amount(p.change))] : null]),
-    r.invoice?.number ? [h('hr'), row(t.invoice, r.invoice.number), r.invoice.lookup ? row(t.invoiceLookup, r.invoice.lookup) : null] : null,
+    invoice ? [h('hr'), row(t.invoice, invoice.number), invoice.lookup ? row(t.invoiceLookup, invoice.lookup) : null] : null,
     h('footer', null,
       r.sync === 'sent' ? null : h('div', null, t.paperUnsent),
       h('div', null, t.paperNoInvoice),

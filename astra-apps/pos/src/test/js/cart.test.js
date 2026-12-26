@@ -73,3 +73,11 @@ test('tax codes and mail addresses', () => {
   assert.ok(cart.emailLooksRight('a@b.vn'));
   assert.ok(!cart.emailLooksRight('a@b'));
 });
+
+test('only an issued invoice is a real one, whatever number another has', () => {
+  const invoice = (status, number = '00000123') => ({ invoice: { status, number, lookup: 'X7K2M9QA' } });
+  assert.deepEqual(cart.realInvoice(invoice('Issued')), { number: '00000123', lookup: 'X7K2M9QA' });
+  for (const status of ['Issued (test)', 'Pending', 'Pending (no provider)', 'Issuing', 'Refused', 'Unclear', 'a later one', undefined]) assert.equal(cart.realInvoice(invoice(status)), null, status);
+  for (const none of [invoice('Issued', null), { invoice: null }, {}]) assert.equal(cart.realInvoice(none), null);
+  assert.deepEqual([invoice('Issued (test)'), invoice('Issued'), { invoice: null }].map(cart.isTestInvoice), [true, false, false]);
+});

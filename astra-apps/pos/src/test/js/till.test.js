@@ -867,6 +867,17 @@ test('what a buyer enters for an invoice is sent, and forgotten once the server 
   assert.doesNotMatch(JSON.stringify(device.records('sent')), /Người mua|0312345678/);
 });
 
+test('the status of an invoice comes with its number, so that a test is not taken for a real one', async () => {
+  const { world, tab, server } = await sellingWorld();
+  const { id } = await tab.till.sell(oneLatte());
+  await world.settle();
+  assert.equal((await tab.till.receipt(id)).invoice, null);
+  const { data } = server.put('shop', 'PosInvoice', id, { status: 'Issued (test)', number: '00000123', lookup_code: 'X7K2M9QA' }, 'u-an');
+  assert.deepEqual((await tab.till.receipt(id)).invoice, { status: 'Issued (test)', number: '00000123', lookup: 'X7K2M9QA' });
+  data.status = 'Issued';
+  assert.equal((await tab.till.receipt(id)).invoice.status, 'Issued');
+});
+
 test('sent receipts are forgotten after some days, unsent ones never', async () => {
   const { world, tab, server, device } = await sellingWorld();
   await tab.till.sell(oneLatte());
