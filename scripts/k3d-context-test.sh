@@ -54,13 +54,15 @@ stub "$BIN/curl" <<<'echo "curl $*" >> "$CALLS"; exit 7'
 stub "$BIN/sleep" <<<'exit 0'
 stub mvnw <<<'echo "build" >> "$CALLS"'
 cp scripts/keycloak-sync-realm.sh scripts/real-sync.sh
-stub scripts/keycloak-sync-realm.sh <<<'echo "sync $* realm=$ASTRA_REALM_FILE context=$(kubectl config current-context)" >> "$CALLS"'
+stub scripts/keycloak-sync-realm.sh <<<'echo "sync $* realm=$ASTRA_REALM_FILE context=$(kubectl config current-context) password=${KC_ADMIN_PASSWORD:-not given}" >> "$CALLS"'
 
 fresh() { # fresh CURRENT_CONTEXT [NAME PORT]... : the clusters there are, and what kubectl talks to
   : > "$CALLS"; rm -rf "$HOME/.kube" "$ROOT/own" "$CLUSTERS"; mkdir -p "$HOME/.kube" "$ROOT/own"; touch "$CLUSTERS"
   echo "current-context: $1" > "$HOME/.kube/config"; shift
   while (( $# )); do echo "$1 $2" >> "$CLUSTERS"; shift 2; done
 }
+# What a pipe finds is read to its end, [[ -n $(… | grep …) ]]: "grep -q" stops at the first line, and the command before it
+# then dies of a broken pipe, which pipefail reports as if nothing had been found.
 count=0
 ok() { count=$(( count + 1 )); echo "  ok  $1"; }
 fail() { echo "  WRONG  $1" >&2; cat "$ROOT/out" "$CALLS" >&2; exit 1; }
@@ -69,12 +71,12 @@ stops() { # stops WHAT TEXT COMMAND... : it fails, says TEXT, and has changed no
   local what=$1 text=$2 before; shift 2; before=$(cat "$HOME/.kube/config" "$CLUSTERS")
   if env "$@" < /dev/null > "$ROOT/out" 2>&1; then fail "$what: it did not stop"; fi
   grep -qF -- "$text" "$ROOT/out" || fail "$what: it does not say '$text'"
-  if grep -vE '^kubectl@.* get (pod|secret) ' "$CALLS" | grep -q .; then fail "$what: something was done before it stopped"; fi
+  if [[ -n $(grep -vE '^kubectl@.* get (pod|secret) ' "$CALLS") ]]; then fail "$what: something was done before it stopped"; fi
   [[ $(cat "$HOME/.kube/config" "$CLUSTERS") == "$before" ]] || fail "$what: the kubeconfig or the clusters changed"
   : > "$CALLS"; ok "$what"
 }
 only() { # every call of kubectl went to this context, and there was one
-  if grep '^kubectl@' "$CALLS" | grep -v "^kubectl@$1 " | grep -q .; then fail "kubectl reached another cluster than $1"; fi
+  if [[ -n $(grep '^kubectl@' "$CALLS" | grep -v "^kubectl@$1 ") ]]; then fail "kubectl reached another cluster than $1"; fi
   grep -q "^kubectl@$1 " "$CALLS" || fail "kubectl did not reach $1"
 }
 has() { grep -qF -- "$1" "$CALLS" || fail "no call: $1"; }
@@ -94,6 +96,9 @@ ok "the café's access to the imitated invoice service is added to what the Secr
 fresh k3d-astra astra 8080
 runs "a phone in the same network" ASTRA_PUBLIC_URL=http://192.168.1.20:8080 scripts/k3d-up.sh
 only k3d-astra; has 'sync --demo http://192.168.1.20:8080'; ok "the usual cluster at the address for a phone, as ever"
+fresh k3d-astra astra 8080
+runs "a tunnel" ASTRA_PUBLIC_URL=https://shop.example KC_ADMIN_PASSWORD=of-the-shop scripts/k3d-up.sh
+only k3d-astra; has 'sync --demo https://shop.example'; has 'password=not given'; ok "a password for Keycloak that is left over in the shell is not used"
 fresh ""
 runs "a new usual cluster" scripts/k3d-up.sh
 [[ $(cat "$CLUSTERS") == "astra 8080" && $(cat "$HOME/.kube/config") == "current-context: k3d-astra" ]] || fail "the new cluster is not as before"
@@ -165,7 +170,8 @@ status=200; case "$method $url" in
   *"/token") echo '{"access_token":"t"}' ;;
   *partialImport) echo '{"added":1,"skipped":0}' ;;
   "GET "*clients?clientId=*) echo '[{"id":"c1","clientId":"x"}]' ;;
-  "GET "*/clients/c1) echo '{"id":"c1","attributes":{"post.logout.redirect.uris":"https://shop.example/"}}' ;;
+  "GET "*/clients/c1) jq -n --arg r "${KC_REDIRECT:-https://shop.example/}" --argjson a "${KC_ATTRIBUTES:-null}" \
+    '{id: "c1", redirectUris: [$r], attributes: ($a // {"post.logout.redirect.uris": "https://shop.example/"})}' ;;
   "GET "*service-account-user) echo '{"id":"u1"}' ;;
   "GET "*group-by-path*) grep -q "POST .*/groups" "$CALLS" && echo '{"id":"g1"}' || status=404 ;;
   "GET "*/identity-provider/instances/*mappers) echo '[]' ;;
@@ -180,19 +186,39 @@ fresh ""
 runs "the form for a real realm" KC_ADMIN_PASSWORD=x "$SYNC" http://localhost:8080
 [[ $(writes | grep -c partialImport) == 1 && $(writes | grep partialImport | sed 's/^[^{]*//' | jq -c '[keys, (.clients | map(.clientId)), (.roles | keys)]') == '[["clients","ifResourceExists","roles"],["astra-mobile","astra-desk","astra-pos"],["realm"]]' ]] \
   || fail "it imports something else than three clients and the realm roles"
-if writes | grep -vE '^curl POST http://localhost:8080/auth/admin/realms/astra/partialImport |^curl PUT http://localhost:8080/auth/admin/realms/astra/clients/c1 ' | grep -q .; then fail "it changes something besides clients and roles"; fi
-if writes | grep -qE '"(users|groups|credentials|secret|username)":|local-secret|astra-dev-cli|scim-acme'; then fail "it sends a user, a group or a public secret"; fi
+if [[ -n $(writes | grep -vE '^curl POST http://localhost:8080/auth/admin/realms/astra/partialImport |^curl PUT http://localhost:8080/auth/admin/realms/astra/clients/c1 ') ]]; then fail "it changes something besides clients and roles"; fi
+if [[ -n $(writes | grep -E '"(users|groups|credentials|secret|username)":|local-secret|astra-dev-cli|scim-acme|hardcoded') ]]; then fail "it sends a user, a group or a public secret"; fi
 says 'left out'; says 'astra-dev-cli'; says 'users with a public password'
 ok "called with nothing: three clients without a secret and the roles; no user, no group, no identity provider"
 [[ $(writes | grep '/clients/c1 ' | sed 's/^[^{]*//' | jq -r '.attributes["post.logout.redirect.uris"]' | sort -u) == https://shop.example/ ]] || fail "it replaced an address of the installation"
-writes | grep '/clients/c1 ' | grep -q 'pkce.code.challenge.method' || fail "it does not add a missing attribute"
+[[ -n $(writes | grep '/clients/c1 ' | grep 'pkce.code.challenge.method') ]] || fail "it does not add a missing attribute"
+if grep -q 'allow addresses at localhost' "$ROOT/out"; then fail "it asks to replace addresses that are not at localhost"; fi
 ok "an existing client gets what it lacks and keeps its own addresses"
 fresh ""
+runs "a client without an address for signing out" KC_ADMIN_PASSWORD=x KC_ATTRIBUTES='{}' "$SYNC" http://localhost:8080
+[[ -n $(writes | grep '/clients/c1 ' | grep 'pkce.code.challenge.method') ]] || fail "it does not add a missing attribute"
+[[ -z $(writes | grep '/clients/c1 ' | grep -E 'post.logout.redirect.uris|localhost:[0-9]+/(desk|pos)') ]] || fail "it adds an address for signing out, and Keycloak then refuses that of the installation"
+ok "an existing client without an address for signing out gets none"
+fresh ""
+runs "clients with addresses at localhost" KC_ADMIN_PASSWORD=x KC_REDIRECT=http://localhost:8080/pos/ "$SYNC" http://localhost:8080
+says 'allow addresses at localhost'; says 'astra-pos'; says 'Valid post logout redirect URIs'
+ok "it says that addresses at localhost have to be replaced"
+fresh ""
 runs "the form for the demo" KC_ADMIN_PASSWORD=x "$SYNC" --demo http://localhost:8080
-writes | grep partialImport | grep -q '"username":"yen"' || fail "--demo sends no users"
-writes | grep partialImport | grep -q 'astra-dev-cli' || fail "--demo sends no client for the scripts"
-writes | grep -q '/groups' || fail "--demo sends no groups"
+[[ -n $(writes | grep partialImport | grep '"username":"yen"') ]] || fail "--demo sends no users"
+[[ -n $(writes | grep partialImport | grep 'astra-dev-cli') ]] || fail "--demo sends no client for the scripts"
+[[ -n $(writes | grep '/groups') ]] || fail "--demo sends no groups"
 ok "with --demo: users, groups and the client of the scripts as well"
+# Left over from work on a real installation: its address and its password.
+fresh k3d-astra astra 8080
+runs "the demo at a public address" KC_ADMIN_PASSWORD=x "$SYNC" --demo https://shop.example
+[[ -n $(writes | grep '"username":"yen"') && -z $(grep '^curl' "$CALLS" | grep -vE '^curl [A-Z]+ http://localhost:8080/') ]] || fail "--demo changes a Keycloak that is not on this machine"
+[[ -n $(writes | grep 'https://shop.example/auth/realms/acme-corp-idp/protocol/saml') ]] || fail "the SAML addresses are not the public ones"
+ok "with --demo at a public address: changed on this machine only, and the SAML addresses are the public ones"
+fresh ""
+stops "--demo at a public address without a cluster" "Nothing was changed" KC_ADMIN_PASSWORD=x "$SYNC" --demo https://shop.example
+fresh k3d-astra
+stops "--demo at a public address while the cluster has no port" "has no port on this machine" KC_ADMIN_PASSWORD=x "$SYNC" --demo https://shop.example
 stops "an option that it does not know" "usage:" "$SYNC" --all
 stops "two addresses" "usage:" "$SYNC" http://localhost:8080 http://localhost:9080
 mv "$BIN/curl.off" "$BIN/curl"
@@ -207,7 +233,7 @@ echo "current-context: k3d-cafe" > "$ROOT/own/cafe"
 stops "a left-over address in the network" "192.168.1.20:8080 is not the address" "${SECOND[@]}" $SYNC http://192.168.1.20:8080
 env "${SECOND[@]}" $SYNC http://192.168.1.20:9080 > "$ROOT/out" 2>&1 < /dev/null || true
 only k3d-cafe; has 'http://localhost:9080/auth/realms/master'
-if grep '^curl' "$CALLS" | grep -q '192.168'; then fail "it changes the second stack through an address that another one could have"; fi
+if [[ -n $(grep '^curl' "$CALLS" | grep '192.168') ]]; then fail "it changes the second stack through an address that another one could have"; fi
 ok "a second stack for a phone: changed through its own port on this machine only"
 : > "$CALLS"
 env "${SECOND[@]}" KC_ADMIN_PASSWORD=given $SYNC https://cafe.example > "$ROOT/out" 2>&1 < /dev/null || true
@@ -237,7 +263,7 @@ for script in "scripts/db-setup.sh" "scripts/demo-seed-history.sh" "scripts/demo
   echo "current-context: k3d-cafe" > "$ROOT/own/cafe"
   # What needs an answer of the server ends there with an error; until then kubectl must have reached the second cluster only.
   env "${SECOND[@]}" BASE=http://localhost:9080 "${command[@]}" > "$ROOT/out" 2>&1 < /dev/null || true
-  if grep '^kubectl@' "$CALLS" | grep -v '^kubectl@k3d-cafe ' | grep -q .; then fail "${command[0]} reached another cluster"; fi
+  if [[ -n $(grep '^kubectl@' "$CALLS" | grep -v '^kubectl@k3d-cafe ') ]]; then fail "${command[0]} reached another cluster"; fi
   if grep -q 'kubectl talks to\|is not the address' "$ROOT/out"; then fail "${command[0]} refuses the second cluster"; fi
   ok "${command[0]}: with the variables the second cluster only"
 done
