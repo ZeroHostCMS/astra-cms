@@ -167,17 +167,15 @@ public class PosSaleHook implements DocLifecycleHook {
         sale.set("time_differs", clockIsWrong(sale));
     }
 
-    /** Whether the sale was made after {@code closed}, by more than clocks may differ. Its device knew how far off its clock was. */
+    /** Whether the sale was made after {@code closed}, by more than clocks may differ. Its time is already less {@code clock_offset}. */
     private static boolean madeAfter(Document sale, OffsetDateTime closed) {
-        BigDecimal ahead = Pos.blank(sale.get("clock_offset")) ? BigDecimal.ZERO : Pos.number(sale.get("clock_offset"));
-        BigDecimal millis = BigDecimal.valueOf(Duration.between(closed, OffsetDateTime.parse(sale.getString("device_time"))).toMillis())
-                .subtract(ahead.movePointRight(3));
-        return millis.compareTo(BigDecimal.valueOf(CLOCKS_MAY_DIFFER.toMillis())) > 0;
+        return OffsetDateTime.parse(sale.getString("device_time")).isAfter(closed.plus(CLOCKS_MAY_DIFFER));
     }
 
     /**
-     * The device says how far off its clock was when it last reached the server. A sale that only arrives late, because
-     * the shop had no internet, says nothing about the clock; one that arrives before it was made does.
+     * The device says how far off its clock was when it last reached the server; the time of the sale is then right, and
+     * its clock still needs to be set. A sale that only arrives late, because the shop had no internet, says nothing about
+     * the clock; one that arrives before it was made does.
      */
     private static boolean clockIsWrong(Document sale) {
         BigDecimal offset = Pos.number(sale.get("clock_offset"));

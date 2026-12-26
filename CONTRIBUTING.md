@@ -52,6 +52,8 @@ It has the code map, the life of a release, how to add a slot or write a plugin,
 | Release, rollout, pins | `./mvnw -pl astra-server -am test -Dtest=ReleaseRolloutTest` |
 | Price rules | `./mvnw -pl astra-kernel test` and `-Dtest=StandardTariffRulesTest` in `astra-server` |
 | The POS till (`astra-apps/pos/src/main/resources/META-INF/resources/pos`) | `make test-js` (Node 22.7 or newer, no Docker needed). A change to the POS price rules changes Java, JavaScript and the shared cases together, so also run `./mvnw -pl astra-apps/pos -am test` |
+| The POS till with its screen, a real server and a real Keycloak | `scripts/till-browser-test.sh`. Needs Docker and `playwright-core`, which is no dependency of the build; the head of the script says how to get it. It uses containers and ports of its own |
+| The screens of the POS till alone | `scripts/till-screen-test.sh`, or with a word to run only the flows that have it in their name. Needs `playwright-core` like the script above, but no Docker and no server. Run it for every change to a screen: `make test-js` never opens a page |
 | Sample plugins or `astra-spi` | `./mvnw -pl astra-spi install -DskipTests && ./mvnw -f astra-apps/express-integrations/pom.xml test` |
 | Performance of the core | `scripts/bench/plugin-tiers/run-jvm.sh`, and on k3d `run-cluster.sh`; compare with [docs/benchmark.md](docs/benchmark.md) |
 
