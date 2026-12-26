@@ -1,4 +1,5 @@
-// The café demo: a day at the till of the store CAFE1, then a promotion that an AI agent proposes and a person approves.
+// The café demo: a day at the till of the store CAFE1, then a promotion that is proposed with the account of an
+// AI agent and approved with that of a person. No model runs and nobody presses anything: the script does both.
 // Started by scripts/demo-pos.sh. The till is the real page in a browser; what an agent or an approver does goes to the
 // server directly, with the token of that user. Every step checks its figures on the server and ends the demo when one is wrong.
 import assert from 'node:assert/strict';
@@ -169,7 +170,8 @@ async function demo(page, context, left) {
   assert.deepEqual(['sales_count', 'sales_total', 'returns_total', 'vietqr_total'].map((f) => Number(closed[f])), [4, 2 * LARGE_LATTE + 3 * WATER, WATER, 2 * WATER]);
   ok(`4 sales for ${vnd(Number(closed.sales_total))}, ${vnd(WATER)} given back, ${vnd(OPENING_CASH + cash)} in the drawer, difference 0`);
 
-  await title('An AI agent proposes a promotion');
+  await title('A promotion is proposed with the account of an AI agent');
+  console.log(`  The proposal is a fixed tool call with the token of ${AGENT}; no model runs in this demo.`);
   const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);   // in Vietnam
   const proposal = await tool(AGENT, 'pos_promotion_propose', { days: 30, draft: { title: `Trà đào giảm ${TEA.percent}%`, kind: 'PercentOff', percent: TEA.percent, applies_to: [{ item: TEA.item }], start_date: today } });
   left.promotion = proposal.promotion;
@@ -178,17 +180,17 @@ async function demo(page, context, left) {
   assert.ok(backtest.receipts_affected.count > 0 && after < before, `the backtest found nothing to calculate with: ${JSON.stringify(backtest)}`);
   const draft = await promotion(proposal.promotion);
   assert.deepEqual([draft.docstatus, draft.data.proposed_by_agent], [0, true]);
-  ok(`${AGENT} drafted ${proposal.promotion}: ${TEA.percent}% off peach tea. In the last sales it would have changed ${backtest.receipts_affected.count} of ${backtest.sales_repriced} receipts and the revenue by ${vnd(after - before)}`);
+  ok(`${AGENT} drafted ${proposal.promotion}: ${TEA.percent}% off peach tea. In the seeded sales it would have changed ${backtest.receipts_affected.count} of ${backtest.sales_repriced} receipts and the revenue by ${vnd(after - before)}`);
   const no = await refused(AGENT, 'POST', `/api/doc/PosPromotion/${proposal.promotion}/submit`);
-  assert.equal(no.status, 403, 'an agent must not approve a promotion');
+  assert.deepEqual(no, { status: 403, code: 'permission.submit' }, 'an agent must not approve a promotion');
   assert.equal((await promotion(proposal.promotion)).docstatus, 0);
-  ok(`${AGENT} tries to approve it and is refused (403 ${no.code})`);
+  ok(`the server refuses the approval with the account of ${AGENT} (403 ${no.code})`);
 
-  await title('A person approves it, and the till applies it');
-  await wait(`Enter: ${MANAGER} approves ${proposal.promotion}`);
+  await title('It is approved with the account of the manager, and the till applies it');
+  await wait(`Enter: the script approves ${proposal.promotion} as ${MANAGER}`);
   await api(MANAGER, 'POST', `/api/doc/PosPromotion/${proposal.promotion}/submit`);
   assert.equal((await promotion(proposal.promotion)).docstatus, 1);
-  ok(`${MANAGER} approved ${proposal.promotion} with their own account`);
+  ok(`the server accepts the approval of ${proposal.promotion} with the account of ${MANAGER}`);
   await page.goto(`${BASE}/pos/`);
   await page.reload();
   await page.waitForSelector('#opening-cash');
@@ -200,7 +202,7 @@ async function demo(page, context, left) {
   assert.deepEqual([Number(line.discount), line.promotion], [TEA.price - REDUCED, proposal.promotion]);
   ok(`${cheaper.number}: peach tea for ${vnd(REDUCED)} instead of ${vnd(TEA.price)}`);
 
-  await title('The manager stops the promotion');
+  await title('The promotion is stopped with the account of the manager');
   await api(MANAGER, 'POST', `/api/doc/PosPromotion/${proposal.promotion}/cancel`);
   left.promotion = null;
   await restart(page);
@@ -215,6 +217,9 @@ async function demo(page, context, left) {
 
 const [open] = await openShifts();
 if (open) throw new Error(`Register ${REGISTER} still has the open shift ${open.name}, perhaps from a demo that was stopped. Close it first: ${BASE}/pos/ as ${MANAGER}, or count and submit the PosShift in ${BASE}/desk/`);
+const { data: { device: held } } = await api(MANAGER, 'GET', `/api/doc/PosRegister/${REGISTER}`);
+console.log(`This script does what the people of the café would do, with their accounts: ${CASHIER} (cashier), ${MANAGER} (store manager) and ${AGENT} (AI agent).`);
+if (held) console.log(`Register ${REGISTER} is bound to a device, which loses it now. Receipts that still wait on that device are not looked for.`);
 await bind(null);
 const left = { bound: false, promotion: null };
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, headless: process.env.HEADED !== '1' });

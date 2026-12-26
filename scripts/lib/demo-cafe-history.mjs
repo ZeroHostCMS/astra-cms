@@ -5,7 +5,7 @@
 // the time of a sale comes from the till. So there is one shift for every past day and store, all with today's business
 // date, and the sales in it have the time of that past day, as from a till that was offline until now. Prices, VAT and the
 // backtest of a promotion go by that time. The server marks such a shift to be looked at, because nothing can be sold before
-// a shift is opened. That is right, so the mark is not avoided: the manager reviews each shift and says why.
+// a shift is opened. That is right, so the mark is not avoided: each shift is reviewed with the manager's account, and the review says why.
 //
 // Sales are priced by the modules of the till itself, so the server finds nothing to correct.
 import assert from 'node:assert/strict';

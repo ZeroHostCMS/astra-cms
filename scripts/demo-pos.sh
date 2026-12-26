@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The café demo: open a shift, sell, sell without a connection, take goods back, close; then an AI agent proposes a
-# promotion, a person approves it, the till applies it, and it is stopped. scripts/lib/demo-pos.mjs says what is checked.
+# The café demo: open a shift, sell, sell without a connection, take goods back, close; then a promotion is
+# proposed with the account of an AI agent, approved with that of a person, applied by the till, and stopped. The script does
+# all of it; no model runs. scripts/lib/demo-pos.mjs says what is checked.
 #
 #   scripts/demo-pos.sh [BASE]            (default: http://localhost:8080)
 #

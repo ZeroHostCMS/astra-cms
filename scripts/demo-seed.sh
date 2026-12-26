@@ -293,7 +293,7 @@ seed_cafe() {
   (( CAFE_DAYS > 0 )) || return 0
   command -v node >/dev/null || { echo "Node 22.7 or newer is required for the sales of the café; CAFE_DAYS=0 seeds it without any" >&2; exit 1; }
   echo "  sales of the last $CAFE_DAYS days: the server dates their shifts, receipts, stock and ledger today, and only the time of each sale lies in the past."
-  echo "  It therefore marks every one of these shifts to be looked at, and vy reviews them with that reason"
+  echo "  It therefore marks every one of these shifts to be looked at, and this script reviews them with the account of vy and says that reason"
   node scripts/lib/demo-cafe-history.mjs "$BASE" "$ISSUER" $T "$CAFE_DAYS"
 }
 
@@ -367,8 +367,9 @@ seed_angkor() {
 }
 
 http "$SEEDER" saigon-express GET "/api/doc/TenantSettings?limit=1"
-if [[ $HTTP_CODE == 200 && $(jq length <<<"$HTTP_BODY") != 0 ]]; then
-  echo "The demo tenants have data already, and seeding adds nothing to it. scripts/demo-reset.sh deletes them; then run this again." >&2; exit 1
+[[ $HTTP_CODE == 200 ]] || { echo "Cannot tell whether the demo tenants have data (HTTP ${HTTP_CODE}): ${HTTP_BODY}" >&2; exit 1; }
+if [[ $(jq length <<<"$HTTP_BODY") != 0 ]]; then
+  echo "The demo tenants have data already, and seeding adds nothing to it, not even the café to a stack seeded before there was one. scripts/demo-reset.sh deletes all demo tenants of the stack that it names; then run this again. For a second cluster it needs ASTRA_K3D_CLUSTER and ASTRA_KUBECONFIG." >&2; exit 1
 fi
 seed_saigon
 seed_hanoi
