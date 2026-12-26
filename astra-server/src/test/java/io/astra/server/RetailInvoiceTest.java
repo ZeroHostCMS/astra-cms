@@ -731,6 +731,10 @@ class RetailInvoiceTest {
         String url = "/api/doc/PosInvoice/" + ordered.name();
         in(t).body("{\"resend_reason\":\"not in the portal\"}").put(url).then().statusCode(200).body("data.status", equalTo("Pending")).body("data.may_exist", equalTo(true));
         in(t).body("{\"buyer_name\":\"x\"}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.may-exist"));
+        LocalDate today = TenantContext.call(t, () -> clock.today());
+        String day = "{\"business_date\":\"" + today + "\",\"invoice_date\":\"" + today + "\",\"note\":\"x\"}";
+        String waiting = in(t).body(day).post("/api/doc/PosInvoiceDate").then().statusCode(201).extract().path("name");
+        in(t).post("/api/doc/PosInvoiceDate/" + waiting + "/submit").then().statusCode(200).body("data.changed", equalTo(1)).body("data.left_out", equalTo(2));
         jobs.runFor(t);
         assertEquals("Refused 0 false", said(t, plain, "status", "attempts", "may_exist"));
         for (Document d : List.of(ordered, unanswered)) {
@@ -739,19 +743,20 @@ class RetailInvoiceTest {
         }
         // Asking would send, so not even a new version of the plugin does; it tries only the one that was simply refused.
         int asked = service.asked.size();
+        due(t, ordered);
+        due(t, unanswered);
         jobs.runFor(t);
         assertEquals(asked, service.asked.size());
         approvedBySomebodyElse(t, vietnam("other-einvoice-vn"));
         jobs.runFor(t);
         assertEquals(List.of(plain.name()), service.asked.subList(asked, service.asked.size()));
 
-        LocalDate today = TenantContext.call(t, () -> clock.today());
         for (String change : List.of("{\"buyer_tax_code\":\"0312345678\"}", "{\"invoice_date\":\"" + today + "\"}")) {
             in(t).body(change).put(url).then().statusCode(422).body("details.code", contains("pos.invoice.may-exist"));
         }
         in(t).body("{}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.release-needed"));
-        String day = in(t).body("{\"business_date\":\"" + today + "\",\"invoice_date\":\"" + today + "\",\"note\":\"x\"}").post("/api/doc/PosInvoiceDate").then().statusCode(201).extract().path("name");
-        in(t).post("/api/doc/PosInvoiceDate/" + day + "/submit").then().statusCode(200).body("data.changed", equalTo(1)).body("data.left_out", equalTo(2));
+        String refused = in(t).body(day).post("/api/doc/PosInvoiceDate").then().statusCode(201).extract().path("name");
+        in(t).post("/api/doc/PosInvoiceDate/" + refused + "/submit").then().statusCode(200).body("data.changed", equalTo(1)).body("data.left_out", equalTo(2));
 
         in(t).body("{\"resend_reason\":\"still not there\",\"buyer_tax_code\":\"0312345678\"}").put(url).then().statusCode(200);
         jobs.runFor(t);
