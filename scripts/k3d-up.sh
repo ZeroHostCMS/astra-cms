@@ -94,12 +94,21 @@ kube -n astra create configmap astra-public \
   --dry-run=client -o yaml | kube apply -f -
 kube -n astra create configmap partner-sandbox --from-file=tools/partner-sandbox/partner_sandbox.py \
   --dry-run=client -o yaml | kube apply -f -
+# The café's access to the invoice service that partner-sandbox imitates: invented, and of no use anywhere else. What an
+# operator has entered in this Secret stays (docs/retail-invoices.md).
+CAFE=demo-cafe.retail-einvoice-sepay
+kube -n astra create secret generic astra-partners --from-literal="$CAFE.environment=sandbox" \
+  --from-literal="$CAFE.sandbox-client-id=demo-cafe" --from-literal="$CAFE.sandbox-client-secret=sandbox-demo-cafe" \
+  --dry-run=client -o yaml | kube apply --server-side --field-manager=astra-demo -f - \
+  || echo "The access of the café to the invoice service was not entered (see above); the café demo leaves the invoices out" >&2
 kube -n astra rollout status statefulset/postgres --timeout=180s
 # A new database is ready for a moment while its first scripts run, on the socket only, and then starts again.
 for _ in $(seq 60); do kube -n astra exec postgres-0 -- pg_isready -q -h 127.0.0.1 && break; sleep 1; done
 scripts/db-setup.sh k3d                                    # BMS schema and CDC role (publication after migration)
 kube -n astra rollout status deployment/seata-server --timeout=180s
 kube -n astra rollout status deployment/redis --timeout=120s
+kube -n astra rollout restart deployment/partner-sandbox   # it reads its script only when it starts
+kube -n astra rollout status deployment/partner-sandbox --timeout=180s
 kube -n astra rollout restart deployment/keycloak       # pick up a re-imported image or a new public URL
 kube -n astra rollout status deployment/keycloak --timeout=420s
 ASTRA_REALM_FILE="$KC_DIR/realm/astra-realm.json" scripts/keycloak-sync-realm.sh "${PUBLIC_URL}"           # the realm persists; add what the realm file gained since
