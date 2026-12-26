@@ -46,16 +46,18 @@ const invoiceOf = async (receipt) => (await api(ACCOUNTANT, 'GET', `/api/doc/Pos
 
 /**
  * Whether receipts get invoices here. The demo sells under an invented name, so it does not start where that could reach
- * anything but the stand-in.
+ * anything but the stand-in. A pin lets a release that is retired serve as well, and the accountant cannot read pins, so
+ * every approved release counts that was not rolled back.
  */
 async function invoiceProvider() {
-  const releases = (await api(ACCOUNTANT, 'GET', '/api/doc/AppRelease?slot=einvoice.retail&docstatus=1&limit=100')).filter((r) => ['Live', 'Canary'].includes(r.data.stage));
-  for (const { name } of releases) {
+  const approved = await api(ACCOUNTANT, 'GET', '/api/doc/AppRelease?slot=einvoice.retail&docstatus=1&limit=200');
+  if (approved.length >= 200) throw new Error(`${TENANT} has too many releases of invoice plugins to look at each one, so nothing was done`);
+  for (const { name } of approved.filter((r) => r.data.stage !== 'Rolled back')) {
     const { data } = await api(ACCOUNTANT, 'GET', `/api/doc/AppRelease/${name}`);
     const reach = data.self_test?.match(/network \[([^\]]*)\]/)?.[1].split(', ') ?? [];
     if (!reach.length || reach.some((origin) => origin !== SANDBOX)) throw new Error(`The invoice plugin of ${TENANT} (${name}) may reach ${reach.join(', ') || 'an unknown address'} and not only the stand-in ${SANDBOX}. The demo would send it invented sales, so nothing was done`);
   }
-  return releases.length > 0;
+  return approved.some((r) => ['Live', 'Canary'].includes(r.data.stage));
 }
 
 /** The invoice of a receipt, once it is issued. A few seconds as a rule; the job may have others to do first. */
@@ -186,7 +188,8 @@ async function demo(page, context, left) {
     ok(`test invoice ${invoice.series} number ${invoice.number}, made in the background after the sale`);
   } else {
     console.log('  Left out: the invoice. No plugin for invoices is released here; the seed releases one on the k3d cluster, which has a stand-in for the service.');
-    assert.equal((await invoiceOf(order.id)).receipt, order.id);
+    const { status } = await invoiceOf(order.id);
+    assert.ok(['Pending', 'Pending (no provider)'].includes(status), `the invoice of ${order.id} is ${status}`);
     ok('the receipt has its PosInvoice, which waits for a provider');
   }
 
