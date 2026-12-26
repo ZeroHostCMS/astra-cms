@@ -7,6 +7,7 @@ import io.astra.apps.pos.InvoiceReceiptsAccess;
 import io.astra.apps.pos.PriceBooks;
 import io.astra.apps.pos.Priced;
 import io.astra.doctype.jobs.TenantJobRunner;
+import io.astra.doctype.stock.StockLedgerStore;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.store.TenantTransactions;
 import io.astra.pluginhost.jvm.IsolatedJvmHost;
@@ -85,6 +86,7 @@ class RetailInvoiceTest {
     private static final Path PLUGINS = Path.of("../astra-apps/express-integrations");
 
     @Inject DocumentStore store;
+    @Inject StockLedgerStore stock;
     @Inject TenantTransactions tx;
     @Inject TenantJobRunner jobs;
     @Inject BusinessClock clock;
@@ -329,6 +331,33 @@ class RetailInvoiceTest {
         assertEquals("test.retail-vn@1.0.0", invoice.getString("provider"));
         jobs.runFor(t);
         assertEquals(1, service.asked.size());
+    }
+
+    /** What a device sends that lost every answer: before the invoice is made, and again after it. */
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/inv-thrice/admin")
+    void aSaleSentThreeTimesIsOneReceiptOneStockMovementAndOneInvoice() throws Exception {
+        String t = "inv-thrice";
+        shop(t, "VND", "Deduction");
+        TenantContext.run(t, () -> store.update("Item", "LATTE", Map.of("stocked", true)).orElseThrow());
+        vietnamIsLive(t);
+        String shift = shift(t, "K1", AN);
+        Map<String, Object> sale = TenantContext.call(t, () -> receipt(shift));
+        sale.putAll(Map.of("lines", List.of(Map.of("item", "LATTE", "quantity", 2, "unit_price", 54_000, "net", 108_000, "tax_rate", 8, "tax", 8_000)), "total", 108_000,
+                "payments", List.of(Map.of("method", "Cash", "amount", 108_000))));
+        String id = (String) sale.get("receipt_id");
+        for (int status : new int[] {201, 200, 200}) {
+            in(t).header("Idempotency-Key", id).body(json.writeValueAsString(sale)).post("/api/doc/PosSale?submit=true").then().statusCode(status).body("name", equalTo(id));
+            jobs.runFor(t);
+        }
+        TenantContext.run(t, () -> {
+            for (String doctype : List.of("PosSale", "PosSaleCost", "PosInvoice")) assertEquals(1, store.find(doctype, Map.of(), 10).size(), doctype);
+            assertEquals(1, stock.entries(null, null, null, 10).size());
+            assertEquals(0, new BigDecimal("-2").compareTo(stock.balance("LATTE", "W1").qty()));
+            assertEquals("Issued", store.get("PosInvoice", id).orElseThrow().getString("status"));
+        });
+        assertEquals(List.of(id), service.asked);
+        assertEquals(1, service.issued.size());
     }
 
     @Test
