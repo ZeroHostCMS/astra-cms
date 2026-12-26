@@ -110,7 +110,7 @@ These come from the platform:
 | `pos.invoice.original-is-test` | The return waits for a real invoice of its sale |
 | `pos.invoice.original-recorded` | The invoice of the sale was entered by hand. Correct it in the provider's portal, and enter the correction |
 
-What the operator or SePay has put right goes out by itself, **but only on the day of the sale.** SePay takes invoices with today's date only. What still waits at midnight is refused with `another-day`, and an accountant has to decide.
+What the operator or SePay has put right goes out by itself, **but only on the day of the sale.** SePay takes invoices with today's date only. What still waits at midnight is refused with `another-day`, and an accountant has to decide. So is a sale whose time cannot be right, because the clock of the device was wrong, when it reached the server on another day than the business date of its shift. When it arrived on that date, the invoice carries the time of its arrival.
 
 `to_check` is true for an invoice that was issued but does not agree with its receipt: other amounts (`differs`), or another name or tax code of the buyer (`other-buyer`). Spaces and letter case do not count. It is also true when SePay does not say the amounts (`amounts-missing`) or the buyer (`buyer-missing`). Compare such an invoice with the receipt in SePay's portal. The plugin checks the amounts before it sends and refuses what would not agree, so this should be rare. Another buyer can appear when an invoice was sent again with a corrected buyer and the first one turned up after all. List them with `GET /api/doc/PosInvoice?to_check=true`.
 

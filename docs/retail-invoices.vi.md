@@ -110,7 +110,7 @@ Các mã sau là của nền tảng:
 | `pos.invoice.original-is-test` | Phiếu trả chờ hóa đơn thật của phiếu bán |
 | `pos.invoice.original-recorded` | Hóa đơn của phiếu bán được nhập tay. Hãy điều chỉnh trên trang của nhà cung cấp, rồi nhập hóa đơn điều chỉnh |
 
-Khi người quản trị máy chủ hoặc SePay đã xử lý xong, hệ thống tự gửi các hóa đơn, **nhưng chỉ trong ngày bán.** SePay chỉ nhận hóa đơn mang ngày hôm nay. Hóa đơn còn chờ lúc nửa đêm sẽ bị từ chối với `another-day`, và kế toán phải quyết định.
+Khi người quản trị máy chủ hoặc SePay đã xử lý xong, hệ thống tự gửi các hóa đơn, **nhưng chỉ trong ngày bán.** SePay chỉ nhận hóa đơn mang ngày hôm nay. Hóa đơn còn chờ lúc nửa đêm sẽ bị từ chối với `another-day`, và kế toán phải quyết định. Phiếu có giờ bán không thể đúng, do đồng hồ của thiết bị sai, cũng được xử lý như vậy khi phiếu đến máy chủ vào ngày khác ngày kinh doanh của ca. Nếu phiếu đến đúng ngày đó, hóa đơn mang giờ phiếu đến máy chủ.
 
 `to_check` là true với hóa đơn đã phát hành nhưng không khớp với phiếu: khác số tiền (`differs`), hoặc khác tên hay mã số thuế của người mua (`other-buyer`). Khoảng trắng và chữ hoa, chữ thường không được tính là khác. `to_check` cũng là true khi SePay không cho biết số tiền (`amounts-missing`) hoặc người mua (`buyer-missing`). Hãy so sánh hóa đơn đó với phiếu trên trang của SePay. Plugin kiểm tra số tiền trước khi gửi và từ chối nếu sẽ không khớp, nên trường hợp này hiếm khi xảy ra. Người mua có thể khác khi hóa đơn được gửi lại với người mua đã sửa, rồi hóa đơn đầu tiên lại xuất hiện. Xem danh sách bằng `GET /api/doc/PosInvoice?to_check=true`.
 

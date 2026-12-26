@@ -10,6 +10,7 @@ import io.astra.spi.integration.RetailInvoiceProvider.Seller;
 import io.astra.spi.integration.RetailInvoiceProvider.Store;
 import io.astra.spi.integration.RetailInvoiceProvider.TaxMethod;
 import io.astra.spi.money.Money;
+import io.astra.spi.time.BusinessClock;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -34,6 +35,7 @@ class InvoiceReceipts {
     private static final Duration CLOCKS_MAY_DIFFER = Duration.ofMinutes(10);
 
     @Inject DocumentService docs;
+    @Inject BusinessClock clock;
 
     /** Who issues invoices; empty until somebody has entered the company. */
     Optional<Seller> seller() {
@@ -73,14 +75,16 @@ class InvoiceReceipts {
 
     /**
      * When the sale was made: as the device says, which has taken the known error of its clock off already. A receipt may arrive
-     * days later, but it was made neither after it arrived nor before its shift was opened. Then nobody knows the right time, and
-     * the one of its arrival is the best there is.
+     * days later, but it was made neither after it arrived nor before its shift was opened. Then nobody knows the right time. The
+     * one of its arrival is the best there is, as long as it arrived on the day of business that it belongs to. When it arrived on
+     * another one, the invoice must not take that date by itself, so it gets the time at which the shift of that day was opened.
      */
     private OffsetDateTime time(Document sale) {
         OffsetDateTime made = OffsetDateTime.parse(sale.getString("device_time"));
         OffsetDateTime received = OffsetDateTime.parse(sale.getString("received_at"));
         OffsetDateTime opened = OffsetDateTime.parse(docs.get(Pos.SHIFT, sale.getString("shift")).orElseThrow().getString("opened_at"));
-        return made.isAfter(received.plus(CLOCKS_MAY_DIFFER)) || made.isBefore(opened.minus(CLOCKS_MAY_DIFFER)) ? received : made;
+        if (!made.isAfter(received.plus(CLOCKS_MAY_DIFFER)) && !made.isBefore(opened.minus(CLOCKS_MAY_DIFFER))) return made;
+        return clock.dateOf(received.toInstant()).equals(LocalDate.parse(sale.getString("business_date"))) ? received : opened;
     }
 
     private static Buyer buyer(Document invoice) {

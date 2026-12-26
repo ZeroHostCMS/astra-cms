@@ -1304,6 +1304,32 @@ class RetailInvoiceTest {
         assertEquals(OffsetDateTime.parse(before.getString("received_at")).toInstant(), toldTime(t, before));
     }
 
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-other-day/accountant")
+    void aSaleWithATimeThatCannotBeIsNotInvoicedWithTheDayOnWhichItHappenedToArrive() {
+        String t = "inv-other-day";
+        shop(t, "VND", "Deduction");
+        try (FakeSepay sepay = new FakeSepay()) {
+            sepayIsLive(t, sepay);
+            enter(t, "environment", "production");
+            String shift = shift(t, "K1", AN);
+            OffsetDateTime now = TenantContext.call(t, () -> clock.now().toOffsetDateTime());
+            OffsetDateTime opened = now.minusDays(1);
+            TenantContext.run(t, () -> store.updateSystemFields("PosShift", shift, store.get("PosShift", shift).orElseThrow().version(),
+                    Map.of("opened_at", opened.toString(), "business_date", opened.toLocalDate().toString())).orElseThrow());
+            // Before its shift, after its arrival, and so far ahead that the invoice would go out by itself some day
+            for (OffsetDateTime wrong : List.of(now.minusDays(5), now.plusHours(2), now.plusDays(3))) {
+                Document sale = sell(t, shift, Map.of("device_time", wrong.toString()), "LATTE 1 54000 8 4000");
+                assertEquals(opened.toInstant(), toldTime(t, sale));
+                jobs.runFor(t);
+                assertEquals("Refused retail-einvoice-sepay.another-day", said(t, sale, "status", "reason_code"));
+                assertEquals(List.of(), sepay.sent);
+            }
+        } finally {
+            forget(t);
+        }
+    }
+
     private java.time.Instant toldTime(String tenant, Document sale) { return TenantContext.call(tenant, () -> receipts.of(sale, invoice(tenant, sale)).time().toInstant()); }
 
     // --- Years of invoices ---
