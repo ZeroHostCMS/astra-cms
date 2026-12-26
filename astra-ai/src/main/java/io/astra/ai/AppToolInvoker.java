@@ -1,5 +1,6 @@
 package io.astra.ai;
 
+import io.astra.doctype.privacy.PiiMasking;
 import io.astra.doctype.permission.DocPermissions;
 import io.astra.doctype.permission.DocPermissions.Action;
 import io.astra.doctype.sync.SyncWatermark;

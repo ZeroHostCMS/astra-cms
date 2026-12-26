@@ -64,6 +64,7 @@ public class TenantResource {
     @POST
     @RolesAllowed(Memberships.PLATFORM_ADMIN)
     public Response create(CreateTenant body) {
+        requirePlatformAdmin();
         if (body == null || body.id() == null || !body.id().matches(TENANT_ID)) {
             throw IamException.badRequest(Message.of("iam.tenant.id-invalid", "pattern", TENANT_ID));
         }
@@ -75,6 +76,7 @@ public class TenantResource {
     @Path("/{tenant}")
     @RolesAllowed(Memberships.PLATFORM_ADMIN)
     public KeycloakDirectory.Tenant update(@PathParam("tenant") String tenant, UpdateTenant body) {
+        requirePlatformAdmin();
         if (body == null) throw IamException.badRequest(Message.of("iam.body.required"));
         return directory.updateTenant(tenant, body.name(), body.publicSignup());
     }
@@ -154,6 +156,11 @@ public class TenantResource {
     private KeycloakDirectory.Member member(String tenant, String userId) {
         return directory.members(tenant).stream().filter(x -> x.userId().equals(userId)).findFirst()
                 .orElseThrow(() -> IamException.notFound(Message.of("iam.user.not-found", "user", userId)));
+    }
+
+    /** The annotation knows the role of the token only; it does not hold for the account of an AI agent. */
+    private void requirePlatformAdmin() {
+        if (!Memberships.of(identity).platformAdmin()) throw IamException.forbidden(Message.of("iam.platform.agent"));
     }
 
     private void requireTenantAdmin(String tenant) {

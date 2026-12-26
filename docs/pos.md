@@ -284,6 +284,8 @@ The backtest assumes that customers would have bought exactly the same. **It is 
 
 When an account with the role `release-bot` tries to approve, the server refuses, and no tool can approve for anybody. The agent can also list the facts of a shift (`pos_shift_explain`). It does not say why cash is missing.
 
+The server also refuses such an account, whatever other roles it was given, when it tries to change the bank account for VietQR, set a price, change the options of the menu, cancel a promotion, or open, count or close a shift. The role `admin` has no effect on it, so it cannot make itself a second account either. These refusals hold only for an agent with an account of its own: with the token of a person it can do what that person can.
+
 ## Retail invoices
 
 The receipt of the till is not a tax invoice. Electronic invoices are made separately, in the background, by a plugin for the provider **SePay**.

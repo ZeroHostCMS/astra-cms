@@ -6,10 +6,12 @@ import io.astra.apps.pos.PosShiftExplainTool;
 import io.astra.apps.pos.PosStockVarianceTool;
 import io.astra.apps.pos.PriceBooks;
 import io.astra.apps.pos.Priced;
+import io.astra.doctype.privacy.PiiMasking;
 import io.astra.doctype.registry.DocTypeRegistry;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.doctype.store.TenantTransactions;
 import io.astra.spi.doc.DocValidationException;
+import io.astra.kernel.security.Memberships;
 import io.astra.spi.doc.Document;
 import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.tenant.TenantContext;
@@ -77,6 +79,7 @@ class PosAgentTest {
     @Inject PriceBooks books;
     @Inject BusinessClock clock;
     @Inject DocTypeRegistry types;
+    @Inject PiiMasking pii;
     @Inject PosPromotionBacktestTool backtest;
     @Inject PosShiftExplainTool explain;
     @Inject PosStockVarianceTool variance;
@@ -895,6 +898,106 @@ class PosAgentTest {
         in("agent-both").body("{\"shift\":\"" + shift + "\",\"note\":\"fine\"}").post("/api/doc/PosShiftReview?submit=true").then().statusCode(403)
                 .body("code", equalTo("pos.review.agent-reviews"));
         TenantContext.run("agent-both", () -> assertEquals("true", store.get("PosShift", shift).orElseThrow().getString("needs_review")));
+    }
+
+    /** The account of an agent that somebody also made an admin, a manager and an accountant. */
+    @Test
+    @TestSecurity(user = "u-all", roles = {Memberships.PLATFORM_ADMIN, "/tenants/agent-all/release-bot", "/tenants/agent-all/admin", "/tenants/agent-all/store-manager", "/tenants/agent-all/accountant"})
+    void anAgentWithEveryRoleTouchesNeitherMoneyNorPricesNorShifts() {
+        String t = "agent-all";
+        shop(t);
+        Map<String, String> made = TenantContext.call(t, () -> {
+            store.insert("PosBankAccount", Map.of("bank_bin", "970436", "account_number", "0011", "holder", "SHOP"), "fixture");
+            store.insert("ModifierGroup", Map.of("code", "TOP", "title", "Topping", "applies_to", List.of(Map.of("item", "MILKTEA")),
+                    "options", List.of(Map.of("code", "PEARL", "title", "Pearls", "price_change", 5000))), "fixture");
+            Document promotion = store.insert("PosPromotion", Map.of("title", "Ten off", "kind", "PercentOff", "percent", 10, "start_date", clock.today().toString()), "fixture");
+            store.submit("PosPromotion", promotion.name()).orElseThrow();
+            return Map.of("promotion", promotion.name(), "shift", shift("K1"));
+        });
+
+        refused(in(t).body("{\"account_number\":\"0099\"}").put("/api/doc/PosBankAccount/all-stores"), "pos.bank.agent-changes");
+        refused(in(t).body("{\"store\":\"S1\",\"bank_bin\":\"970436\",\"account_number\":\"0099\",\"holder\":\"X\"}").post("/api/doc/PosBankAccount"), "pos.bank.agent-changes");
+        for (String price : List.of("1", "null")) refused(in(t).body("{\"sale_price\":" + price + ",\"sellable\":false}").put("/api/doc/Item/MILKTEA"), "erp.item.agent-prices");
+        in(t).body("{\"title\":\"Milk tea\"}").put("/api/doc/Item/MILKTEA").then().statusCode(200).body("data.sale_price", equalTo(40000));
+        refused(in(t).body("{\"group\":\"BAKERY\"}").put("/api/doc/Item/MILKTEA"), "erp.item.agent-prices");
+        for (String change : List.of("\"min_choices\":1", "\"active\":false", "\"applies_to\":[{\"item\":\"SODA\"}]", "\"options\":[{\"code\":\"PEARL\",\"title\":\"Pearls\",\"price_change\":0}]")) {
+            refused(in(t).body("{" + change + "}").put("/api/doc/ModifierGroup/TOP"), "pos.modifier.agent-changes");
+        }
+        refused(in(t).post("/api/doc/PosPromotion/" + made.get("promotion") + "/cancel"), "pos.promotion.agent-cancels");
+        refused(in(t).body("{\"register\":\"K2\",\"device\":\"tablet-K2\",\"opening_cash\":0}").post("/api/doc/PosShift"), "pos.shift.agent-handles");
+        refused(in(t).body("{\"counted_cash\":1}").put("/api/doc/PosShift/" + made.get("shift")), "pos.shift.agent-handles");
+        refused(in(t).post("/api/doc/PosShift/" + made.get("shift") + "/submit"), "pos.shift.agent-handles");
+        // Nor does it get out of being an agent: it adds no second account, changes nobody's role, and shapes no DocType.
+        for (io.restassured.response.Response answer : List.of(in(t).get("/api/iam/tenants/" + t + "/members"),
+                in(t).body("{\"username\":\"second\",\"role\":\"admin\",\"temporaryPassword\":\"x\"}").post("/api/iam/tenants/" + t + "/members"),
+                in(t).body("{\"role\":\"admin\"}").put("/api/iam/tenants/" + t + "/members/u-all"), in(t).delete("/api/iam/tenants/" + t + "/members/u-all"))) {
+            refused(answer, "iam.tenant.admin-required");
+        }
+        refused(in(t).body("{\"id\":\"agent-own\",\"name\":\"Own\",\"publicSignup\":true}").post("/api/iam/tenants"), "iam.platform.agent");
+        refused(in(t).body("{\"publicSignup\":true}").put("/api/iam/tenants/" + t), "iam.platform.agent");
+        in(t).contentType("text/plain").body("doctype: Customer").put("/api/overlay/Customer").then().statusCode(403);
+        assertTrue(tool(t, "create_document", "{\"doctype\":\"PosBankAccount\",\"data\":{\"store\":\"S1\",\"bank_bin\":\"970436\",\"account_number\":\"0099\",\"holder\":\"X\"}}")
+                .getBoolean("result.isError"));
+
+        TenantContext.run(t, () -> {
+            assertEquals("0011", store.get("PosBankAccount", "all-stores").orElseThrow().getString("account_number"));
+            assertEquals(1, store.find("PosBankAccount", Map.of(), 10).size());
+            assertEquals(1, store.get("PosPromotion", made.get("promotion")).orElseThrow().docstatus());
+            Document shift = store.get("PosShift", made.get("shift")).orElseThrow();
+            assertEquals(0, shift.docstatus());
+            assertEquals(null, shift.get("counted_cash"));
+        });
+    }
+
+    /** A tenant can let agents write documents with personal rows and translations, although no DocType of the platform does. */
+    @Test
+    void theMaskOfARowOrATranslationIsNotWrittenBack() {
+        TenantContext.run("agent-mask", () -> {
+            Document sheet = new Document("TestSheet", Map.of("lines", List.of(Map.of("row_id", "r1", "qty", 1, "phone", "0901234567"), Map.of("row_id", "r2", "qty", 1, "phone", "0907654321"))));
+            Map<String, Object> patch = new HashMap<>(Map.of("lines", List.of(Map.of("row_id", "r1", "qty", 2, "phone", "*******567"),
+                    Map.of("row_id", "r2", "qty", 1, "phone", "0911111111"), Map.of("qty", 3, "phone", "*******567"))));
+            pii.dropMasked(sheet, patch);
+            assertEquals(List.of(Map.of("row_id", "r1", "qty", 2, "phone", "0901234567"), Map.of("row_id", "r2", "qty", 1, "phone", "0911111111"), Map.of("qty", 3, "phone", "*******567")), patch.get("lines"));
+
+            Document notice = new Document("TestNotice", Map.of("contact", "Lan Anh", Document.TRANSLATIONS, Map.of("en", Map.of("contact", "Miss Lan"))));
+            for (String masked : List.of("L*** A***", "M*** L***")) {   // the language of the text is in a header, which this does not see
+                patch = new HashMap<>(Map.of("contact", masked, "priority", 1, "translations", Map.of("en", Map.of("contact", masked, "headline", "Hi"))));
+                pii.dropMasked(notice, patch);
+                assertEquals(Map.of("priority", 1, "translations", Map.of("en", Map.of("headline", "Hi"))), patch);
+            }
+        });
+        assertThrows(LocalizedException.class, () -> TenantContext.run("agent-mask", () -> pii.requireNoPersonalFilter("Customer", Set.of("phone__gt"))));
+    }
+
+    private static void refused(io.restassured.response.Response answer, String code) { answer.then().statusCode(403).body("code", equalTo(code)); }
+
+    @Test
+    @TestSecurity(user = "u-pii", roles = {"/tenants/agent-pii/release-bot", "/tenants/agent-pii/sales", "/tenants/agent-person/admin"})
+    void anAgentSeesNoPersonalDataOverRestEither() {
+        for (String t : List.of("agent-pii", "agent-person")) {
+            TenantContext.run(t, () -> store.insert("Customer", Map.of("code", "C1", "customer_name", "Shop", "phone", "0901234567", "address", "12 Hang Bac"), "fixture"));
+        }
+        String url = "/api/doc/Customer/C1";
+        in("agent-person").get(url).then().statusCode(200).body("data.phone", equalTo("0901234567"));
+        in("agent-person").get("/api/doc/Customer?phone=0901234567").then().statusCode(200).body("name", contains("C1"));
+
+        in("agent-pii").get(url).then().statusCode(200).body("data.phone", equalTo("*******567")).body("data.address", equalTo("1*** H*** B***")).body("data.customer_name", equalTo("Shop"));
+        in("agent-pii").get(url + "?locale=all").then().statusCode(200).body("data.phone", equalTo("*******567"));
+        in("agent-pii").get("/api/doc/Customer").then().statusCode(200).body("data.phone", contains("*******567"));
+        for (String value : List.of("0901234567", "0900000000")) {   // the answer does not tell whether there is one
+            refused(in("agent-pii").get("/api/doc/Customer?phone=" + value), "permission.personal-filter");
+            assertEquals("permission.personal-filter", refusal("agent-pii", "search_documents", "{\"doctype\":\"Customer\",\"filters\":{\"phone\":\"" + value + "\"}}"));
+        }
+        in("agent-pii").get("/api/doc/Customer?code=C1").then().statusCode(200).body("name", contains("C1"));
+
+        // Sent back as it was read, the mask does not replace what is stored; a new value does, and comes back masked.
+        in("agent-pii").body("{\"customer_name\":\"New\",\"phone\":\"*******567\",\"address\":\"5 Hang Gai\"}").put(url).then().statusCode(200)
+                .body("data.customer_name", equalTo("New")).body("data.address", equalTo("5*** H*** G***"));
+        TenantContext.run("agent-pii", () -> {
+            Document customer = store.get("Customer", "C1").orElseThrow();
+            assertEquals("0901234567", customer.getString("phone"));
+            assertEquals("5 Hang Gai", customer.getString("address"));
+        });
     }
 
     @Test

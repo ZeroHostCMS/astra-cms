@@ -1,6 +1,7 @@
 package io.astra.ai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.astra.doctype.privacy.PiiMasking;
 import io.astra.doctype.ledger.LedgerStore;
 import io.astra.doctype.permission.DocPermissions;
 import io.astra.doctype.permission.DocPermissions.AccessDeniedException;
@@ -24,6 +25,7 @@ import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import io.astra.spi.tenant.TenantProfile;
+import io.astra.spi.security.Caller;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
@@ -70,6 +72,7 @@ public class McpServer {
     @Inject DocPermissions permissions;
     @Inject LedgerStore ledger;
     @Inject PiiMasking pii;
+    @Inject Caller caller;
     @Inject SyncWatermark watermark;
     @Inject AppToolInvoker appTools;
     @Inject ObjectMapper json;
@@ -232,6 +235,7 @@ public class McpServer {
         Optional<String> onlyOwner = permissions.requireReadOwner(doctype, tenant.roles(), tenant.userId());
         Map<String, String> filters = new LinkedHashMap<>();
         if (args.get("filters") instanceof Map<?, ?> f) f.forEach((k, v) -> filters.put(String.valueOf(k), String.valueOf(v)));
+        if (caller.isAgent()) pii.requireNoPersonalFilter(doctype, filters.keySet());
         int limit = args.get("limit") instanceof Number n ? Math.max(1, Math.min(50, n.intValue())) : 10;
         return store.page(doctype, filters, limit, 0, null, onlyOwner).docs().stream().map(this::doc).toList();
     }

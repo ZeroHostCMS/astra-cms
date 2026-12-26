@@ -78,6 +78,9 @@ public class PosPromotionHook implements DocLifecycleHook {
         check(promotion);   // a draft from before a rule was added
     }
 
+    @Override
+    public void onCancel(Document promotion) { Pos.requirePerson(caller, "pos.promotion.agent-cancels"); }
+
     /** A revision is a copy of the cancelled offer, so it still came from the agent. */
     private boolean revisesOneOfAnAgent(Document promotion) {
         return promotion.amendedFrom() != null && docs.get(DOCTYPE, promotion.amendedFrom()).filter(p -> Pos.yes(p.get(BY_AGENT))).isPresent();

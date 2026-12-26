@@ -284,6 +284,8 @@ Cách tính này giả định khách vẫn mua y như cũ. **Đây không phả
 
 Tài khoản có vai trò `release-bot` mà duyệt thì bị máy chủ từ chối, và không có tool nào duyệt thay cho ai. Agent cũng liệt kê được các dữ kiện của một ca (`pos_shift_explain`), nhưng không nói vì sao thiếu tiền.
 
+Máy chủ cũng từ chối tài khoản này, dù nó được gán thêm vai trò nào, khi nó đổi tài khoản ngân hàng nhận tiền VietQR, đặt giá, đổi các lựa chọn của thực đơn, hủy khuyến mãi, hoặc mở ca, đếm tiền và đóng ca. Vai trò `admin` không có tác dụng với tài khoản này, nên nó cũng không tự tạo được tài khoản thứ hai. Các giới hạn này chỉ có tác dụng khi agent có tài khoản riêng: cầm token của một người thì nó làm được mọi việc người đó làm được.
+
 ## Hóa đơn bán lẻ
 
 Phiếu của máy bán hàng không phải là hóa đơn thuế. Hóa đơn điện tử được lập riêng, ở chế độ nền, qua một plugin cho nhà cung cấp **SePay**.

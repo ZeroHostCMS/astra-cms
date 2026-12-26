@@ -54,6 +54,7 @@ public class PosShiftHook implements DocLifecycleHook {
 
     @Override
     public void beforeSave(Document shift) {
+        Pos.requirePerson(caller, "pos.shift.agent-handles");
         List<Message> errors = new ArrayList<>();
         if (Pos.blank(shift.get("register"))) errors.add(Message.of("doctype.field.required", "field", "register"));
         if (Pos.blank(shift.get("opening_cash"))) errors.add(Message.of("doctype.field.required", "field", "opening_cash"));
@@ -72,6 +73,7 @@ public class PosShiftHook implements DocLifecycleHook {
      */
     @Override
     public void onSubmit(Document shift) {
+        Pos.requirePerson(caller, "pos.shift.agent-handles");
         boolean manager = Pos.manages(caller);
         if (!manager && !Objects.equals(shift.owner(), caller.userId())) throw new LocalizedException(403, Message.of("pos.shift.not-yours"));
         docs.lock(Pos.ACCOUNTS, Pos.ACCOUNTS_NAME, LockMode.SHARED);

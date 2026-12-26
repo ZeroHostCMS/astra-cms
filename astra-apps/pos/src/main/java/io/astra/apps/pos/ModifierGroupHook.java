@@ -6,6 +6,7 @@ import io.astra.spi.doc.DocumentService;
 import io.astra.spi.doc.DocumentService.Selection;
 import io.astra.spi.hook.DocLifecycleHook;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.security.Caller;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -35,12 +36,14 @@ public class ModifierGroupHook implements DocLifecycleHook {
     private static final int MAX_ITEMS = 5000;
 
     @Inject DocumentService docs;
+    @Inject Caller caller;
 
     @Override
     public String doctype() { return "ModifierGroup"; }
 
     @Override
     public void beforeSave(Document group) {
+        Pos.requirePerson(caller, "pos.modifier.agent-changes");   // which items, how many choices, which options: all of it changes what customers pay
         List<Message> errors = new ArrayList<>();
         String code = group.getString("code");
         if (group.name() != null && !group.name().equals(code)) {

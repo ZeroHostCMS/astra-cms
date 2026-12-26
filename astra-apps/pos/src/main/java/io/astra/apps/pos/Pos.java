@@ -1,5 +1,6 @@
 package io.astra.apps.pos;
 
+import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
 import io.astra.spi.security.Caller;
 
@@ -32,9 +33,6 @@ final class Pos {
 
     private static final List<String> MANAGERS = List.of("store-manager", "admin");
 
-    /** The role of an AI agent's token. What it drafts is marked, and it approves nothing, whatever other roles it was given. */
-    private static final String AGENT = "release-bot";
-
     private Pos() { }
 
     /** The roles that may read PosSaleCost: the DocType's own permissions, which an app cannot ask for. */
@@ -46,7 +44,13 @@ final class Pos {
      */
     static boolean readsCosts(Caller caller) { return caller.roles().stream().anyMatch(COST_READERS::contains); }
 
-    static boolean isAgent(Caller caller) { return caller.roles().contains(AGENT); }
+    /** An AI agent. What it drafts is marked, and it approves nothing, whatever other roles it was given. */
+    static boolean isAgent(Caller caller) { return caller.isAgent(); }
+
+    /** Refuses an AI agent what only a person may do, such as moving money or changing what customers pay. */
+    static void requirePerson(Caller caller, String code) {
+        if (caller.isAgent()) throw new LocalizedException(403, Message.of(code));
+    }
 
     /** Whether the caller runs a store. Outside a request the system itself is at work, which nobody restricts. */
     static boolean manages(Caller caller) { return caller.userId() == null || MANAGERS.stream().anyMatch(caller.roles()::contains); }

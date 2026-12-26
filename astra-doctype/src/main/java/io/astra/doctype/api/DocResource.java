@@ -2,6 +2,7 @@ package io.astra.doctype.api;
 
 import io.astra.doctype.permission.DocPermissions;
 import io.astra.doctype.permission.DocPermissions.Action;
+import io.astra.doctype.privacy.PiiMasking;
 import io.astra.doctype.store.DocumentStore;
 import io.astra.kernel.tenant.TenantRequest;
 import io.astra.kernel.tenant.TenantScope;
@@ -9,6 +10,7 @@ import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.security.Caller;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -41,6 +43,7 @@ import java.util.Optional;
  * then runs on a virtual thread with the request's tenant bound in the ScopedValue scope.
  * To a caller who may read only their own documents, another person's answers like a name that does not exist,
  * whatever the action.
+ * An AI agent with an account of its own sees personal fields masked, as in the MCP tools, and cannot search by them.
  */
 @Path("/api/doc/{doctype}")
 @Produces(MediaType.APPLICATION_JSON)
@@ -53,6 +56,8 @@ public class DocResource {
     @Inject DocPermissions permissions;
     @Inject TenantScope scope;
     @Inject DocView view;
+    @Inject Caller caller;
+    @Inject PiiMasking pii;
 
     /** Value of the query parameter {@code locale} that asks for every language. */
     private static final String ALL = "all";
@@ -80,6 +85,7 @@ public class DocResource {
         });
         boolean all = filters.remove("locale", ALL);
         return scoped(() -> {
+            if (caller.isAgent()) pii.requireNoPersonalFilter(doctype, filters.keySet());
             DocumentStore.Page page = store.page(doctype, filters, Math.clamp(limit, 1, 200), Math.max(offset, 0), after, onlyOwner);
             Response.ResponseBuilder ok = Response.ok(page.docs().stream().map(d -> toJson(d, all)).toList());
             if (page.next() != null) ok.header("X-Next-Cursor", page.next());
@@ -155,11 +161,13 @@ public class DocResource {
                                       @HeaderParam(HttpHeaders.IF_MATCH) String read,
                                       Map<String, Object> patch) {
         // The permission check (if-owner rules need the stored document) runs inside the update's transaction.
-        return scoped(() -> store.update(doctype, name, patch, language,
+        Map<String, Object> changes = patch == null ? null : new LinkedHashMap<>(patch);
+        return scoped(() -> store.update(doctype, name, changes, language,
                         existing -> {
                             if (hidden(existing)) throw notFound(doctype, name);
                             permissions.requireWrite(doctype, tenant.roles(), tenant.userId(), existing);
                             requireVersion(existing, read);
+                            if (caller.isAgent() && changes != null) pii.dropMasked(existing, changes);
                         })
                 .map(this::toJson)
                 .orElseThrow(() -> notFound(doctype, name)));
@@ -246,6 +254,6 @@ public class DocResource {
         m.put("amendedFrom", d.amendedFrom());
         m.put("data", view.data(d));
         if (allLanguages) m.put("translations", view.translations(d));
-        return m;
+        return caller.isAgent() ? pii.maskDocument(m) : m;
     }
 }

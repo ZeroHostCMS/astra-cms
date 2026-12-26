@@ -253,6 +253,35 @@ class TenantMembersTest {
         assertEquals(List.of("password"), realm().users().get(accounts(name).getFirst().getId()).credentials().stream().map(c -> c.getType()).toList());
     }
 
+    private void subGroup(String parent, String name) {
+        GroupRepresentation group = new GroupRepresentation();
+        group.setName(name);
+        realm().groups().group(parent).subGroup(group).close();
+    }
+
+    /** An agent with the role admin administers nothing, so it is not the admin that a tenant has to keep. */
+    @Test
+    void anAgentIsNotTheLastAdministrator() {
+        String platform = token("platform", "Astra@123");
+        String shop = "shop-" + UUID.randomUUID().toString().substring(0, 8);
+        String tenants = realm().getGroupByPath("/tenants").getId();   // not through the API, which would also make the role that cannot be made
+        subGroup(tenants, shop);
+        for (String role : List.of("admin", "reader", "release-bot")) subGroup(realm().getGroupByPath("/tenants/" + shop).getId(), role);
+        String members = "/api/iam/tenants/" + shop + "/members/";
+        String person = add(platform, shop, someone(), "admin").then().statusCode(201).extract().path("userId");
+        String bot = someone();
+        String agent = add(platform, shop, bot, "release-bot").then().statusCode(201).extract().path("userId");
+        realm().users().get(agent).joinGroup(realm().getGroupByPath("/tenants/" + shop + "/admin").getId());   // by hand, in Keycloak
+        realm().users().get(agent).resetPassword(permanent());
+        given().auth().oauth2(token(bot, PASSWORD)).get(members).then().statusCode(403).body("code", equalTo("iam.tenant.admin-required"));
+
+        given().auth().oauth2(platform).delete(members + person).then().statusCode(409).body("code", equalTo("iam.tenant.last-admin"));
+        given().auth().oauth2(platform).contentType("application/json").body(Map.of("role", "reader")).put(members + person).then().statusCode(409);
+        given().auth().oauth2(platform).delete(members + agent).then().statusCode(204);
+        add(platform, shop, someone(), "admin").then().statusCode(201);
+        given().auth().oauth2(platform).delete(members + person).then().statusCode(204);
+    }
+
     @Test
     void anAdministratorOfAnotherTenantAddsNobodyAndNoGroup() {
         older("saigon-express");

@@ -2,6 +2,7 @@ package io.astra.iam;
 
 import io.astra.kernel.security.Memberships;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.security.Caller;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.WebApplicationException;
@@ -175,7 +176,9 @@ public class ScimDirectory {
             Set<String> remaining = new HashSet<>(all);
             remaining.removeAll(remove);
             remaining.addAll(add);
-            if (remaining.isEmpty()) throw IamException.conflict(Message.of("iam.tenant.last-admin", "tenant", tenant));
+            Set<String> agents = directory.memberIds(tenant, Caller.AGENT_ROLE);
+            remaining.removeAll(agents);   // they administer nothing, so none of them can be the last admin
+            if (remaining.isEmpty() && !agents.containsAll(remove)) throw IamException.conflict(Message.of("iam.tenant.last-admin", "tenant", tenant));
         }
         for (String id : add) directory.realm().users().get(id).joinGroup(g.getId());
         for (String id : remove) directory.realm().users().get(id).leaveGroup(g.getId());

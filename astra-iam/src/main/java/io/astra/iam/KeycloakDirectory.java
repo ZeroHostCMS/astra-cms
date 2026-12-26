@@ -2,6 +2,7 @@ package io.astra.iam;
 
 import io.astra.kernel.security.Memberships;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.security.Caller;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.WebApplicationException;
@@ -20,7 +21,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Tenants and their members, stored in Keycloak as groups {@code /tenants/<tenant>/<role>}. Group
@@ -201,11 +204,19 @@ public class KeycloakDirectory {
     }
 
     void guardLastAdmin(String tenant, String leavingUserId) {
-        long otherAdmins = roleGroup(tenant, ADMIN_ROLE).stream()
-                .flatMap(g -> realm().groups().group(g.getId()).members(0, 10_000, true).stream())
-                .filter(u -> !u.getId().equals(leavingUserId))
-                .count();
-        if (otherAdmins == 0) throw IamException.conflict(Message.of("iam.tenant.last-admin", "tenant", tenant));
+        Set<String> agents = memberIds(tenant, Caller.AGENT_ROLE);
+        if (agents.contains(leavingUserId)) return;   // administered nothing
+        Set<String> others = memberIds(tenant, ADMIN_ROLE);
+        others.removeAll(agents);
+        others.remove(leavingUserId);
+        if (others.isEmpty()) throw IamException.conflict(Message.of("iam.tenant.last-admin", "tenant", tenant));
+    }
+
+    /** Who has the role in the tenant. An AI agent that also has the role {@link #ADMIN_ROLE} administers nothing ({@link Memberships}). */
+    Set<String> memberIds(String tenant, String role) {
+        Set<String> out = new HashSet<>();
+        roleGroup(tenant, role).ifPresent(g -> realm().groups().group(g.getId()).members(0, 10_000, true).forEach(u -> out.add(u.getId())));
+        return out;
     }
 
     private void requireTenant(String tenant) {

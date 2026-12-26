@@ -4,7 +4,9 @@ import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
 import io.astra.spi.hook.DocLifecycleHook;
+import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.security.Caller;
 import io.astra.spi.stock.StockLedger;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -29,12 +31,14 @@ public class ItemHook implements DocLifecycleHook {
 
     @Inject DocumentService docs;
     @Inject StockLedger stock;
+    @Inject Caller caller;
 
     @Override
     public String doctype() { return "Item"; }
 
     @Override
     public void beforeSave(Document item) {
+        if (caller.isAgent() && changesPrice(item)) throw new LocalizedException(403, Message.of("erp.item.agent-prices"));
         List<Message> errors = new ArrayList<>();
         Masters.requireSameCode(item, errors);
         if (!Masters.blank(item.get("sale_price")) && item.money("sale_price").signum() < 0) {
@@ -49,6 +53,18 @@ public class ItemHook implements DocLifecycleHook {
         checkUnits(item, errors);
         if (item.name() != null) docs.get("Item", item.name()).ifPresent(before -> checkStock(before, item, errors));
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
+    }
+
+    /** The price itself, or the group, which decides what options and offers there are for the item. */
+    private boolean changesPrice(Document item) {
+        Document before = item.name() == null ? null : docs.get("Item", item.name()).orElse(null);
+        if (before != null && !Objects.equals(before.getString("group"), item.getString("group"))) return true;
+        Object old = before == null ? null : before.get("sale_price");
+        Object now = item.get("sale_price");
+        if (Masters.blank(old) || Masters.blank(now)) return Masters.blank(old) != Masters.blank(now);
+        BigDecimal was = Masters.number(old);
+        BigDecimal price = Masters.number(now);
+        return was == null || price == null ? !old.toString().equals(now.toString()) : was.compareTo(price) != 0;
     }
 
     /** Anything but an explicit no counts as yes, so a value that only looks true cannot skip the price. */

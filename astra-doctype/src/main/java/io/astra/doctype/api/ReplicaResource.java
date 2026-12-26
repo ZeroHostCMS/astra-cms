@@ -1,6 +1,7 @@
 package io.astra.doctype.api;
 
 import io.astra.doctype.permission.DocPermissions;
+import io.astra.doctype.privacy.PiiMasking;
 import io.astra.doctype.permission.DocPermissions.Action;
 import io.astra.doctype.store.TenantTransactions;
 import io.astra.doctype.sync.SyncWatermark;
@@ -8,6 +9,7 @@ import io.astra.kernel.tenant.TenantRequest;
 import io.astra.kernel.tenant.TenantScope;
 import io.astra.spi.i18n.LocalizedException;
 import io.astra.spi.i18n.Message;
+import io.astra.spi.security.Caller;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.DefaultValue;
@@ -40,6 +42,8 @@ public class ReplicaResource {
     @Inject TenantScope scope;
     @Inject DocPermissions permissions;
     @Inject SyncWatermark watermark;
+    @Inject Caller caller;
+    @Inject PiiMasking pii;
 
     /** replica table → source DocType, e.g. {@code replica_waybill:Waybill,replica_order:CustomerOrder}. */
     @ConfigProperty(name = "astra.cdc.replicas", defaultValue = "replica_waybill:Waybill,replica_order:CustomerOrder")
@@ -79,7 +83,7 @@ public class ReplicaResource {
         m.put("table", table);
         m.put("source", source);
         m.put("sync", watermark.status());
-        m.put("rows", rows);
+        m.put("rows", caller.isAgent() ? scope.call(() -> rows.stream().map(row -> pii.maskRow(source, row)).toList()) : rows);
         return m;
     }
 

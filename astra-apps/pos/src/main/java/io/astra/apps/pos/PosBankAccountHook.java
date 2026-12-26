@@ -46,6 +46,7 @@ public class PosBankAccountHook implements DocLifecycleHook {
 
     @Override
     public void beforeSave(Document account) {
+        Pos.requirePerson(caller, "pos.bank.agent-changes");
         List<Message> errors = new ArrayList<>();
         String id = Pos.blank(account.get("store")) ? EVERY_STORE : ONE_STORE + account.getString("store");
         if (account.name() != null && !account.name().equals(id)) errors.add(Message.of("pos.bank.store-fixed", "field", "store"));
