@@ -110,7 +110,8 @@ public final class TestPlugins {
         return jar(manifest, sources, Map.of());
     }
 
-    private static byte[] jar(String manifest, Map<String, String> sources, Map<String, String> files) {
+    /** @param files further entries by path, such as the sentences of the plugin */
+    public static byte[] jar(String manifest, Map<String, String> sources, Map<String, String> files) {
         Map<String, byte[]> classes = compile(sources);
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         // Entries carry a fixed time and a stable order, so building the same plugin twice gives the same bytes (and

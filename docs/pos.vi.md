@@ -21,22 +21,68 @@ Trang này dành cho chủ quán và người cài đặt. Trang chỉ nói về
 ## Dùng thử với quán demo
 
 ```bash
-make k3d-up && make demo-seed             # toàn bộ nền tảng và dữ liệu demo, trên Kubernetes ở máy bạn
+make k3d-up                               # toàn bộ nền tảng, trên Kubernetes ở máy bạn
+make demo-seed                            # dữ liệu demo, chỉ chạy một lần
 open http://localhost:8080/pos/           # máy bán hàng
 open http://localhost:8080/desk/          # Desk, nơi thiết lập quán
 ```
 
-`make demo-seed` tạo sẵn một quán cà phê trong tenant `saigon-express`: một quầy, ba món để bán, công thức và hàng trong kho. Mật khẩu của mọi người là `Astra@123`.
+`make demo-seed` tạo sẵn một quán cà phê trong tenant `demo-cafe`: hai cửa hàng, mỗi cửa hàng một quầy, 30 món có cỡ, tùy chọn và công thức, hàng có sẵn trong kho, và phiếu bán của 14 ngày qua. Mật khẩu của mọi người là `Astra@123`.
 
 | Người dùng | Vai trò | Làm gì |
 | --- | --- | --- |
-| `phuc` | quản lý cửa hàng | Đăng nhập máy bán hàng trước và chọn quầy cho máy này |
-| `yen` | thu ngân | Sau đó mở ca và bán hàng |
-| `khoa` | kế toán | Tài khoản kế toán, thuế, tài khoản ngân hàng |
-| `mai` | quản trị viên | Làm được mọi việc ở trên |
-| `aibot` | `release-bot` | Tài khoản của AI agent: chỉ đề xuất, không duyệt được |
+| `vy` | quản lý cửa hàng | Đăng nhập máy bán hàng trước và chọn quầy cho máy này |
+| `bao`, `tam` | thu ngân của cửa hàng CAFE1 (quầy K1) và CAFE2 (quầy K2) | Sau đó mở ca và bán hàng |
+| `nga` | kế toán | Tài khoản kế toán, thuế, tài khoản ngân hàng, hóa đơn điện tử |
+| `quan` | quản trị viên | Làm được mọi việc ở trên |
+| `cafebot` | `release-bot` | Tài khoản của AI agent: chỉ đề xuất, không duyệt được |
 
-Tài khoản ngân hàng của bản demo là giả. Đừng chuyển tiền vào đó.
+Tài khoản ngân hàng của bản demo là giả. Đừng chuyển tiền vào đó. Tenant `saigon-express` có một quán nhỏ hơn, bán ba món và chưa có phiếu nào: quản lý `phuc`, thu ngân `yen`.
+
+### Xem một ngày ở quầy
+
+```bash
+make demo-pos                             # HEADED=1 để thấy trình duyệt, PAUSE=0 để không phải bấm Enter
+```
+
+Script dùng máy bán hàng thật trong trình duyệt và kiểm tra từng con số trên máy chủ:
+
+1. `vy` gắn trình duyệt với quầy K1, `bao` mở ca.
+2. Bán hai phiếu, một phiếu tiền mặt và một phiếu VietQR.
+3. Ngắt mạng rồi bán thêm hai phiếu. Có mạng lại, máy chủ có mỗi phiếu đúng một lần.
+4. Một công ty mua ba chai nước và cần hóa đơn. `bao` nhập tên và mã số thuế của công ty.
+5. Công ty trả lại một chai. `bao` thử nhận và bị từ chối; `vy` nhận trả được.
+6. Đếm tiền và đóng ca.
+7. Một khuyến mãi được đề xuất bằng tài khoản `cafebot`, sau khi tính lại trên các phiếu bán có sẵn. Máy chủ từ chối cho tài khoản đó duyệt.
+8. Khuyến mãi được duyệt bằng tài khoản `vy`, và máy bán hàng tính giá đã giảm.
+9. Khuyến mãi bị dừng, và máy bán hàng trở về giá cũ.
+
+**Script làm tất cả những việc này, bằng tài khoản của những người đó. Không có mô hình AI nào chạy, và không có ai quyết định gì:** đề xuất là một lệnh gọi tool viết sẵn, còn phím Enter chỉ để đi tiếp. Muốn một agent thật đề xuất, hãy xem phần [Khuyến mãi](#khuyến-mãi-agent-đề-xuất-người-duyệt).
+
+Cần có Node 22.7 trở lên và `playwright-core` kèm Chromium; script cho biết cách cài. Script lấy quầy K1 khỏi máy đang gắn với quầy đó, nên đừng chạy khi có người đang bán ở quầy hoặc khi máy đó còn phiếu chưa gửi. Nếu quầy K1 còn ca đang mở, script dừng lại và cho biết là ca nào. Bạn chạy lại bao nhiêu lần cũng được.
+
+Trên **Docker Compose**, hãy chạy `make infra-up && make dev` trong một cửa sổ terminal, rồi `make demo-seed` và `make demo-pos` trong cửa sổ khác. Bản demo đã được chạy trên Compose với máy chủ đã đóng gói, chưa chạy với `make dev`, và đã được chạy trên một cụm k3d mới.
+
+### Hóa đơn trong bản demo
+
+**Trên cụm k3d**, phiếu bán cho công ty và phiếu trả đều có hóa đơn thử. Để làm việc này, `make demo-seed` phát hành plugin, lưu và duyệt bằng tài khoản `quan`. Dịch vụ phía sau là một bản mô phỏng trong cụm (`partner-sandbox`), **không phải SePay**, và mọi hóa đơn này chỉ là hóa đơn thử, không có giá trị.
+
+**Trên Docker Compose** không có bản mô phỏng. `make demo-seed` và `make demo-pos` báo điều này, bỏ qua phần hóa đơn và vẫn làm mọi việc khác.
+
+Muốn thử với [sandbox của chính SePay](retail-invoices.vi.md#chạy-thử-một-lần-với-sandbox-của-sepay), hãy dùng một tenant khác, không dùng `demo-cafe`. `make demo-pos` không chạy khi plugin hóa đơn của `demo-cafe` có thể kết nối tới nơi nào khác ngoài bản mô phỏng, vì khi đó các phiếu bán bịa sẽ bị gửi tới đó.
+
+Nếu cụm của bạn có từ trước khi có phần hóa đơn này, hãy chạy lại `make k3d-up`, rồi `make demo-reset` và `make demo-seed`: lệnh nạp dữ liệu không thêm gì vào tenant đã có dữ liệu. Chưa ai thử cách này trên một cụm cũ.
+
+### Những gì không thật trong dữ liệu demo
+
+Phiếu bán của 14 ngày qua là dữ liệu bịa. Máy chủ ghi ca, phiếu, kho và sổ cái của chúng theo **ngày nạp dữ liệu**; chỉ giờ của từng lần bán nằm trong quá khứ. Vì vậy:
+
+- Những gì tính theo ngày kinh doanh, như sổ cái hay việc tính lại khuyến mãi, thấy tất cả các phiếu này vào ngày nạp dữ liệu. Trong ngày đó, tính lại cho "1 ngày" sẽ gồm cả hai tuần. Những ngày sau, số ngày phải đủ để lùi về ngày nạp dữ liệu.
+- Khuyến mãi theo giờ hoặc theo thứ dùng giờ của từng lần bán, nên được tính như thật.
+- Mỗi ca này bị đánh dấu cần xem lại, vì phiếu bán có giờ sớm hơn lúc mở ca. Script duyệt bản xem lại bằng tài khoản `vy` và ghi đúng lý do đó.
+- Trên cụm k3d, các phiếu này cũng có hóa đơn thử, ghi ngày hôm nay. Hóa đơn được lập ở chế độ nền, có thể vẫn tiếp tục sau khi lệnh nạp dữ liệu đã xong.
+
+`CAFE_DAYS=0 make demo-seed` thì không tạo các phiếu bán này. Bước 7 của `make demo-pos` cần chúng. Muốn làm lại từ đầu, hãy chạy `make demo-reset`, lệnh này xóa mọi tenant demo, rồi chạy `make demo-seed`.
 
 ## Thiết lập quán của bạn
 
@@ -133,6 +179,8 @@ Mã đã đặt thì không đổi được, vì phiếu cũ còn dùng. Không 
 
 Món chưa có công thức vẫn bán được, nhưng kho không bị trừ gì. Khi đóng ca, ca cho biết có bao nhiêu phiếu như vậy (*Số phiếu có món không có công thức*). Riêng điều này không làm ca bị đánh dấu cần xem lại, nên quán không dùng công thức sẽ không bị nhắc mỗi ngày. Món chỉ có công thức cho cỡ khác thì vẫn làm ca bị đánh dấu, vì khi đó còn thiếu công thức.
 
+Công thức bị quên hoặc đã bị hủy chỉ thể hiện ở con số này. Nếu quán có công thức cho mọi món, hãy kiểm tra mỗi khi con số khác 0: mở **Pos Sale Cost** trong Desk, nhập ca, chọn *NoRecipe* ở ô *Kiểm tra kho*, bấm **Filter** rồi mở một phiếu. Bảng *Chưa ghi sổ kho* liệt kê mã của các món đó. Sau đó duyệt công thức cho từng món; công thức có hiệu lực từ phiếu bán tiếp theo.
+
 ### 9. Quầy (quản lý cửa hàng)
 
 **Pos Register** (quầy thu ngân): tiền tố của số phiếu (`K1` cho ra số `K1-261231-0042`), cửa hàng, kho, và quầy nhận tiền mặt, VietQR hay cả hai. Mỗi quầy gắn với một máy.
@@ -142,11 +190,11 @@ Sau đó mở `/pos/` trên máy đó, đăng nhập bằng tài khoản quản 
 ### Dành cho người cài đặt
 
 - **HTTPS.** Trình duyệt chỉ cho trang này những gì nó cần khi địa chỉ là `https://` hoặc `localhost`. Mở qua địa chỉ mạng `http://` thì không ai đăng nhập được; máy bán hàng báo điều này ngay khi mở.
-- **Địa chỉ.** Thêm địa chỉ của nơi cài đặt, kết thúc bằng `/pos/`, vào các địa chỉ chuyển hướng của client `astra-pos` trong Keycloak, và làm tương tự với địa chỉ kết thúc bằng `/desk/` cho `astra-desk`.
-- **Keycloak đang chạy sẵn** nhận client này qua `scripts/keycloak-sync-realm.sh`.
+- **Địa chỉ.** Client `astra-pos` trong Keycloak ban đầu có các địa chỉ ở `localhost` trong hai danh sách, *Valid redirect URIs* và *Valid post logout redirect URIs*. Ở cả hai, hãy thay chúng bằng địa chỉ của nơi cài đặt, kết thúc bằng `/pos/`. Nếu chỉ sửa danh sách đầu, mọi người đăng nhập được nhưng không đăng xuất được. Làm tương tự với địa chỉ kết thúc bằng `/desk/` cho `astra-desk`.
+- **Keycloak đang chạy sẵn** chưa có client `astra-pos`. Lệnh `KC_ADMIN_PASSWORD=… scripts/keycloak-sync-realm.sh https://keycloak-cua-ban` thêm client này, với mật khẩu của người dùng `admin` trong Keycloak. Script cần Keycloak nằm dưới `/auth` ở địa chỉ đó. Script không thêm người dùng hay tenant nào, và giữ các địa chỉ bạn đã đặt. Sau đó hãy đặt địa chỉ của bạn ở `astra-pos` như trên; script nêu tên những client còn địa chỉ ở `localhost`. Đừng dùng `--demo` trên realm có người dùng thật: tùy chọn này thêm người dùng demo có mật khẩu ai cũng biết. Trước phiên bản này script luôn thêm họ: nếu đã chạy, hãy [tìm và xóa](internationalisation.vi.md#người-dùng-demo-do-script-realm-để-lại).
 - **Realm trong repository chỉ dành cho demo.** Mật khẩu trong đó ai cũng biết, và client `astra-dev-cli` đổi mật khẩu lấy token. Đừng dùng nó cho quán thật.
 - **Màn hình chính.** Hãy thêm máy bán hàng vào màn hình chính của thiết bị, để trình duyệt ít có khả năng xóa dữ liệu hơn. Mục *Tình trạng gửi phiếu* cho biết trình duyệt đã hứa giữ dữ liệu hay chưa.
-- **Trước khi nâng cấp, hãy đóng mọi ca.** Ca còn mở trong lúc máy chủ được nâng cấp lên phiên bản này không giữ chỗ ở quầy, nên có người mở được thêm một ca nữa ở quầy đó.
+- **Nâng cấp từ một bản Astra CMS cũ.** Hãy đọc [Nâng cấp hệ thống đang chạy](internationalisation.vi.md#nâng-cấp-hệ-thống-đang-chạy) trước, và sao lưu cơ sở dữ liệu. Quán có từ bản cũ chưa có **Tenant Settings**; hãy tạo như ở [bước 2](#2-công-ty-chủ-quán).
 
 ## Một ngày ở quầy
 
@@ -159,7 +207,7 @@ Sau đó mở `/pos/` trên máy đó, đăng nhập bằng tài khoản quản 
    - *Chia nhiều cách trả*: một phần tiền mặt, một phần chuyển khoản.
 5. **In** phiếu cho khách hoặc phiếu pha chế qua trình duyệt. Phiếu có ghi rõ đây không phải là hóa đơn thuế.
 
-Nếu khách cần hóa đơn có tên, hãy bấm *Khách lấy hóa đơn* trước khi thu tiền rồi nhập thông tin.
+Nếu khách cần hóa đơn có tên, hãy bấm *Khách lấy hóa đơn* trước khi thu tiền rồi nhập thông tin: xem [Hóa đơn bán lẻ](#hóa-đơn-bán-lẻ).
 
 Chỉ người mở ca mới bán được trong ca đó. Giá hoặc khuyến mãi mới đến máy đang có mạng trong vòng 15 phút, khi mở ca, hoặc khi có mạng lại.
 
@@ -206,14 +254,14 @@ Hàng đóng gói được nhập lại kho, đồ đã pha chế thì không. Q
 
 Ca đã đóng thì không sửa được nữa. Phiếu đến sau đó vẫn được nhận, số phiếu có thêm `-L` ở cuối và được ghi sổ riêng, còn ca được đánh dấu *Cần xem lại*. Quản lý, kế toán hoặc quản trị viên kiểm tra rồi duyệt một **Pos Shift Review** ghi lại điều đã thấy.
 
+Vì vậy có thể có hai phiếu in cùng một số. Hãy so giờ và tổng tiền.
+
 Ca cũng được đánh dấu khi có phiếu chưa được duyệt, khi có hàng đáng lẽ phải trừ kho mà chưa trừ, và trong hai trường hợp sau. Ca và bản xem lại đều cho biết mỗi loại có bao nhiêu phiếu:
 
 - *Số phiếu chưa xác nhận được giá.* Giá khác với bảng giá, máy chủ không kiểm tra được, hoặc máy bán theo thực đơn đã thay đổi trước khi mở ca. Trong danh sách phiếu bán, cột kiểm tra giá cho biết là trường hợp nào.
-- *Số phiếu có giờ không khớp.* Đồng hồ của thiết bị sai quá 10 phút, hoặc phiếu ghi giờ bán trước khi mở ca.
+- *Số phiếu có giờ không khớp.* Đồng hồ của thiết bị sai quá 10 phút, hoặc phiếu ghi giờ bán sớm hơn lúc mở ca quá 10 phút.
 
 Không nhất thiết có ai làm sai: máy mất kết nối lâu hoặc chưa chỉnh đồng hồ cũng gây ra điều này. Một ngày mất kết nối không làm ca bị đánh dấu, kể cả khi thực đơn thay đổi trong ngày. Thực đơn đổi qua đổi lại thì có thể: khi có người sửa thực đơn về lại như trước, ví dụ hết giờ giá buổi tối hoặc món đã hết hàng nên lại bị tắt, phiếu bán theo thực đơn kia mà đến sau đó vẫn bị đánh dấu dù giá đúng. Nếu giá thay đổi theo giờ, hãy dùng khuyến mãi có giờ áp dụng: cách này không làm thực đơn thay đổi. Hãy so các phiếu với thực đơn của ngày hôm đó và hỏi thu ngân.
-
-Vì vậy có thể có hai phiếu in cùng một số. Hãy so giờ và tổng tiền.
 
 ## Khuyến mãi: agent đề xuất, người duyệt
 
@@ -222,7 +270,7 @@ Quản lý cửa hàng nhập và duyệt **Pos Promotion** trong Desk: giảm t
 AI agent có thể soạn sẵn khuyến mãi. Agent dùng **tài khoản riêng** với vai trò `release-bot`. Đừng bao giờ đưa cho agent token của quản lý hay chủ quán, vì với token đó nó duyệt được.
 
 ```bash
-scripts/mcp-claude.sh aibot saigon-express     # kết nối Claude Code làm agent của quán demo
+scripts/mcp-claude.sh cafebot demo-cafe       # kết nối Claude Code làm agent của quán demo
 ```
 
 Kết nối có hiệu lực khoảng một giờ; hết giờ thì chạy lại lệnh. Với quán của bạn, trước tiên hãy đăng nhập Desk một lần bằng tài khoản của agent để đặt mật khẩu. Script lấy mật khẩu đó từ `DEMO_PASSWORD` và cần client `astra-dev-cli`, nên chỉ dùng để thử.
@@ -238,9 +286,51 @@ Tài khoản có vai trò `release-bot` mà duyệt thì bị máy chủ từ ch
 
 ## Hóa đơn bán lẻ
 
-<!-- retail-invoices: nội dung phần này đến cùng plugin hóa đơn. Giữ nguyên tiêu đề, trang khác có link tới đây. -->
+Phiếu của máy bán hàng không phải là hóa đơn thuế. Hóa đơn điện tử được lập riêng, ở chế độ nền, qua một plugin cho nhà cung cấp **SePay**.
 
-> **Sẽ được bổ sung.** Phiếu của máy bán hàng không phải là hóa đơn thuế. Máy lưu thông tin khách nhập để lấy hóa đơn cùng với phiếu bán, nhưng phiên bản này không xuất hóa đơn. Cho đến khi phần này được bổ sung, hãy xuất hóa đơn theo quy định bằng cách mà kế toán của bạn hướng dẫn.
+> **Chưa có hóa đơn nào được gửi đến SePay thật.** Plugin được viết theo tài liệu công khai của SePay và mới chỉ kết nối với một bản mô phỏng. Chưa ai xác nhận phần này đáp ứng quy định của pháp luật. Cho đến khi bạn đã [chạy thử với sandbox của SePay](retail-invoices.vi.md#chạy-thử-một-lần-với-sandbox-của-sepay) và kế toán đồng ý, hãy xuất hóa đơn theo cách quán đang làm.
+
+### Quán cần có gì trước
+
+1. **Ý kiến của kế toán** về loại hóa đơn mà quán đã đăng ký. Plugin lập hóa đơn điện tử thông thường, không phải hóa đơn khởi tạo từ máy tính tiền: [dùng loại hóa đơn nào](retail-invoices.vi.md#dùng-loại-hóa-đơn-nào).
+2. **Hợp đồng với SePay** về hóa đơn điện tử, cùng client ID và client secret do SePay cấp.
+3. **Người cài đặt Astra CMS**, để [nhập các thông tin đăng nhập này](retail-invoices.vi.md#nhập-thông-tin-đăng-nhập-của-cửa-hàng). Bạn chưa tự làm được. Đừng nhập chúng vào Desk.
+4. **Một quản trị viên**, để duyệt plugin.
+
+Khi chưa có đủ, quán vẫn bán hàng bình thường. Hóa đơn sẽ chờ, và chưa có hóa đơn nào được phát hành.
+
+### Thu ngân làm gì
+
+Với đa số khách thì không phải làm gì: mỗi phiếu bán và phiếu trả tự có một mục hóa đơn. Với khách muốn có tên hoặc công ty trên hóa đơn, hãy làm **trước khi thu tiền**:
+
+1. Bấm *Khách lấy hóa đơn*.
+2. Nhập *Mã số thuế* và *Tên công ty hoặc người mua*, thêm địa chỉ và email nếu khách cung cấp. Khi có mã số thuế công ty, máy bắt buộc nhập tên, vì thiếu tên thì không xuất được hóa đơn.
+3. Bấm *Lưu*, rồi thu tiền.
+
+Sau khi bán, không thêm người mua ở máy bán hàng được nữa. Quản lý cửa hàng, kế toán hoặc quản trị viên vẫn sửa được trong Desk, ở mục **Pos Invoice**, miễn là chắc chắn chưa có hóa đơn nào được lập.
+
+Khi hóa đơn thật đã được phát hành, số và mã tra cứu hiện trên phiếu, cả trên màn hình lẫn bản in, khi bạn mở lại phiếu trong *Phiếu đã bán* lúc có mạng. Với hóa đơn từ lần chạy thử với sandbox, màn hình ghi *Hóa đơn thử, không có giá trị pháp lý*, còn bản in không ghi gì về hóa đơn đó. Với mọi trạng thái khác, cả hai đều không nhắc đến hóa đơn điện tử.
+
+### Kế toán làm gì
+
+Mỗi ngày, hãy xem **Pos Invoice** trong Desk trước giờ đóng cửa. Không có ai được báo khi hóa đơn bị kẹt, và SePay chỉ nhận hóa đơn ghi ngày hôm nay. Cột *Trạng thái* cho biết từng hóa đơn đang ở đâu:
+
+| Trạng thái | Việc cần làm |
+| --- | --- |
+| *Issued* (đã phát hành) | Không cần làm gì, trừ khi có dấu *Kế toán cần kiểm tra*: số tiền hoặc người mua khác với phiếu, hoặc SePay không cho biết. Khi đó hãy so với phiếu trên trang của SePay |
+| *Pending* (đang chờ), *Issuing* (đang phát hành) | Thường chỉ cần đợi. Nếu mãi không đổi, *Lý do* cho biết đang chờ gì. Khi một yêu cầu đang được xử lý, không ai gửi lại hoặc nhập hóa đơn được; chậm nhất sau một ngày, trạng thái chuyển thành *Unclear* |
+| *Refused* (bị từ chối) | Chưa có hóa đơn. Sửa theo *Lý do* rồi lưu; hóa đơn được gửi lại |
+| *Unclear* (chưa rõ) | **Có thể đã có hóa đơn.** Xem bên dưới |
+| *Issued (test)* (phát hành thử) | Được lập trong sandbox, không có giá trị |
+
+**Unclear** nghĩa là yêu cầu đã được gửi đi nhưng không biết hóa đơn đã được lập hay chưa. Hệ thống không tự gửi lại, vì khách có thể nhận hai hóa đơn. Hãy tìm trên trang của SePay hoặc hỏi SePay, dùng tên của tài liệu làm mã tham chiếu. Sau đó kế toán hoặc quản trị viên làm một trong hai việc:
+
+- **Đã có hóa đơn:** nhập ký hiệu, số và lý do vào ba ô dành cho hóa đơn *lập nơi khác*, rồi lưu.
+- **Chắc chắn chưa có hóa đơn:** ghi vào ô *Gửi lại vì* vì sao bạn biết chắc, rồi lưu. Tìm một lần không thấy thì chưa đủ, vì có thể SePay vẫn đang xử lý. Nếu chưa chắc, đừng gửi lại.
+
+Hãy kiểm tra đúng phiếu trước khi lưu: hóa đơn đã nhập cho nhầm phiếu thì [không gỡ bỏ được](retail-invoices.vi.md#hóa-đơn-lập-trên-trang-của-nhà-cung-cấp).
+
+Trước khi làm lần đầu, hãy đọc [Khi có thể đã có hóa đơn](retail-invoices.vi.md#khi-có-thể-đã-có-hóa-đơn). Với hóa đơn bị lỡ ngày, xem [Ngày khác](retail-invoices.vi.md#ngày-khác); những gì chưa làm được nằm ở [Những gì còn thiếu](retail-invoices.vi.md#những-gì-còn-thiếu).
 
 ## Giới hạn
 
@@ -253,13 +343,13 @@ Tài khoản có vai trò `release-bot` mà duyệt thì bị máy chủ từ ch
 - Ca có hơn 20.000 phiếu thì không đóng được.
 - Bán một ly có hai tùy chọn, trả tiền mặt, cần 7 lần chạm nếu đi qua đơn hàng, hoặc 6 lần nếu dùng *Thêm và thu tiền*. Bấm *Đơn mới* là thêm một lần nữa.
 
-**Trước năm mới và trước khi nâng cấp**
+**Trước năm mới**
 
 - Thuế suất GTGT 10% phải được nhập trước ngày 1/1/2027, và đến lúc đó mọi máy bán hàng phải đã tải bảng giá mới.
-- Mọi ca phải được đóng trước khi nâng cấp máy chủ lên phiên bản này.
 
 **Chưa thử bao giờ**
 
+- Hóa đơn điện tử với SePay thật.
 - Safari và iOS, cũng như bất kỳ điện thoại hay máy tính bảng thật nào. Máy bán hàng mới được thử trong Chrome trên máy tính, ở kích thước màn hình của điện thoại và máy tính bảng.
 - Máy in phiếu thật.
 - Trình đọc màn hình.

@@ -11,6 +11,7 @@ set -euo pipefail
 BASE="${1:-http://localhost:8080}"
 cd "$(dirname "$0")/.."
 source scripts/lib/demo-common.sh
+source scripts/lib/k3d-context.sh
 SEEDER=demo   # admin of both demo tenants in the Keycloak realm; documents are owned by this user
 login "$SEEDER"   # cached here so the $(…) subshells below reuse the token
 
@@ -39,7 +40,19 @@ exchange_rate() { # exchange_rate TENANT FROM TO RATE: demo rates, not market da
 customer() { call "$1" POST /api/doc/Customer "$2" >/dev/null; echo "  customer $(jq -r .code <<<"$2")"; }
 order()    { call "$1" POST /api/doc/CustomerOrder "$2" | jq -r .name; }
 submit()   { call "$1" POST "/api/doc/CustomerOrder/$2/submit" | jq -r .data.waybill; }
-scan()     { call "$1" PUT "/api/doc/Waybill/$2" "$3" >/dev/null; }
+# The job that books carriers writes to waiting waybills as well. When it was faster, the scan is sent again for the waybill
+# as it is then; any other error, or a fifth conflict, ends the script.
+scan() { # scan TENANT WAYBILL JSON
+  local version attempt
+  for attempt in 1 2 3 4 5; do
+    version="$(call "$1" GET "/api/doc/Waybill/$2" | jq -r .version)"
+    IF_MATCH=$version http "${AS:-$SEEDER}" "$1" PUT "/api/doc/Waybill/$2" "$3"
+    if [[ $HTTP_CODE == 2* ]]; then return; fi
+    if [[ $(jq -r '[.details[]?.code] | unique | join(" ")' <<<"$HTTP_BODY" 2>/dev/null) != doc.concurrent-modification ]]; then break; fi
+    sleep 0.3
+  done
+  echo "FAILED PUT /api/doc/Waybill/$2 ($HTTP_CODE, attempt $attempt): $HTTP_BODY" >&2; exit 1
+}
 
 seed_saigon() {
   local T=saigon-express
@@ -264,6 +277,69 @@ pos_cafe() {
   echo "  $1: store CAFE1 with register K1 (cashier yen, store manager phuc), three drinks, and a FAKE bank account for VietQR"
 }
 
+# ---------- Point of sale: an invented café with two stores, a tenant of its own ----------
+# docs/demo-data/cafe/setup.jsonl has one document in each line, with the user who creates it: the store manager vy, and
+# the accountant nga for the bank account. The bank account is as fake as the one above, and the same holds for VAT: a
+# proposal to be confirmed by an accountant, 8% until 31 December 2026 and 10% from the next day; beer is not among what the
+# reduction covers. No device is bound to a register: the manager does that on the till.
+# CAFE_DAYS says for how many past days sales are made as well; 0 makes none.
+CAFE_DAYS="${CAFE_DAYS:-14}"
+# Whether $BASE is the k3d cluster and has what the café needs to try electronic invoices: the partner sandbox, which imitates
+# the invoice service, and the café's access to it. Both come from scripts/k3d-up.sh.
+invoice_sandbox() (
+  require_stack "$BASE" && kube -n astra --request-timeout=10s get deployment partner-sandbox \
+    && kube -n astra --request-timeout=10s get secret astra-partners -o json \
+      | jq -e '.data["demo-cafe.retail-einvoice-sepay.environment"] // "" | @base64d == "sandbox"'
+) >/dev/null 2>&1
+
+# Releases the invoice plugin in its variant for the partner sandbox, which knows no address of the real service. The jar
+# runs for the first time when it is approved, so what the server has read in it is looked at before that.
+cafe_invoices() {
+  local T=demo-cafe jar=astra-apps/express-integrations/plugins/retail-einvoice-sepay-1.0.0-sandbox.jar draft name reach
+  if ! invoice_sandbox; then
+    echo "  no electronic invoices: they need the partner sandbox of the k3d cluster (make k3d-up). Every receipt waits without a provider"
+    return 0
+  fi
+  scripts/build-plugins.sh >/dev/null
+  draft=$(AS=quan call $T POST /api/doc/AppRelease "{\"slot\":\"einvoice.retail\",\"tier\":\"isolated-jvm\",\"notes\":\"For the partner sandbox only: test invoices\",\"artifact\":\"$(base64 < "$jar" | tr -d '\n')\"}")
+  name=$(jq -r .name <<<"$draft")
+  reach=$(jq -r '.data.self_test | capture("network \\[(?<all>[^]]*)\\]").all | split(", ") | unique | join(" ")' <<<"$draft")
+  if [[ $reach != http://partner-sandbox:8090 ]]; then
+    echo "FAILED ${name} may reach '${reach}' and not only the partner sandbox. It was not approved" >&2; exit 1
+  fi
+  AS=quan call $T POST "/api/doc/AppRelease/${name}/submit" >/dev/null
+  INVOICES=1
+  echo "  electronic invoices: $(jq -r '.data.app_id + " " + .data.version' <<<"$draft") released as ${name}, saved and approved with the account of quan."
+  echo "  It reaches only ${reach}, a stand-in for the service of SePay, so all invoices are tests"
+}
+
+seed_cafe() {
+  local T=demo-cafe a num name type opened user doctype submit data
+  echo "Tenant ${T} (admin quan)"
+  AS=quan settings $T '{"time_zone":"Asia/Ho_Chi_Minh","base_currency":"VND"}'
+  for a in '112|Tiền gửi ngân hàng|Asset' '511|Doanh thu bán hàng và cung cấp dịch vụ|Income' '642|Chi phí quản lý doanh nghiệp|Expense'; do
+    IFS='|' read -r num name type <<<"$a"
+    AS=quan call $T POST /api/doc/Account "{\"account_number\":\"$num\",\"account_name\":\"$name\",\"root_type\":\"$type\"}" >/dev/null
+  done
+  AS=quan stock_accounts $T
+  AS=quan pos_accounts $T
+  AS=quan call $T POST /api/doc/Company '{"legal_name":"Công ty Cà phê Demo (không có thật)","tax_code":"0000000000","address":"1 Đường Demo, TP. Hồ Chí Minh","tax_method":"Deduction"}' >/dev/null
+  opened=$(jq -nr --argjson days "$(( CAFE_DAYS + 1 ))" 'now + 7 * 3600 - $days * 86400 | strftime("%F")')   # in Vietnam
+  while IFS=$'\x1f' read -r user doctype submit data; do
+    [[ $doctype == StockEntry ]] && data=$(jq -c --arg day "$opened" '.posting_date = $day' <<<"$data")
+    AS=$user call $T POST "/api/doc/${doctype}${submit}" "$data" >/dev/null
+  done < <(jq -r '[.as, .doctype, (if .submit then "?submit=true" else "" end), (.data | tojson)] | join("\u001f")' docs/demo-data/cafe/setup.jsonl)
+  echo "  stores CAFE1 (register K1, cashier bao) and CAFE2 (register K2, cashier tam), store manager vy, accountant nga, AI agent cafebot"
+  echo "  $(grep -c '"sellable"' docs/demo-data/cafe/setup.jsonl) menu items with sizes, options and recipes, opening stock of $opened, and a FAKE bank account for VietQR"
+  cafe_invoices   # before anything is sold
+  (( CAFE_DAYS > 0 )) || return 0
+  command -v node >/dev/null || { echo "Node 22.7 or newer is required for the sales of the café; CAFE_DAYS=0 seeds it without any" >&2; exit 1; }
+  echo "  sales of the last $CAFE_DAYS days: the server dates their shifts, receipts, stock and ledger today, and only the time of each sale lies in the past."
+  echo "  It therefore marks every one of these shifts to be looked at, and this script reviews them with the account of vy and says that reason"
+  node scripts/lib/demo-cafe-history.mjs "$BASE" "$ISSUER" $T "$CAFE_DAYS"
+  if [[ -n ${INVOICES:-} ]]; then echo "  Their receipts get test invoices in the background, dated today as well. That can go on after this script has ended"; fi
+}
+
 # STMS (vehicle routing): one fictional hub per tenant, three vehicles, twenty stops for STMS_DATE (default: today in
 # Vietnam). Every fifth stop must be served 09:00–11:00, three are VIP; 452 kg in total, so the plan stays feasible
 # when one vehicle breaks down (scripts/demo-stms.sh).
@@ -333,6 +409,11 @@ seed_angkor() {
   AS=sophea customer $T '{"code":"K002","customer_name":"Mekong Crafts","segment":"Retail","phone":"012345678"}'
 }
 
+http "$SEEDER" saigon-express GET "/api/doc/TenantSettings?limit=1"
+[[ $HTTP_CODE == 200 ]] || { echo "Cannot tell whether the demo tenants have data (HTTP ${HTTP_CODE}): ${HTTP_BODY}" >&2; exit 1; }
+if [[ $(jq length <<<"$HTTP_BODY") != 0 ]]; then
+  echo "The demo tenants have data already, and seeding adds nothing to it, not even the café to a stack seeded before there was one. scripts/demo-reset.sh deletes all demo tenants of the stack that it names; then run this again. For a second cluster it needs ASTRA_K3D_CLUSTER and ASTRA_KUBECONFIG." >&2; exit 1
+fi
 seed_saigon
 seed_hanoi
 seed_angkor
@@ -345,6 +426,7 @@ echo "Point of sale"
 pos_accounts saigon-express
 pos_accounts hanoi-express
 pos_cafe saigon-express
+seed_cafe
 seed_stms
 echo
 echo "Done. Open ${BASE}/desk/  ·  compare tenants: ${BASE}/desk/compare.html"

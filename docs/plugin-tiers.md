@@ -43,8 +43,9 @@ Three properties hold for every dynamic tier:
 | Rules as data | `astra-kernel` → `io.astra.kernel.rules` | `RuleValidator` (the safety boundary), `RuleEngine` (compile per SHA-256, deadline, fired-rule cap) |
 | Pod identity | `astra-kernel` → `io.astra.kernel.cluster.PodIdentity` | `POD_NAME` from the downward API, the `X-Astra-Pod` header |
 | The slots of the demo app | `astra-apps/express` | `IntegrationSlots` (`carrier.booking`, `einvoice.issue`), `PricingSlots` (`pricing.base`, `pricing.customer`), `AnomalyDetector.Slot` (`ops.anomaly`) |
+| The slot of the point of sale | `astra-apps/pos` | `RetailInvoiceSlot` (`einvoice.retail`, with a trial before approval), `RetailInvoiceJob` |
 | Callers of the slots | `astra-apps/express` | `LayeredPricing`, `CarrierBookingJob`, `EInvoiceJob`, `AnomalyDetector` |
-| Sample Tier 1 plugins | `astra-apps/express-integrations/` (separate Maven build) | `fastship-1.0.0`, `fastship-1.1.0`, `fastship-1.2.0-bad`, `einvoice-vn`, `einvoice-kh` |
+| Sample Tier 1 plugins | `astra-apps/express-integrations/` (built with everything else as plain jars; the server does not contain them, and `scripts/build-plugins.sh` collects them for upload) | `fastship-1.0.0`, `fastship-1.1.0`, `fastship-1.2.0-bad`, `einvoice-vn`, `einvoice-kh`, `retail-einvoice-sepay` |
 | Sample Wasm modules | `astra-apps/express/wasm/` (Rust) | `astra-pricing-pdk`, `khaigia-shopabc`, `anomaly-ops`, `tet-promo`, `runaway` |
 
 Business apps reach the platform through `astra-spi` only. A plugin jar sees `io.astra.spi.*` and the JDK, nothing
@@ -68,6 +69,7 @@ sequenceDiagram
     Hook->>DB: stage Draft, generator human|claude-code
     Admin->>API: POST /submit (approval)
     API->>Hook: onSubmit
+    Hook->>Hook: Tier 1: the slot may try the jar on samples (SlotContract.trial) and refuse it
     Hook->>DB: Live if nothing serves the slot yet, else Canary on this pod; supersede older canaries
     loop every 2 s
         Job->>DB: heartbeat, add this pod's calls/errors/p99
@@ -123,6 +125,7 @@ static class Carrier implements SlotContract {
     @Override public String slot() { return "carrier.booking"; }
     @Override public String tier() { return "isolated-jvm"; }          // or "wasm", "rules"
     @Override public Class<?> spi() { return CarrierAdapter.class; }    // Tier 1 only: the interface the jar implements
+    // trial(copies) tries a Tier 1 jar while an admin approves it; without it a jar is first called after approval
     // selfTest(byte[]) runs Wasm modules and rule sets once on sample input at save; throw DocValidationException to refuse
 }
 ```
@@ -163,10 +166,23 @@ a public no-argument constructor and implements `AstraPlugin` plus the slot's SP
 | `spi` | yes | | the `io.astra.spi` interface; must match the slot's `spi()` |
 | `capabilities.network` | no | none | origins (`scheme://host[:port]`) `PartnerHttp` may reach |
 | `runtime.timeout` | no | `300ms` | deadline per call (`ms` or `s`) |
+| `runtime.http-timeout` | no | `runtime.timeout` | limit for each `PartnerHttp` request, its body included. When it is shorter than the call, a request that the call has no time left for is not started and fails with a `RetryLaterException`, so the plugin still knows whether anything was sent |
 | `runtime.max-concurrency` | no | `32` | bulkhead permits per tenant |
 | `runtime.circuit-breaker.failure-rate`, `.window` | no | `0.5`, `30s` | breaker opens at this failure share (after 10 calls) for one window |
-| `config` | no | none | string settings, read with `PluginContext.config()` |
+| `config` | no | none | string settings, the same for every tenant, read with `PluginContext.config()`; never a secret, because the jar is in the database |
 | `provenance` | no | | informational; the release records the real `generator` |
+
+What differs by tenant, such as credentials at a partner, comes from `PluginContext.settings()`. The operator enters each
+value as a file `<tenant>.<plugin id>.<name>` in `astra.partners.directory`, on Kubernetes through the Secret
+`astra-partners` ([example](retail-invoices.md#enter-the-credentials-of-a-shop)). A plugin gets its own values for the
+tenant that was bound when the platform made the call, and nothing outside a call. The host blanks the values out in
+exceptions and in `PluginContext.log()`, except those that `config` has a default for and those shorter than six
+characters. It also finds them escaped in JSON or in a URL, and in Base64 as in a `Basic` header, but no other
+transformation. It does not look into what a plugin returns, so return none. Whoever approves a jar trusts its `id`: a jar
+that claims the ID of another plugin would be given the values of that one. A hostile jar needs no such trick: it runs in
+the server process and can read the files of every tenant itself, so the approval is the only guard.
+
+`PartnerHttp` sends headers only to granted origins. It never follows a redirect; the plugin gets the 3xx answer.
 
 Keep no per-tenant state in fields: one instance serves every tenant that runs the same jar. Release it with
 `POST /api/doc/AppRelease` (`slot`, `tier: isolated-jvm`, `artifact` as base64), then an admin submits it.
@@ -183,11 +199,11 @@ Keep no per-tenant state in fields: one instance serves every tenant that runs t
 
 | What | Command | Notes |
 | --- | --- | --- |
-| Everything in the reactor | `./mvnw test` | PostgreSQL, Redis and Seata through Dev Services; 180 tests |
-| Tier 1 host only (fast, no Docker) | `./mvnw -pl astra-plugin-host -am test` | `IsolatedJvmHostTest`: isolation, hot swap under load, leak, bulkhead and breaker per tenant, zip bomb |
+| Everything in the reactor | `./mvnw test` | PostgreSQL, Redis and Seata through Dev Services |
+| Tier 1 host only (fast, no Docker) | `./mvnw -pl astra-plugin-host -am test` | `PartnerSettingsTest`: whose settings a plugin gets, and where they never appear. `IsolatedJvmHostTest`: isolation, hot swap under load, leak, bulkhead and breaker per tenant, zip bomb |
 | Release and rollout end to end | `./mvnw -pl astra-server -am test -Dtest=ReleaseRolloutTest` | canary by pod, promote, rollback, pins, approval rules, no code before approval |
 | Rules | `./mvnw -pl astra-kernel test` and `-Dtest=StandardTariffRulesTest` in `astra-server` | validator attacks; the rule set reproduces the old tariff on 864 cases |
-| Sample plugins | `./mvnw -f astra-apps/express-integrations/pom.xml test` | needs `./mvnw -pl astra-spi install` first |
+| Sample plugins | `./mvnw -pl astra-apps/express-integrations -am -amd test` | no Docker and nothing to install first |
 | Benchmarks | `scripts/bench/plugin-tiers/run-jvm.sh`, `run-cluster.sh` | see [benchmark.md](benchmark.md) |
 
 `TestPlugins` (in `astra-plugin-host` test sources) compiles a plugin jar from a Java snippet in memory, with
@@ -211,6 +227,7 @@ Follow the same pattern when you add an engine (a template engine, a scripting r
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `POD_NAME` (env, downward API) | host name | canary targets pods by this name; returned as `X-Astra-Pod` |
+| `astra.partners.directory` (`ASTRA_PARTNERS_DIRECTORY`) | `/etc/astra/partners` | what plugins are given for each tenant; read again by every call |
 | `astra.rollout.every` | `2s` | rollout tick: heartbeat, health flush, re-read, promote (off in tests) |
 | `astra.scripts.max-memory-pages` | `16` (1 MB) | Wasm memory ceiling |
 | `astra.scripts.max-timeout-ms` | `200` | ceiling on any Wasm deadline a caller asks for |
@@ -233,7 +250,9 @@ Say these out loud when you evaluate or extend the core:
 - **Deadlines are wall-clock.** On a saturated CPU a rule set or module can miss its deadline and the order falls back
   to the previous layer. [benchmark.md](benchmark.md) measures how often; size pods so this stays rare.
 - **Idempotency depends on the partner.** The platform retries with the same business key; a provider plugin for a
-  service that is not idempotent must look the order up before issuing again.
+  service that is not idempotent must look the order up before issuing again. Only `einvoice.retail` checks this
+  before approval, with trial receipts and two separately loaded copies of the plugin; the check runs inside the
+  approving request and calls the plugin's service.
 - **Canary is by pod, not by percentage of requests**, and releases are pinned by SHA-256 only: no signatures, SBOM or
   OCI registry yet.
 - **One customer's orders serialise on its credit row.** Submitting an order reserves credit through a Seata AT branch

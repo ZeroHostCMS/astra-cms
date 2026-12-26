@@ -138,10 +138,10 @@ public class PosShiftExplainTool implements McpTool {
         out.put("opening_cash", itself.figure(Pos.number(shift.get("opening_cash"))));
         out.put("counts_recorded", itself.figure(Pos.blank(shift.get("counts")) ? 0 : Pos.number(shift.get("counts")).intValueExact()));
         if (!Pos.blank(shift.get("first_count"))) {
-            out.put("first_count", with(itself.figure(Pos.number(shift.get("first_count"))), "recorded_by", by(shift, "first_counted_by")));
+            out.put("first_count", with(itself.figure(Pos.number(shift.get("first_count"))), "recorded_by", shift.getString("first_counted_by")));
         }
         if (!Pos.blank(shift.get("counted_cash"))) {
-            Map<String, Object> last = with(itself.figure(Pos.number(shift.get("counted_cash"))), "recorded_by", by(shift, "counted_by"));
+            Map<String, Object> last = with(itself.figure(Pos.number(shift.get("counted_cash"))), "recorded_by", shift.getString("counted_by"));
             if (!counted) last.put("void", "Receipts were added after this count.");
             out.put("last_count", last);
         }
@@ -160,9 +160,6 @@ public class PosShiftExplainTool implements McpTool {
         }
         return out;
     }
-
-    /** Shifts from before the shift kept it do not say. */
-    private static String by(Document shift, String field) { return Pos.blank(shift.get(field)) ? "not recorded" : shift.getString(field); }
 
     private static Map<String, Object> receipt(Document r, boolean amount) {
         Map<String, Object> out = new LinkedHashMap<>();

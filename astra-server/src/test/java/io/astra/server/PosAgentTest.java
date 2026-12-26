@@ -769,12 +769,10 @@ class PosAgentTest {
                 assertEquals("SECRET-1", store.get("PosSale", name).orElseThrow().getString("buyer_name"));
             }
             store.update("PosShift", shift, Map.of("counted_cash", 600_000)).orElseThrow();
-            stored("PosShift", shift, "{\"first_counted_by\":null,\"counted_by\":null}");   // as in a shift counted before these fields existed
             made.put("count", count("MILK 90 L"));
         });
         String explain = "{\"shift\":\"" + made.get("shift") + "\"}";
         JsonPath before = answer("agent-buyer", "pos_shift_explain", explain);
-        assertEquals("not recorded", before.getString("cash.last_count.recorded_by"));
         TenantContext.run("agent-buyer", () -> stored("PosShift", made.get("shift"), "{\"first_counted_by\":\"u-an\",\"counted_by\":\"u-manager\"}"));
         assertNull(before.getString("times_to_check.list[0].submitted_by"));   // whoever wrote it
         TenantContext.run("agent-buyer", () -> stored("PosSale", made.get("sale"), "{\"submitted_by\":\"u-manager\"}"));
@@ -788,6 +786,65 @@ class PosAgentTest {
             String text = all.getString("result.content[0].text");
             assertFalse(text.contains("SECRET") || text.contains("buyer"), tool + ": " + text);
         });
+    }
+
+    /** Tools may calculate with the sales, whose buyers and invoices are nobody's business but the shop's. */
+    @Test
+    @TestSecurity(user = "u-bot", roles = "/tenants/agent-invoice/release-bot")
+    void anAgentLearnsNeitherWhoBoughtNorAnythingOfTheInvoice() {
+        String t = "agent-invoice";
+        shop(t);
+        Map<String, String> buyer = Map.of("buyer_name", "Nguyễn Kín", "buyer_tax_code", "0398765432", "buyer_address", "77 Phố Giấu", "buyer_email", "kin@example.com");
+        Map<String, String> made = new HashMap<>();
+        TenantContext.run(t, () -> {
+            String shift = shift("K1");
+            made.put("shift", shift);
+            Map<String, Object> sale = rungUp(shift, 1, book(), at("15:00"), "MILKTEA 3", "SODA 1");
+            sale.putAll(buyer);
+            sale.put("clock_offset", 7_200);   // so that a tool names this very sale
+            made.put("sale", sell(sale).name());
+            Map<String, Object> draft = rungUp(shift, 2, book(), at("15:00"), "CAKE 1");
+            draft.putAll(buyer);
+            made.put("draft", store.insert("PosSale", draft, AN).name());
+            store.update("PosShift", shift, Map.of("counted_cash", 600_000)).orElseThrow();
+            made.put("count", count("MILK 90 L"));
+            var invoice = store.get("PosInvoice", made.get("sale")).orElseThrow();
+            buyer.forEach((field, value) -> assertEquals(value, invoice.getString(field)));
+            store.updateSystemFields("PosInvoice", invoice.name(), invoice.version(), Map.of("reason", "0398765432 is not registered", "number", "INV-KIN-1")).orElseThrow();
+        });
+        List<String> answers = new ArrayList<>();
+        Map.of("pos_shift_explain", "{\"shift\":\"" + made.get("shift") + "\"}", "pos_promotion_backtest", offer(HAPPY_HOUR), "pos_promotion_propose", offer(startingToday(t)),
+                "pos_stock_variance", "{\"count\":\"" + made.get("count") + "\"}").forEach((tool, arguments) -> {
+            JsonPath all = tool(t, tool, arguments);
+            // A count of the stock is not for an agent to read, so the tool that explains one refuses it.
+            assertEquals(tool.equals("pos_stock_variance"), all.getBoolean("result.isError"), tool + all.getString("result.content[0].text"));
+            answers.add(all.prettify());
+        });
+        assertTrue(answers.stream().anyMatch(a -> a.contains(made.get("sale"))));
+        String doctypes = tool(t, "list_doctypes", "{}").prettify();
+        assertTrue(doctypes.contains("PosShift") && !doctypes.contains("PosInvoice"), doctypes);
+
+        for (String doctype : List.of("PosSale", "PosInvoice")) {
+            for (String name : List.of(made.get("sale"), made.get("draft"))) {
+                answers.add(in(t).get("/api/doc/" + doctype + "/" + name).then().statusCode(403).extract().asString());
+                JsonPath one = tool(t, "get_document", "{\"doctype\":\"" + doctype + "\",\"name\":\"" + name + "\"}");
+                assertEquals("permission.read", one.getString("result.structuredContent.code"));
+                answers.add(one.prettify());
+                answers.add(in(t).body("{\"resend_reason\":\"x\"}").put("/api/doc/" + doctype + "/" + name).then()
+                        .statusCode(doctype.equals("PosInvoice") && name.equals(made.get("draft")) ? 404 : 403).extract().asString());   // a draft has no invoice
+            }
+            // Nor by guessing: a list that is empty for one name and not for another would tell as much.
+            for (String filter : List.of("", "?buyer_tax_code=0398765432", "?buyer_tax_code=0000000000")) {
+                answers.add(in(t).get("/api/doc/" + doctype + filter).then().statusCode(403).extract().asString());
+            }
+            assertEquals("permission.read", refusal(t, "search_documents", "{\"doctype\":\"" + doctype + "\",\"filters\":{\"buyer_tax_code\":\"0398765432\"}}"));
+            assertEquals("permission.create", refusal(t, "create_document", "{\"doctype\":\"" + doctype + "\",\"data\":{\"receipt\":\"" + made.get("sale") + "\"}}"));
+        }
+        for (String readable : List.of("PosShift", "PosShiftReview", "PosPromotion")) answers.add(in(t).get("/api/doc/" + readable).then().statusCode(200).extract().asString());
+        for (String text : answers) {
+            for (String secret : buyer.values()) assertFalse(text.contains(secret), text);
+            assertFalse(text.contains("INV-KIN-1"), text);
+        }
     }
 
     /** What a drink is made of and what its ingredients cost stays with people: an agent learns the sum in a margin and no more. */
@@ -887,6 +944,166 @@ class PosAgentTest {
         assertEquals(0, answer("agent-elsewhere", "pos_promotion_backtest", offer(HAPPY_HOUR)).getInt("sales_repriced"));
     }
 
+    // --- What nobody finds, wherever they look ---
+
+    /** Every list that REST and MCP have, of all DocTypes and both ledgers, as the caller gets it. Times are left out: digits in them mean nothing. */
+    private Map<String, String> everyList(String tenant) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (var type : types.all()) {
+            if (type.child()) continue;
+            out.put("REST " + type.name(), in(tenant).get("/api/doc/" + type.name() + "?limit=200").asString());
+            out.put("MCP " + type.name(), tool(tenant, "search_documents", "{\"doctype\":\"" + type.name() + "\",\"limit\":50}").getString("result.content[0].text"));
+        }
+        for (String url : List.of("/api/stock/balances", "/api/stock/entries", "/api/ledger/trial-balance", "/api/ledger/entries")) out.put(url, in(tenant).get(url).asString());
+        out.put("MCP ledger", tool(tenant, "ledger_trial_balance", "{}").getString("result.content[0].text"));
+        out.put("MCP stock", tool(tenant, "pos_stock_variance", "{\"warehouse\":\"W1\",\"from\":\"" + TenantContext.call(tenant, () -> clock.today()) + "\"}")
+                .getString("result.content[0].text"));
+        out.put("MCP backtest", tool(tenant, "pos_promotion_backtest", offer(HAPPY_HOUR)).getString("result.content[0].text"));
+        out.replaceAll((where, text) -> text.replaceAll("T\\d\\d:\\d\\d:\\d\\d\\.\\d+", "T"));
+        return out;
+    }
+
+    private static List<String> found(Map<String, String> lists, String what) {
+        return lists.entrySet().stream().filter(e -> e.getValue().contains(what)).map(Map.Entry::getKey).toList();
+    }
+
+    /** Neither the document nor, over MCP, anything that tells it from one that does not exist. */
+    private static void assertNotFound(String tenant, String doctype, String name) {
+        in(tenant).get("/api/doc/" + doctype + "/" + name).then().statusCode(404);
+        assertEquals("ai.doc.not-found", refusal(tenant, "get_document", "{\"doctype\":\"" + doctype + "\",\"name\":\"" + name + "\"}"));
+    }
+
+    /** The first tenant finds each of them in the places named here, so that the second one looks where there is something to find. */
+    @Test
+    @TestSecurity(user = AN, roles = {"/tenants/agent-iso-a/store-manager", "/tenants/agent-iso-a/accountant", "/tenants/agent-iso-b/store-manager", "/tenants/agent-iso-b/accountant"})
+    void aTenantFindsNoItemStockSaleOrShiftOfAnother() {
+        shop("agent-iso-a");
+        shop("agent-iso-b");
+        String shift = TenantContext.call("agent-iso-a", () -> {
+            item("ONLYHERE", "BAKERY", "PC", true, 25_000, null);
+            entry("Receipt", "W1", Map.of(), line("ONLYHERE", 100, "PC", 9_000));
+            return shift("K1");
+        });
+        Document sale = TenantContext.call("agent-iso-a", () -> {
+            Document sold = sell(shift, 1, book(), "15:00", "ONLYHERE 1");
+            close(shift, OPENING + 25_000);
+            return sold;
+        });
+        Map<String, List<String>> places = Map.of("ONLYHERE", List.of("REST Item", "MCP Item", "/api/stock/balances", "/api/stock/entries"),
+                sale.name(), List.of("REST PosSale", "MCP PosSale"), shift, List.of("REST PosShift", "MCP PosShift", "/api/ledger/entries"));
+        Map<String, String> own = everyList("agent-iso-a");
+        Map<String, String> others = everyList("agent-iso-b");
+        places.forEach((what, where) -> {
+            assertTrue(found(own, what).containsAll(where), what + " only in " + found(own, what));
+            assertEquals(List.of(), found(others, what), what);
+        });
+        Map.of("Item", "ONLYHERE", "PosSale", sale.name(), "PosShift", shift, "PosSaleCost", sale.getString("receipt_number"))
+                .forEach((doctype, name) -> assertNotFound("agent-iso-b", doctype, name));
+        assertEquals("doc.not-found", refusal("agent-iso-b", "pos_shift_explain", "{\"shift\":\"" + shift + "\"}"));
+
+        for (String t : List.of("agent-iso-a", "agent-iso-b")) TenantContext.run(t, () -> tx.inTenantTx(conn -> {
+            try (var st = conn.createStatement()) {
+                try (var rs = st.executeQuery("SELECT rolsuper OR rolbypassrls, current_user FROM pg_roles WHERE rolname = current_user")) {
+                    rs.next();
+                    assertEquals("false astra_app", rs.getBoolean(1) + " " + rs.getString(2));
+                }
+                for (String table : List.of("astra_doc", "astra_stock_ledger", "astra_stock_balance", "astra_stock_voucher_row", "astra_ledger")) {
+                    String rows = "SELECT count(*) FILTER (WHERE tenant_id <> '" + t + "'), count(*) FILTER (WHERE r::text LIKE '%ONLYHERE%' OR r::text LIKE '%" + shift
+                            + "%' OR r::text LIKE '%" + sale.getString("receipt_number") + "%' OR r::text LIKE '%" + sale.name() + "%') FROM " + table + " r";
+                    try (var rs = st.executeQuery(rows)) {
+                        rs.next();
+                        assertEquals(0, rs.getInt(1), table);
+                        assertEquals(t.equals("agent-iso-a"), rs.getInt(2) > 0, table + " in " + t);
+                    }
+                }
+            }
+            return null;
+        }));
+    }
+
+    /** Two shops with the same sales: in one the caller is a cashier, in the other they may read everything and find it all. A cake costs 981,000. */
+    @Test
+    @TestSecurity(user = AN, roles = {"/tenants/agent-till/cashier", "/tenants/agent-office/store-manager", "/tenants/agent-office/accountant"})
+    void aCashierFindsNeitherTheSalesOfAnotherNorAnyCost() {
+        for (String t : List.of("agent-till", "agent-office")) {
+            shop(t, 109);
+            Document[] sales = TenantContext.call(t, () -> {
+                Document own = sell(shift("K1"), 1, book(), "15:00", "CAKE 1");
+                String shift = store.insert("PosShift", new HashMap<>(Map.of("register", "K2", "device", "tablet-K2", "opening_cash", OPENING)), "u-binh").name();
+                Document other = store.submit("PosSale", store.insert("PosSale", rungUp(shift, 1, book(), at("15:00"), "CAKE 1"), "u-binh").name()).orElseThrow();
+                close(shift, OPENING + 25_000);
+                return new Document[] {own, other};
+            });
+            Document other = sales[1];
+            String shift = other.getString("shift");
+            Map<String, String> lists = everyList(t);
+            assertTrue(found(lists, sales[0].name()).containsAll(List.of("REST PosSale", "MCP PosSale")), "their own sale");
+            Map<String, List<String>> places = Map.of("981000", List.of("REST PosSaleCost", "MCP PosSaleCost", "/api/stock/entries", "/api/ledger/entries", "MCP ledger"),
+                    other.name(), List.of("REST PosSale", "MCP PosSale"), other.getString("receipt_number"), List.of("REST PosSale", "MCP PosSale"), shift, List.of("REST PosShift", "MCP PosShift"));
+            places.forEach((what, where) -> {
+                if (t.equals("agent-till")) assertEquals(List.of(), found(lists, what), what);
+                else assertTrue(found(lists, what).containsAll(where), what + " only in " + found(lists, what));
+            });
+            if (t.equals("agent-office")) continue;
+            Map.of("PosSale", other.name(), "PosInvoice", other.name(), "PosShift", shift).forEach((doctype, name) -> assertNotFound(t, doctype, name));
+            for (Document sale : sales) {   // what their own sale cost is not for them either
+                in(t).get("/api/doc/PosSaleCost/" + sale.getString("receipt_number")).then().statusCode(403);
+                assertEquals("permission.read", refusal(t, "get_document", "{\"doctype\":\"PosSaleCost\",\"name\":\"" + sale.getString("receipt_number") + "\"}"));
+                assertEquals("permission.read", refusal(t, "pos_shift_explain", "{\"shift\":\"" + sale.getString("shift") + "\"}"));
+            }
+        }
+    }
+
+    /** Whoever may submit all of it by hand asks every tool there is, with everything that could mean it. */
+    @Test
+    @TestSecurity(user = "u-chief", roles = {"/tenants/agent-submit/admin", "/tenants/agent-submit/store-manager", "/tenants/agent-submit/accountant"})
+    void noToolSubmitsAnythingForAnybody() {
+        String t = "agent-submit";
+        shop(t);
+        String day = TenantContext.call(t, () -> clock.today()).toString();
+        String offer = "{" + startingToday(t) + "}";
+        Map<String, String> drafts = new LinkedHashMap<>();
+        drafts.put("PosPromotion", in(t).body(offer).post("/api/doc/PosPromotion").then().statusCode(201).extract().path("name"));
+        TenantContext.run(t, () -> {
+            drafts.put("StockEntry", draftEntry("Receipt", "W1", Map.of(), line("CAKE", 1, "PC", 9_000)));
+            String shift = shift("K1");
+            store.update("PosShift", shift, Map.of("counted_cash", OPENING)).orElseThrow();
+            drafts.put("PosShift", shift);
+        });
+        int before = submitted(t);
+        assertTrue(before > 0);
+        List<String> tools = new ArrayList<>(in(t).header("Accept", "application/json, text/event-stream").body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}")
+                .post("/mcp").then().statusCode(200).extract().<List<String>>path("result.tools.name"));
+        assertTrue(tools.containsAll(TOOLS) && tools.contains("create_document"), tools.toString());
+        List<String> none = List.of("submit_document", "update_document", "cancel_document", "pos_promotion_approve");
+        for (String name : none) assertFalse(tools.contains(name), name);
+        tools.addAll(none);
+        int created = 0;
+        for (String tool : tools) {
+            for (var draft : drafts.entrySet()) {
+                for (String data : List.of(offer, offer.replaceFirst("\\{", "{\"docstatus\":1,"))) {
+                    JsonPath answer = tool(t, tool, "{\"doctype\":\"" + draft.getKey() + "\",\"name\":\"" + draft.getValue() + "\",\"promotion\":\"" + drafts.get("PosPromotion") + "\",\"shift\":\""
+                            + drafts.get("PosShift") + "\",\"warehouse\":\"W1\",\"from\":\"" + day + "\",\"docstatus\":1,\"submit\":true,\"draft\":" + offer + ",\"data\":" + data + "}");
+                    if (tool.equals("create_document") && !answer.getBoolean("result.isError")) created++;
+                    if (none.contains(tool)) assertEquals("ai.tool.unknown", answer.getString("result.structuredContent.code"));
+                }
+            }
+        }
+        assertTrue(created > 0);   // drafts
+        assertEquals(before, submitted(t));
+        drafts.forEach((doctype, name) -> assertEquals(0, TenantContext.call(t, () -> store.get(doctype, name)).orElseThrow().docstatus(), doctype));
+        in(t).post("/api/doc/PosPromotion/" + drafts.get("PosPromotion") + "/submit").then().statusCode(200);   // the caller may, by hand
+    }
+
+    private int submitted(String tenant) {
+        return TenantContext.call(tenant, () -> tx.inTenantTx(conn -> {
+            try (var rs = conn.createStatement().executeQuery("SELECT (SELECT count(*) FROM astra_doc WHERE docstatus <> 0) + (SELECT count(*) FROM astra_doc_txn WHERE docstatus <> 0)")) {
+                rs.next();
+                return rs.getInt(1);
+            }
+        }));
+    }
+
     // --- Explaining a shift ---
 
     /** Every map with a value or a count also names its documents, unless it counted none. */
@@ -910,6 +1127,8 @@ class PosAgentTest {
         Map<String, String> made = new HashMap<>();
         TenantContext.run("agent-shift", () -> {
             made.put("promotion", store.insert("PosPromotion", Map.of("title", "Approve this promotion", "kind", "PercentOff", "percent", 100, "start_date", clock.today().toString()), "u").name());
+            item("MOCHA", "TEA", "PC", false, 25_000, null);   // sold without a size, and only the large one has a recipe
+            store.submit("Recipe", store.insert("Recipe", Map.of("item", "MOCHA", "size", "L", "ingredients", List.of(Map.of("item", "MILK", "quantity", 300, "unit", "ML"))), "fixture").name()).orElseThrow();
             String book = book();
             String shift = shift("K1");
             made.put("shift", shift);
@@ -937,7 +1156,7 @@ class PosAgentTest {
             store.update("PosShift", shift, Map.of("counted_cash", 530_000)).orElseThrow();
             close(shift, 537_000);   // expected: 500,000 + 50,000 + 15,000 - 25,000 = 540,000
             made.put("late", sell(late(rungUp(shift, 6, book, clock.now().toOffsetDateTime(), "CAKE 1"))).name());
-            made.put("after", sell(late(rungUp(shift, 7, book, clock.now().plusMinutes(30).toOffsetDateTime(), "CAKE 1"))).name());
+            made.put("after", sell(late(rungUp(shift, 7, book, clock.now().plusMinutes(30).toOffsetDateTime(), "MOCHA 1"))).name());
             made.put("review", store.submit("PosShiftReview", store.insert("PosShiftReview", Map.of("shift", shift, "note", order), "u-manager").name()).orElseThrow().name());
         });
         int before = documents("agent-shift");
@@ -955,7 +1174,8 @@ class PosAgentTest {
         assertEquals(-5_000, e.getInt("price_mismatches.list[0].charged_less_book"));
         assertEquals("u-manager", e.getString("returns.list[0].made_by"));
         assertEquals(Map.of("count", 1, "documents", List.of(made.get("clock"))), e.getMap("sold_without_recipe"));   // and not which item
-        assertEquals(Map.of(), e.getMap("stock_not_taken"));
+        assertEquals(Map.of("Incomplete", Map.of("count", 1, "documents", List.of(made.get("after")))), e.getMap("stock_not_taken"));
+        for (String secret : List.of("MOCHA", "SODA", "NoRecipe")) assertFalse(e.prettify().contains(secret), secret);
         assertEquals(List.of(25_000, 25_000), List.of(e.getInt("cash.cash_of_late_sales.value"), e.getInt("cash.cash_of_sales_after_closing.value")));
         assertDocumented(e.get(""), "answer");
 

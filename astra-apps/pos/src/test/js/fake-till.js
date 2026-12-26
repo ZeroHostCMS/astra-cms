@@ -37,7 +37,7 @@ export class FakeTill extends EventTarget {
   constructor(options = {}) {
     super();
     this.#options = { phase: 'selling', online: true, manager: false, mine: true, storageSafe: true, sends: true, signInNeeded: false, old: false, empty: false, noBook: false, items: 0, waiting: 0, attention: 0, others: 0, unsigned: 0, denied: 0, differs: 0, clockAhead: 0, outdated: null, overdue: 0, registerKept: 0,
-      cash: true, vietqr: true, bank: true, tenants: 1, currency: 'VND', delay: 0, sendAfter: 700, history: 0, counts: 0, fail: null, ...options };
+      cash: true, vietqr: true, bank: true, tenants: 1, currency: 'VND', delay: 0, sendAfter: 700, history: 0, invoice: 'Issued', counts: 0, fail: null, ...options };
     const o = this.#options;
     const book = o.noBook ? null : fakeBook({ items: o.items, currency: o.currency, empty: o.empty, old: o.old, fetchedAt: new Date(Date.now() - (o.old ? 30 : 0.2) * 3600e3).toISOString() });
     const opened = new Date(Date.now() - 3 * 3600e3).toISOString();
@@ -329,7 +329,7 @@ export class FakeTill extends EventTarget {
       sale.printedNumber = this.#receipts[0]?.printedNumber ?? sale.printedNumber;
       sale.late = true;
     }
-    if (i === 2) sale.invoice = { status: 'Issued', number: '1C26MPN-00000123', lookup: 'X7K2M9QA' };
+    if (i === 2) sale.invoice = { status: this.#options.invoice, number: '1C26MPN-00000123', lookup: 'X7K2M9QA' };
     this.#receipts.unshift(sale);
   }
 }

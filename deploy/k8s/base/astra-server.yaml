@@ -72,9 +72,14 @@ spec:
           livenessProbe:
             httpGet: { path: /q/health/live, port: 8080 }
             periodSeconds: 10
+          volumeMounts:
+            - { name: partners, mountPath: /etc/astra/partners, readOnly: true }
           resources:
             requests: { cpu: 250m, memory: 512Mi }
             limits: { memory: 2Gi }      # ZGC heap is 65 % of this (Timefold); the rest is Metaspace, code cache and native memory
+      volumes:
+        - name: partners                   # credentials of tenants at partners, entered by the operator: docs/retail-invoices.md
+          secret: { secretName: astra-partners, optional: true }
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

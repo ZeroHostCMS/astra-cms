@@ -4,7 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.regex.Pattern;
 
 /**
  * What a till calls itself. It makes up a random code, sends it when it is bound and when it opens a shift, and nobody else
@@ -18,7 +17,6 @@ final class DeviceCode {
     static final int MOST_TEXT = 100;
 
     private static final String KIND = "sha256:";
-    private static final Pattern FINGERPRINT = Pattern.compile(KIND + "[0-9a-f]{64}");
 
     private DeviceCode() { }
 
@@ -31,12 +29,8 @@ final class DeviceCode {
         }
     }
 
-    /** Whether this is stored as it should be; registers that were bound before fingerprints hold the code itself. */
-    static boolean isFingerprint(String stored) { return stored != null && FINGERPRINT.matcher(stored).matches(); }
-
     /** Whether a register that stores {@code stored} is bound to the device that calls itself {@code code}. */
     static boolean matches(String stored, String code) {
-        if (Pos.blank(stored) || Pos.blank(code)) return false;
-        return stored.equals(isFingerprint(stored) ? fingerprint(code) : code);
+        return !Pos.blank(stored) && !Pos.blank(code) && stored.equals(fingerprint(code));
     }
 }

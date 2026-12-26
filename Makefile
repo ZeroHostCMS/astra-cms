@@ -1,4 +1,4 @@
-.PHONY: build test test-js infra-up infra-down dev image k3d-up k3d-down demo demo-iam demo-seed demo-express demo-hrm demo-stms demo-sso demo-reset demo-tiers demo-traffic
+.PHONY: build test test-js infra-up infra-down dev image k3d-up k3d-down demo demo-iam demo-seed demo-express demo-hrm demo-stms demo-sso demo-reset demo-tiers demo-traffic demo-pos
 
 export PATH := $(HOME)/.local/bin:$(PATH)
 
@@ -35,7 +35,7 @@ k3d-up:           ## create k3d cluster, build, import, deploy, wait
 	scripts/k3d-up.sh
 
 k3d-down:
-	k3d cluster delete astra
+	k3d cluster delete $(or $(ASTRA_K3D_CLUSTER),astra)
 
 demo:             ## smoke test against http://localhost:8080 (or BASE=...)
 	scripts/demo.sh $(BASE)
@@ -54,13 +54,16 @@ demo-hrm:         ## HR and payroll scenes (attendance, payroll entry, slips, le
 demo-stms:        ## STMS routing demo (Timefold, live replanning, mock-LLM copilot); SCENES="3 4", PAUSE=0, STMS_DATE=YYYY-MM-DD
 	scripts/demo-stms.sh $(or $(BASE),http://localhost:8080) $(SCENES)
 
+demo-pos:         ## café demo at the till in a browser: shift, offline sales, return, closing, an agent's promotion; PAUSE=0, HEADED=1
+	scripts/demo-pos.sh $(or $(BASE),http://localhost:8080)
+
 demo-tiers:       ## plugin tiers 0/1/2 on k3d (T0 T0b T1a T1b T2a T2b); SCENES="T1a" picks scenes, PAUSE=0 runs straight through
 	scripts/demo-tiers.sh $(or $(BASE),http://localhost:8080) $(SCENES)
 
 demo-traffic:     ## steady demo traffic with the serving pod per line; MODE=orders|ops RATE=4 DURATION=60
 	scripts/demo-traffic.sh $(or $(BASE),http://localhost:8080)
 
-demo-reset:       ## delete the demo tenants from the Docker Compose database
+demo-reset:       ## delete the demo tenants from the k3d cluster or the Docker Compose database
 	scripts/demo-reset.sh
 
 demo-sso:         ## SAML SSO and SCIM provisioning scenes; SCENES="1 5" picks scenes, PAUSE=0 runs straight through

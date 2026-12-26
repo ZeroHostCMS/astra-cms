@@ -14,6 +14,7 @@ import org.keycloak.admin.client.resource.UserResource;
 import org.keycloak.representations.idm.CredentialRepresentation;
 import org.keycloak.representations.idm.GroupRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
+import org.jboss.logging.Logger;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -28,6 +29,8 @@ import java.util.Optional;
  */
 @ApplicationScoped
 public class KeycloakDirectory {
+
+    private static final Logger LOG = Logger.getLogger(KeycloakDirectory.class);
 
     static final String TENANTS_ROOT = "/tenants";
     static final String ATTR_NAME = "display-name";
@@ -66,6 +69,7 @@ public class KeycloakDirectory {
     }
 
     public Optional<Tenant> tenant(String id) {
+        if (id.isBlank() || id.contains("/")) return Optional.empty();   // the path of another group, such as a tenant's role
         return group(TENANTS_ROOT + "/" + id).map(KeycloakDirectory::toTenant);
     }
 
@@ -86,7 +90,8 @@ public class KeycloakDirectory {
     }
 
     public Tenant updateTenant(String id, String name, Boolean publicSignup) {
-        GroupRepresentation g = group(TENANTS_ROOT + "/" + id).orElseThrow(() -> IamException.notFound(Message.of("iam.tenant.not-found", "tenant", id)));
+        requireTenant(id);   // before anything is written: the path of a role leads to a group too
+        GroupRepresentation g = group(TENANTS_ROOT + "/" + id).orElseThrow();
         Tenant current = toTenant(g);
         g.setAttributes(attributes(name == null || name.isBlank() ? current.name() : name,
                 publicSignup == null ? current.publicSignup() : publicSignup));
@@ -126,10 +131,41 @@ public class KeycloakDirectory {
         try {
             realm().users().get(id).resetPassword(cred);
         } catch (WebApplicationException e) {
-            realm().users().get(id).remove(); // do not leave a user without a usable credential
+            removeUnused(id, e);   // do not leave a user without a usable credential
             throw IamException.badRequest(Message.of("iam.password.rejected"));
+        } catch (RuntimeException e) {   // no answer: a second attempt would find the account and give it a role, but no password
+            removeUnused(id, e);
+            throw e;
         }
         return id;
+    }
+
+    /**
+     * Creates an account that has {@code role} in {@code tenant}. When the role cannot be given there is no account either:
+     * nobody would see one that belongs to no tenant, and its password would still sign in.
+     */
+    public String createMember(String tenant, NewUser user, String role) {
+        requireTenant(tenant);
+        requireRole(role);
+        String id = createUser(user);
+        try {
+            assignRole(tenant, id, role);
+        } catch (RuntimeException e) {
+            removeUnused(id, e);
+            throw e;
+        }
+        return id;
+    }
+
+    /** Removes an account made a moment ago, unless it has a role by now: somebody else may have found it and given it one. */
+    private void removeUnused(String userId, RuntimeException cause) {
+        try {
+            UserResource user = realm().users().get(userId);
+            if (user.groups().isEmpty()) user.remove();
+        } catch (RuntimeException e) {
+            LOG.errorf(e, "the account %s was not completed and could not be removed", userId);
+            cause.addSuppressed(e);
+        }
     }
 
     /** The user's role in {@code tenant}, read from the directory (not from a possibly stale token). */
@@ -151,7 +187,7 @@ public class KeycloakDirectory {
         if (current.equals(Optional.of(role))) return;
         if (current.equals(Optional.of(ADMIN_ROLE))) guardLastAdmin(tenant, userId);
         UserResource user = user(userId);
-        user.joinGroup(roleGroup(tenant, role).orElseThrow(() -> IamException.notFound(Message.of("iam.role.not-found", "role", role))).getId());
+        user.joinGroup(roleGroup(tenant, role).orElseGet(() -> addRoleGroup(tenant, role)).getId());
         current.flatMap(r -> roleGroup(tenant, r)).ifPresent(g -> user.leaveGroup(g.getId()));
     }
 
@@ -182,6 +218,21 @@ public class KeycloakDirectory {
 
     private Optional<GroupRepresentation> roleGroup(String tenant, String role) {
         return group(Memberships.groupPath(tenant, role));
+    }
+
+    /**
+     * Adds the group of a role that the platform did not have yet when the tenant was created. The caller has checked both.
+     * Of two requests at once Keycloak refuses one, which then finds the group of the other.
+     */
+    private GroupRepresentation addRoleGroup(String tenant, String role) {
+        GroupRepresentation parent = group(TENANTS_ROOT + "/" + tenant).orElseThrow(() -> IamException.notFound(Message.of("iam.tenant.not-found", "tenant", tenant)));
+        GroupRepresentation rep = new GroupRepresentation();
+        rep.setName(role);
+        int status;
+        try (Response response = realm().groups().group(parent.getId()).subGroup(rep)) {
+            status = response.getStatus();
+        }
+        return roleGroup(tenant, role).orElseThrow(() -> new IllegalStateException("Keycloak did not create the group of role " + role + ": HTTP " + status));
     }
 
     private UserResource user(String userId) {

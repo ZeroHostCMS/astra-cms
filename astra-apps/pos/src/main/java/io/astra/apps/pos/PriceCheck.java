@@ -70,7 +70,7 @@ class PriceCheck {
      * follow. An older one is right as well when the menu has gone back to it meanwhile, which makes no new book. That is seen
      * only while the menu stays there: once it changes again, nothing tells when the older book was last handed out, and a
      * sale by it is marked although the till was right.
-     * Shifts from before they noted their book do not say.
+     * A shift that was opened without a menu has no book to compare with.
      */
     private boolean replacedBefore(Document shift, String version) {
         if (Pos.blank(shift.get("price_book")) || version.equals(shift.getString("price_book"))) return false;

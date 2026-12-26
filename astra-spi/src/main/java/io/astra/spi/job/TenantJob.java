@@ -12,4 +12,11 @@ public interface TenantJob {
     String name();
 
     void run();
+
+    /**
+     * Whether each tenant's run goes on beside everything else, for work that waits for somebody outside who may not answer.
+     * Such a run holds up neither the other jobs nor any other tenant, and the next one of the same tenant starts only after
+     * it has ended. Many tenants then run at once, so the job itself has to limit how much of the database it uses.
+     */
+    default boolean apart() { return false; }
 }

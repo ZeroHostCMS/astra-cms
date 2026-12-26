@@ -49,7 +49,8 @@
  * @property {number} discount
  * @property {number} tax
  * @property {(Payment & {change: number})[]} payments
- * @property {?{status: string, number: ?string, lookup: ?string}} invoice   only from receipt(), once the server has told about it
+ * @property {?{status: string, number: ?string, lookup: ?string}} invoice   only from receipt(), once the server has told about it.
+ *   status: as in PosInvoice. Only 'Issued' is a real invoice; others can have a number too, see realInvoice() in cart.js
  *
  * @typedef {Object} Unsigned     receipts in the name of the user, made while nobody was signed in. They are not sent, and count among
  *   `waiting`. Null when there are none and while nobody is signed in. unconfirmed: the user has not said yet whether they are
@@ -688,9 +689,9 @@ export async function createTill(env = browser()) {
     const local = { name, tenant: at, register: d.register, store: d.store, timeZone: shop.timeZone, currency,
       cashier: owner === user.id ? user : { id: owner, name: people[owner] ?? owner, tenant: at, tenants: [at], roles: [] },
       businessDate: d.business_date, openedAt: d.opened_at, openingCash: fromServer(d.opening_cash, currency), counts: Number(d.counts ?? 0),
-      takesCash: d.takes_cash === true, takesVietqr: d.takes_vietqr === true, counting: false, firstCounter: Number(d.first_counter ?? 1),
+      takesCash: d.takes_cash === true, takesVietqr: d.takes_vietqr === true, counting: false, firstCounter: Number(d.first_counter),
       guessed: !remembers && !user.manager };   // a manager sees all receipts of the shift, a cashier no returns
-    let last = Number(d.first_counter ?? 1) - 1;
+    let last = local.firstCounter - 1;
     if (!remembers) {
       const start = numberStart(d.register, d.business_date);
       for (const sale of await everything('PosSale', { shift: name, docstatus: 1 })) last = Math.max(last, counterIn(sale.data.printed_number, start));
@@ -717,9 +718,9 @@ export async function createTill(env = browser()) {
 
   /**
    * Whether the device of a register or a shift is this one. Whoever knows the name of a device can open a shift at its register, so
-   * the server tells only a fingerprint; what was saved before it did so still has the name. Call nameDevice() first.
+   * the server tells only a fingerprint. Call nameDevice() first.
    */
-  const isHere = (stored) => Boolean(stored) && (stored === fingerprint || stored === device);
+  const isHere = (stored) => stored === fingerprint;
 
   // --- Work that nobody asked for ---
 

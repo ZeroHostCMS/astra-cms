@@ -699,7 +699,7 @@ test('a device that lost its data in the shift finds a free number before anythi
   for (const store of Object.values(device.data)) store.clear();
   let next = await (await device.open()).signIn('an', 'shop');
   // The register is bound to what the device is called now, by a manager elsewhere.
-  server.get('shop', 'PosRegister', 'K1').data.device = device.data.meta.get('device');
+  server.get('shop', 'PosRegister', 'K1').data.device = fingerprint(device.data.meta.get('device'));
   await next.till.sync();
   assert.equal(next.till.state.phase, 'selling');
   server.fault = () => 'down';
@@ -867,6 +867,17 @@ test('what a buyer enters for an invoice is sent, and forgotten once the server 
   assert.doesNotMatch(JSON.stringify(device.records('sent')), /Người mua|0312345678/);
 });
 
+test('the status of an invoice comes with its number, so that a test is not taken for a real one', async () => {
+  const { world, tab, server } = await sellingWorld();
+  const { id } = await tab.till.sell(oneLatte());
+  await world.settle();
+  assert.equal((await tab.till.receipt(id)).invoice, null);
+  const { data } = server.put('shop', 'PosInvoice', id, { status: 'Issued (test)', number: '00000123', lookup_code: 'X7K2M9QA' }, 'u-an');
+  assert.deepEqual((await tab.till.receipt(id)).invoice, { status: 'Issued (test)', number: '00000123', lookup: 'X7K2M9QA' });
+  data.status = 'Issued';
+  assert.equal((await tab.till.receipt(id)).invoice.status, 'Issued');
+});
+
 test('sent receipts are forgotten after some days, unsent ones never', async () => {
   const { world, tab, server, device } = await sellingWorld();
   await tab.till.sell(oneLatte());
@@ -899,38 +910,32 @@ test('the server tells a fingerprint of the device, and is sent its name', async
   assert.deepEqual((await tab.till.registers()).map((r) => [r.name, r.bound, r.boundHere]), [['K2', false, false], ['K1', true, true]]);
 });
 
-for (const [saved, as] of [['its fingerprint', fingerprint], ['its name, from before there were fingerprints', (name) => name]]) {
-  test(`a device knows its register and its open shift by ${saved}`, async () => {
-    const { world, tab, server, device } = await sellingWorld();
-    const stored = as(device.data.meta.get('device'));
-    server.get('shop', 'PosRegister', 'K1').data.device = stored;
-    server.all('shop', 'PosShift')[0].data.device = stored;
-    device.data.meta.delete('shop/shift');   // the shift is taken over from the server
-    const next = await tab.reload();
-    await next.till.sync();
-    assert.equal(next.till.state.phase, 'selling');
-    assert.deepEqual((await next.till.registers()).map((r) => [r.name, r.boundHere]), [['K2', false], ['K1', true]]);
-    server.fault = () => 'down';
-    assert.equal((await next.till.sell(oneLatte())).printedNumber, 'K1-261225-0001', 'it has its counters, so it needs no connection');
-    server.fault = () => null;
-    await world.advance(120_000);
-    assert.equal(server.receipts().length, 1);
-  });
+test('a device knows its register and its open shift by its fingerprint', async () => {
+  const { world, tab, server, device } = await sellingWorld();
+  device.data.meta.delete('shop/shift');   // the shift is taken over from the server
+  const next = await tab.reload();
+  await next.till.sync();
+  assert.equal(next.till.state.phase, 'selling');
+  assert.deepEqual((await next.till.registers()).map((r) => [r.name, r.boundHere]), [['K2', false], ['K1', true]]);
+  server.fault = () => 'down';
+  assert.equal((await next.till.sell(oneLatte())).printedNumber, 'K1-261225-0001', 'it has its counters, so it needs no connection');
+  server.fault = () => null;
+  await world.advance(120_000);
+  assert.equal(server.receipts().length, 1);
+});
 
-  test(`a manager moves a device that is bound by ${saved} to another register, and the former is free`, async () => {
-    const world = new World();
-    const { server } = world;
-    const manager = await (await world.device.open()).signIn('mai');
-    await manager.till.bindRegister('K1');
-    server.get('shop', 'PosRegister', 'K1').data.device = as(world.device.data.meta.get('device'));
-    const version = server.get('shop', 'PosRegister', 'K1').version;
-    await manager.till.bindRegister('K1');
-    assert.equal(server.get('shop', 'PosRegister', 'K1').version, version, 'bound already, so nothing is written');
-    await manager.till.bindRegister('K2');
-    assert.deepEqual((await manager.till.registers()).map((r) => [r.name, r.bound, r.boundHere]), [['K2', true, true], ['K1', false, false]]);
-    assert.equal(manager.till.state.register.name, 'K2');
-  });
-}
+test('a manager moves a device to another register, and the former is free', async () => {
+  const world = new World();
+  const { server } = world;
+  const manager = await (await world.device.open()).signIn('mai');
+  await manager.till.bindRegister('K1');
+  const version = server.get('shop', 'PosRegister', 'K1').version;
+  await manager.till.bindRegister('K1');
+  assert.equal(server.get('shop', 'PosRegister', 'K1').version, version, 'bound already, so nothing is written');
+  await manager.till.bindRegister('K2');
+  assert.deepEqual((await manager.till.registers()).map((r) => [r.name, r.bound, r.boundHere]), [['K2', true, true], ['K1', false, false]]);
+  assert.equal(manager.till.state.register.name, 'K2');
+});
 
 test('receipts are found by the last digits, on the device and on the server', async () => {
   const { world, tab, device } = await sellingWorld();

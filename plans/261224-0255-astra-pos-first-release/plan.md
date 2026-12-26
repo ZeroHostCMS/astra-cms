@@ -1,7 +1,7 @@
 ---
 title: "Astra POS: first release for cafés and small food shops"
 description: "Child tables, shared ERP master data, a stock ledger with recipes, and an offline-capable POS whose promotions an agent can propose and a person approves."
-status: in-progress
+status: completed
 priority: P1
 effort: ""
 branch: feat/astra-pos
@@ -64,22 +64,22 @@ SaaS sign-up, plans and billing (the next plan); managers limited to one store; 
 | 6 | [Shift, sale and return](./phase-06-pos-shift-sale-return.md) | Completed |
 | 7 | [Shift close and posting](./phase-07-shift-close-and-posting.md) | Completed |
 | 8 | [POS screen and offline mode](./phase-08-pos-screen-offline.md) | Completed |
-| 9 | [Retail e-invoice](./phase-09-retail-einvoice.md) | In progress |
+| 9 | [Retail e-invoice](./phase-09-retail-einvoice.md) | Completed, tried only against the imitated provider |
 | 10 | [Agent promotions and shift investigator](./phase-10-agent-promotions-and-shift-investigator.md) | Completed |
-| 11 | [Demo, documentation and review](./phase-11-demo-docs-review.md) | Pending |
+| 11 | [Demo, documentation and review](./phase-11-demo-docs-review.md) | Completed |
 
 Order: 1, 2, 3, 4 in sequence. Phase 5 needs only 1. Phase 6 needs 4 and 5. After 6, phases 7 to 10 can proceed, except that 10 needs 7. Phase 11 is last.
 
 ## Acceptance criteria
 
-- [ ] A sale taken offline and sent three times creates one receipt, one stock movement and one e-invoice.
-- [ ] The device and the server give the same total for every shared pricing test case.
-- [ ] After closing a shift, the voucher balances and equals the sum of its receipts; stock value in the stock ledger equals the inventory accounts.
-- [ ] Two tenants cannot see each other's items, stock, sales or shifts, in REST, MCP and raw SQL under the app role.
-- [ ] `release-bot` can draft and backtest a promotion and gets 403 when it tries to submit one, and no MCP tool can submit for any caller.
-- [ ] A cashier cannot read another cashier's sales, or any cost, through REST or MCP.
-- [ ] Apps import only `io.astra.spi.*`; the courier, HRM and STMS tests still pass unchanged in meaning.
-- [ ] `./mvnw test` passes.
+- [x] A sale taken offline and sent three times creates one receipt, one stock movement and one e-invoice. `RetailInvoiceTest.aSaleSentThreeTimesIsOneReceiptOneStockMovementAndOneInvoice`; the device side in `till.test.js` and `scripts/till-browser-test.sh`.
+- [x] The device and the server give the same total for every shared pricing test case. `PricingCasesTest` and `pricing.test.js` run the same 167 cases.
+- [x] After closing a shift, the voucher balances and equals the sum of its receipts; stock value in the stock ledger equals the inventory accounts. `PosShiftCloseTest.aShiftPostsWhatItsReceiptsSay`, `inventoryAccountsFollowTheStock`.
+- [x] Two tenants cannot see each other's items, stock, sales or shifts, in REST, MCP and raw SQL under the app role. `PosAgentTest.aTenantFindsNoItemStockSaleOrShiftOfAnother`.
+- [x] `release-bot` can draft and backtest a promotion and gets 403 when it tries to submit one, and no MCP tool can submit for any caller. `PosAgentTest.anAgentBacktestsAndProposesAndIsRefusedTheApproval`, `noToolSubmitsAnythingForAnybody`.
+- [x] A cashier cannot read another cashier's sales, or any cost, through REST or MCP. `PosAgentTest.aCashierFindsNeitherTheSalesOfAnotherNorAnyCost`.
+- [x] Apps import only `io.astra.spi.*`; the courier, HRM and STMS tests still pass unchanged in meaning. `AppBoundaryTest`; the HRM and STMS tests are identical to `main`, two courier tests changed only where today's date comes from.
+- [x] `./mvnw test` passes. 885 tests, none skipped, on 26 December 2026; also 350 JavaScript tests and the browser test of a day at the till.
 
 ## Rules for every phase
 

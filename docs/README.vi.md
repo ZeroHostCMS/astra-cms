@@ -19,9 +19,9 @@ Hãy bắt đầu từ [README của dự án](../README.vi.md). Trang này li�
 | --- | --- |
 | [Những gì đang chạy](what-runs-today.vi.md) | Mọi lệnh demo, và từng cơ chế kèm vị trí code hiện thực |
 | [Tour](tour.md) | Toàn bộ nền tảng trong một video và một trang, kèm lệnh chạy và giới hạn (tiếng Anh) |
-| [Bán hàng tại quầy](pos.vi.md) | Cho chủ quán và người cài đặt: từ quán chưa có gì đến phiếu bán đầu tiên, một ngày ở quầy, và các giới hạn |
+| [Bán hàng tại quầy](pos.vi.md) | Cho chủ quán và người cài đặt: từ quán chưa có gì đến phiếu bán đầu tiên, một ngày ở quầy, bản demo quán cà phê, và các giới hạn |
 | [Benchmark DocType JSONB](benchmark-doctype-jsonb-the-right-way.md) | Giới hạn đã đo của mô hình lưu trữ |
-| [Benchmark các tầng plugin](benchmark.md) | Chi phí từng tầng, giá nhiều lớp, hot swap, rollout khi đang có tải |
+| [Benchmark các tầng plugin và điểm bán hàng](benchmark.md) | Chi phí từng tầng, giá nhiều lớp, hot swap, rollout khi đang có tải; số phiếu mỗi giây vào một kho, tải bảng giá, đóng ca |
 
 ## Xây dựng trên Astra
 
@@ -30,6 +30,7 @@ Hãy bắt đầu từ [README của dự án](../README.vi.md). Trang này li�
 | [AGENTS.md](../AGENTS.md) | Lệnh build, test và quy tắc của repository cho coding agent (tiếng Anh) |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Cài đặt môi trường, test và quy tắc pull request (tiếng Anh) |
 | [Hướng dẫn các tầng plugin](plugin-tiers.md) | Bản đồ code, vòng đời một bản phát hành, cách thêm slot hoặc viết plugin, giới hạn đã biết |
+| [Hóa đơn điện tử của phiếu bán hàng](retail-invoices.vi.md) | Thông tin đăng nhập của cửa hàng, chạy thử với sandbox của SePay, phiếu chưa có hóa đơn, những gì còn thiếu |
 | [Tích hợp IAM và mobile](iam-mobile-integration.md) | Đăng nhập Keycloak từ app Flutter (tiếng Anh) |
 | [Luật giá là dữ liệu](pricing-rules.md) | Luật Drools do BA sửa và bộ kiểm tra theo danh sách cho phép |
 | [Build-time và run-time](build-time-run-time.md) | Ba tầng plugin trải từ build-time sang run-time ra sao |

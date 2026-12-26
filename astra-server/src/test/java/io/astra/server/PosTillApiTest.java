@@ -388,10 +388,10 @@ class PosTillApiTest {
         send(t, water(shift, 3, first, 10_000, 8)).statusCode(201).body("data.price_check", equalTo("OK"));
         closed(t, shift).body("data.prices_to_check", equalTo(0)).body("data.times_to_check", equalTo(0)).body("data.needs_review", equalTo(false));
 
-        // A shift that an earlier version opened noted no book, and its register held the code itself
+        // A shift that was opened without a menu names no book
         Response before = opened(t, "K2", "till-2");
         waterCosts(t, 20_000);
-        stored(t, "PosShift", before.path("name"), "{\"price_book\":null,\"device\":\"till-2\"}");
+        stored(t, "PosShift", before.path("name"), "{\"price_book\":null}");
         send(t, water(before, 1, raised, 12_000, 8)).statusCode(201).body("data.price_check", equalTo("OK"));
         closed(t, before).body("data.prices_to_check", equalTo(0)).body("data.needs_review", equalTo(false));
     }
@@ -445,8 +445,7 @@ class PosTillApiTest {
     void aCashierCannotLearnTheCodeOfAnotherDevice() {
         String t = "till-code";
         cafe(t);
-        stored(t, "PosRegister", "K1", "{\"device\":\"till-1\"}");   // bound before there were fingerprints
-        TenantContext.run(t, () -> store.update("PosRegister", "K2", Map.of("device", "till-2")).orElseThrow());
+        TenantContext.run(t, () -> List.of("1", "2").forEach(n -> store.update("PosRegister", "K" + n, Map.of("device", "till-" + n)).orElseThrow()));
         get(t, "PosRegister/K2").statusCode(200).body("data.device", equalTo(fingerprint("till-2")));
         for (String guess : List.of(fingerprint("till-2"), "till-1", "")) {
             post(t, "PosShift", Map.of("register", "K2", "device", guess, "opening_cash", 0)).statusCode(422);

@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Deletes the Astra Express demo tenants so scripts/demo-seed.sh can run again.
+# Deletes the demo tenants (Astra Express and the café) so scripts/demo-seed.sh can run again.
 #   scripts/demo-reset.sh [compose|k3d]   (default: k3d when its PostgreSQL pod exists, else Docker Compose)
+# For a second cluster set ASTRA_K3D_CLUSTER and ASTRA_KUBECONFIG as for scripts/k3d-up.sh. It stops when kubectl talks to
+# another cluster than the one that is meant. On a terminal it asks before it deletes; YES=1 answers.
 # Uses the bootstrap superuser of the local database; never point this at real data.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-TARGET="${1:-$(kubectl -n astra get pod postgres-0 >/dev/null 2>&1 && echo k3d || echo compose)}"
-TENANTS="'saigon-express','hanoi-express','angkor-express'"
+source scripts/lib/k3d-context.sh
+choose_target "${1:-}"
+TENANTS="'saigon-express','hanoi-express','angkor-express','demo-cafe'"
 # The ledgers refuse DELETE for every role; a local reset lifts that guard inside one transaction only.
 # The naming counters (astra_series) are deliberately kept: each kernel pod reserves blocks of numbers from them
 # (gapless: false) and caches the block in memory, so wiping the table while the pods run resets the counter under
@@ -44,18 +47,28 @@ END \$\$;
 COMMIT;"
 
 case "$TARGET" in
+  k3d) WHERE="the cluster ${K3D_CONTEXT}" ;;
+  compose) WHERE="Docker Compose, $(docker compose -f deploy/docker/docker-compose.yml ps --format '{{.Name}}' postgres)" ;;
+  *) echo "usage: $0 [compose|k3d]" >&2; exit 2 ;;
+esac
+NAMES="${TENANTS//\'/}"
+echo "This deletes all data of the tenants ${NAMES//,/, } and everything in Redis, in ${WHERE}."
+if [[ -t 0 && ${YES:-} != 1 ]]; then
+  read -rp "Delete it? Type yes: " answer
+  if [[ $answer != yes ]]; then echo "Nothing was deleted." >&2; exit 1; fi
+fi
+case "$TARGET" in
   k3d)
-    SUPERUSER="$(kubectl -n astra get secret astra-db -o jsonpath='{.data.superuser}' | base64 -d)"
-    kubectl -n astra exec -i postgres-0 -- psql -U "$SUPERUSER" -d astra -v ON_ERROR_STOP=1 -c "$SQL" ;;
+    SUPERUSER="$(kube -n astra get secret astra-db -o jsonpath='{.data.superuser}' | base64 -d)"
+    kube -n astra exec -i postgres-0 -- psql -U "$SUPERUSER" -d astra -v ON_ERROR_STOP=1 -c "$SQL" ;;
   compose)
     docker compose -f deploy/docker/docker-compose.yml exec -T postgres psql -U astra -d astra -v ON_ERROR_STOP=1 -c "$SQL" ;;
-  *) echo "usage: $0 [compose|k3d]" >&2; exit 2 ;;
 esac
 # Redis holds the demo's TCC pickup slots, per-waybill idempotency markers and Counters. This instance is dedicated to
 # Astra, and the markers accumulate across runs (thousands of tcc-done keys), so clear the whole database in one call
 # rather than scanning and deleting key by key (which grew slow enough to look like a hang).
 redis() {
-  if [[ $TARGET == k3d ]]; then kubectl -n astra exec -i deploy/redis -- redis-cli "$@"
+  if [[ $TARGET == k3d ]]; then kube -n astra exec -i deploy/redis -- redis-cli "$@"
   else docker compose -f deploy/docker/docker-compose.yml exec -T redis redis-cli "$@"; fi
 }
 redis FLUSHALL >/dev/null

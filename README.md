@@ -129,6 +129,7 @@ The target design, section by section: [docs/blueprint](docs/blueprint/README.md
 | [Vision](docs/vision.md) | Software After Software, why Astra exists, design references |
 | [What runs today](docs/what-runs-today.md) | Commands, mechanisms and where each one lives in the code |
 | [Tour](docs/tour.md) | The one demo video, with commands and limits for each chapter |
+| [Point of sale](docs/pos.md) | For a shop owner: set up a café, sell, close a shift, and the limits |
 | [Plugin tiers guide](docs/plugin-tiers.md) | Where to start on the plugin tiers, the release path and price rules |
 | [Languages, time zones and currencies](docs/internationalisation.md) | Per-tenant language, business dates, currencies and the two-currency ledger |
 | [Blueprint](docs/blueprint/README.md) | Target design: DocType engine, plugins, compatibility, tenancy, compliance, AI |
@@ -137,7 +138,7 @@ The target design, section by section: [docs/blueprint](docs/blueprint/README.md
 
 ## Roadmap
 
-**Next:** a plugin test kit that agents iterate against, signed artifacts and SBOM for releases, row-level permission conditions, the audit hash chain, field encryption, streaming CDC, and agents that run inside the platform with budgets and approval gates. After that, the content, media and publishing apps that make up the full CMS, then Astra ERP on the same platform.
+**Next:** a plugin test kit that agents iterate against, signed artifacts and SBOM for releases, row-level permission conditions, the audit hash chain, field encryption, streaming CDC, and agents that run inside the platform with budgets and approval gates. After that, the content, media and publishing apps that make up the full CMS, then the rest of Astra ERP on the same platform. Its first part runs today, a [point of sale for cafés and small food shops](docs/pos.md): a till that sells without a connection, recipes and a stock ledger, shifts posted to the general ledger, and electronic invoices that have only been tried against an imitation of the provider. Purchasing, invoices to business customers, payments to suppliers and period closing are not built.
 
 The full phase list is in [docs/roadmap.md](docs/roadmap.md).
 

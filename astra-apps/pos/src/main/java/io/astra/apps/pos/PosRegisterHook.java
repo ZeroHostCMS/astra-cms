@@ -48,7 +48,7 @@ public class PosRegisterHook implements DocLifecycleHook {
         if (Pos.blank(device)) return;
         String stored = register.name() == null ? null : docs.get(Pos.REGISTER, register.name()).orElseThrow().getString("device");
         // Only what is stored already is taken for a fingerprint. Sent as a code it is hashed like any other, so it opens nothing.
-        if (!device.equals(stored) || !DeviceCode.isFingerprint(stored)) register.set("device", DeviceCode.fingerprint(device));
+        if (!device.equals(stored)) register.set("device", DeviceCode.fingerprint(device));
     }
 
     /**

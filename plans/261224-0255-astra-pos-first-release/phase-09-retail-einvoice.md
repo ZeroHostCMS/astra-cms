@@ -1,7 +1,7 @@
 ---
 phase: 9
 title: "Retail e-invoice"
-status: in-progress
+status: completed
 priority: P2
 effort: ""
 dependencies: [6]
@@ -42,10 +42,12 @@ First, read the current Vietnamese decrees and circulars from official sources a
 
 ## Verification
 
-- [ ] A provider that times out after issuing does not produce a second invoice.
-- [ ] With no provider pinned, sales continue and are invoiced once one is approved.
-- [ ] 0.35 kg at 8% tax gives the same amounts on the receipt and the invoice.
-- [ ] Existing `einvoice-vn` and `einvoice-kh` jars load unchanged.
+- [x] A provider that times out after issuing does not produce a second invoice. `RetailInvoiceTest.aProviderThatTimesOutAfterIssuingMakesNoSecondInvoice`.
+- [x] With no provider pinned, sales continue and are invoiced once one is approved. `RetailInvoiceTest.withoutAProviderSalesGoOnAndAreInvoicedOnceThereIsOne`.
+- [ ] 0.35 kg at 8% tax gives the same amounts on the receipt and the invoice. **Partly:** the invoice carries the amounts of such a receipt (`RetailInvoiceTest.theProviderGetsTheAmountsOfTheReceipt`), but the test builds the receipt itself, because the till sells whole pieces only.
+- [x] Existing `einvoice-vn` and `einvoice-kh` jars load unchanged. Checked by hand with jars built from `main` and from 0.1.0; the Vietnamese one also issued invoices after both upgrades. No test in the repository repeats this.
+
+Still open before the first real invoice: an accountant has not confirmed the rules, and nobody has contacted SePay's sandbox. The steps are in [docs/retail-invoices.md](../../docs/retail-invoices.md).
 
 ## Extension check
 
