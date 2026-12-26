@@ -47,7 +47,7 @@ public class PosInvoiceDateHook implements DocLifecycleHook {
             throw DocValidationException.of("pos.invoice.date-out-of-range", "field", "invoice_date", "first", sold, "last", clock.today());
         }
         // By the day alone: a shop has few days with many receipts, and with the store as well PostgreSQL may read all that it ever sold.
-        List<Document> open = docs.findTogether(List.of(new Selection(PosInvoiceHook.DOCTYPE, Map.of("business_date", sold.toString()), List.of("status", "attempts", "open", "store"), MOST_OF_A_DAY)))
+        List<Document> open = docs.findTogether(List.of(new Selection(PosInvoiceHook.DOCTYPE, Map.of("business_date", sold.toString()), List.of("status", "attempts", "may_exist", "open", "store"), MOST_OF_A_DAY)))
                 .getFirst().stream().filter(d -> Pos.yes(d.get("open")) && (Pos.blank(decision.get("store")) || decision.getString("store").equals(d.getString("store")))).toList();
         List<String> names = open.stream().filter(PosInvoiceDateHook::free).map(Document::name).sorted().limit(MOST).toList();
         int changed = 0;
@@ -64,6 +64,6 @@ public class PosInvoiceDateHook implements DocLifecycleHook {
     private static boolean free(Document invoice) {
         String status = invoice.getString("status");
         if (PosInvoiceHook.ISSUED_AS_TEST.equals(status)) return true;
-        return PosInvoiceHook.attempts(invoice) == 0 && List.of(PosInvoiceHook.PENDING, PosInvoiceHook.NO_PROVIDER, PosInvoiceHook.REFUSED).contains(status);
+        return !PosInvoiceHook.mayExist(invoice) && List.of(PosInvoiceHook.PENDING, PosInvoiceHook.NO_PROVIDER, PosInvoiceHook.REFUSED).contains(status);
     }
 }

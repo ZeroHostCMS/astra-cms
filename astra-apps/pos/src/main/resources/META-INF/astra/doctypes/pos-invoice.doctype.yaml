@@ -48,6 +48,11 @@ fields:
   # Calls whose end is not known to have made no invoice. Above zero, one may exist although none is written here.
   - { name: attempts,       type: Int,      read-only: true, label: Attempts }
   - { name: next_attempt,   type: Datetime, read-only: true, label: Next attempt }    # while Issuing: when another pod may take over
+  # Somebody had it sent again although an earlier request may have made one, or may still have. A refusal says nothing
+  # about that one, so the invoice is then Unclear and not Refused. False once it is issued.
+  - { name: may_exist,      type: Check,    read-only: true, label: An earlier request may have made one }
+  # The first call since nobody had asked, to see when it has taken too long.
+  - { name: first_asked,    type: Datetime, read-only: true, label: First asked }
   # What the provider's plugin needs to follow up an invoice that its service is still working on.
   - { name: tracking,       type: Data,     read-only: true, label: Tracking }
   # The last call whose answer nobody got: it may have reached the provider. Empty when the last call was answered.
@@ -104,6 +109,8 @@ translations:
       next_attempt: Lần gọi tiếp theo
       tracking: Mã theo dõi
       asked_at: Lần gọi chưa có trả lời
+      may_exist: Yêu cầu trước có thể đã tạo hóa đơn
+      first_asked: Lần gọi đầu tiên
       resend_reason: Gửi lại vì
       record_series: Ký hiệu của hóa đơn lập nơi khác
       record_number: Số của hóa đơn lập nơi khác

@@ -3,6 +3,7 @@ package io.astra.apps.pos;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.doc.Document;
 import io.astra.spi.doc.DocumentService;
+import io.astra.spi.doc.DocumentService.LockMode;
 import io.astra.spi.doc.DocumentService.Selection;
 import io.astra.spi.hook.DocLifecycleHook;
 import io.astra.spi.i18n.LocalizedException;
@@ -24,6 +25,9 @@ import java.util.Optional;
  * Fills in a new invoice from its receipt, and says what a person may change later: the buyer, and the date that the
  * invoice is to carry, as long as no invoice can exist. Saving one that waits or was refused, changed or not, asks for it
  * again at once.
+ *
+ * <p>While a provider may still be working on a request nobody decides anything: a second request, or a number entered by hand,
+ * could stand beside the invoice that comes of it. That ends with the invoice or with {@link #UNCLEAR}.
  *
  * <p>When an invoice may exist that nobody can tell us of, only somebody who answers for the books may say that there is
  * none and have it sent again, or enter the one that they found or made in the provider's portal, after which nothing is ever
@@ -104,19 +108,24 @@ public class PosInvoiceHook implements DocLifecycleHook {
         // What a person has entered can be corrected by a person.
         boolean settled = ISSUED.equals(status) && !(recording && Pos.yes(stored.get("recorded")));
         if (settled || ISSUING.equals(status)) throw DocValidationException.of("pos.invoice.not-now", "receipt", stored.getString("receipt_number"));
-        if (recording) {
-            record(invoice, stored);
-            return;
+        if ((recording || !Pos.blank(invoice.get("resend_reason"))) && underWay(stored)) {
+            requireAccountant(caller);
+            throw DocValidationException.of("pos.invoice.under-way", "field", recording ? "record_number" : "resend_reason", "receipt", stored.getString("receipt_number"));
         }
-        boolean released = release(invoice, stored);
+        boolean released = !recording && release(invoice, stored);
         boolean onlyTest = ISSUED_AS_TEST.equals(status);
         if (onlyTest) requireAccountant(caller);
-        boolean mayExist = attempts(stored) > 0 && !released && !onlyTest;
+        boolean mayExist = mayExist(stored) && !released && !onlyTest;
         for (String field : BUYER) {
             if (Objects.equals(text(stored.get(field)), text(invoice.get(field)))) continue;
             if (PosSaleHook.RETURN.equals(stored.getString("kind"))) throw DocValidationException.of("pos.invoice.buyer-of-original", "field", field);
             // A call may have made one that nobody told us of, with the old buyer.
             if (mayExist) throw DocValidationException.of("pos.invoice.may-exist", "field", field);
+        }
+        if (recording) {
+            requireDate(invoice);   // of the invoice that exists, so it is entered with it
+            record(invoice, stored, mayExist);
+            return;
         }
         if (!Objects.equals(text(stored.get("invoice_date")), text(invoice.get("invoice_date")))) {
             requireAccountant(caller);
@@ -126,7 +135,7 @@ public class PosInvoiceHook implements DocLifecycleHook {
         if (UNCLEAR.equals(status) && mayExist) throw DocValidationException.of("pos.invoice.release-needed", "field", "resend_reason", "provider", stored.getString("provider"));
         if (REFUSED.equals(status) || released || onlyTest) {
             forget(invoice);
-            invoice.set("status", PENDING).set("environment", null);
+            invoice.set("status", PENDING).set("environment", null).set("may_exist", released && !onlyTest);
         }
         invoice.set("reason", null).set("reason_code", null).set("next_attempt", Pos.text(clock.now()));
     }
@@ -134,26 +143,28 @@ public class PosInvoiceHook implements DocLifecycleHook {
     /** As if nobody had ever been asked. */
     private static void forget(Document invoice) {
         invoice.set("attempts", 0).set("to_check", false);
-        for (String field : List.of("tracking", "asked_at", "sent_to", "series", "number", "authority_code", "lookup_code", "issued_at")) invoice.set(field, null);
+        for (String field : List.of("tracking", "asked_at", "first_asked", "sent_to", "series", "number", "authority_code", "lookup_code", "issued_at")) invoice.set(field, null);
     }
 
     /** Somebody says that there is no invoice after all. What they said is kept in a row, and the field is empty again. */
     private boolean release(Document invoice, Document stored) {
         if (Pos.blank(invoice.get("resend_reason"))) return false;
         requireAccountant(caller);
-        if (attempts(stored) == 0) throw DocValidationException.of("pos.invoice.nothing-to-release", "field", "resend_reason");
+        if (!mayExist(stored)) throw DocValidationException.of("pos.invoice.nothing-to-release", "field", "resend_reason");
         decided(invoice, stored, "Send again", text(invoice.get("resend_reason")));
         invoice.set("resend_reason", null);
         return true;
     }
 
     /** The invoice exists and was not made from here. It is as good as issued, so nobody is asked for it any more. */
-    private void record(Document invoice, Document stored) {
+    private void record(Document invoice, Document stored, boolean mayExist) {
         requireAccountant(caller);
         for (String field : RECORD) if (Pos.blank(invoice.get(field))) throw DocValidationException.of("pos.invoice.record-incomplete", "field", field);
         if (!Pos.blank(invoice.get("resend_reason"))) throw DocValidationException.of("pos.invoice.record-or-send", "field", "resend_reason");
         String series = text(invoice.get("record_series"));
         String number = text(invoice.get("record_number"));
+        // Whoever enters the same one at the same moment waits here, and then finds it. No document has this name.
+        docs.takeTurn(DOCTYPE, "number " + number, LockMode.EXCLUSIVE);
         // By the number alone: nearly every invoice is of the same environment, and PostgreSQL may take that index and read them all.
         docs.findTogether(List.of(new Selection(DOCTYPE, Map.of("number", number), List.of("series", "environment", "receipt_number"), MOST_OF_ONE_NUMBER))).getFirst().stream()
                 .filter(other -> !other.name().equals(stored.name()) && PRODUCTION.equals(other.getString("environment")) && series.equals(text(other.get("series")))).findFirst().ifPresent(other -> {
@@ -161,7 +172,7 @@ public class PosInvoiceHook implements DocLifecycleHook {
                 });
         decided(invoice, stored, "Entered by hand", series + " " + number + ": " + text(invoice.get("record_reason")));
         forget(invoice);
-        invoice.set("status", ISSUED).set("recorded", true).set("open", false).set("environment", PRODUCTION).set("provider", null).set("series", series).set("number", number);
+        invoice.set("status", ISSUED).set("recorded", true).set("may_exist", mayExist).set("open", false).set("environment", PRODUCTION).set("provider", null).set("series", series).set("number", number);
         for (String field : List.of("reason", "reason_code", "next_attempt")) invoice.set(field, null);
         for (String field : RECORD) invoice.set(field, null);
     }
@@ -187,6 +198,12 @@ public class PosInvoiceHook implements DocLifecycleHook {
             throw DocValidationException.of("pos.invoice.date-out-of-range", "field", "invoice_date", "first", invoice.getString("business_date"), "last", clock.today());
         }
     }
+
+    /** Whether a request that nobody knows the end of may have made one, also before somebody had it sent again. */
+    static boolean mayExist(Document invoice) { return attempts(invoice) > 0 || Pos.yes(invoice.get("may_exist")); }
+
+    /** Asked for, and neither answered nor given up. {@link RetailInvoiceJob} lets this last a day at most. */
+    private static boolean underWay(Document invoice) { return attempts(invoice) > 0 && List.of(PENDING, NO_PROVIDER).contains(invoice.getString("status")); }
 
     static int attempts(Document invoice) { return Pos.blank(invoice.get("attempts")) ? 0 : Pos.number(invoice.get("attempts")).intValueExact(); }
 

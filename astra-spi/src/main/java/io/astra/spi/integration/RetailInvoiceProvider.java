@@ -26,7 +26,8 @@ import java.util.List;
  *
  * <p><b>Refusing.</b> An {@link io.astra.spi.i18n.InvalidArgumentException} says that no invoice exists for the receipt
  * and that asking again is useless until something is corrected; its message is shown to the store manager, so it should
- * not repeat personal data of the buyer. The corrected receipt comes with the same id. A
+ * not repeat personal data of the buyer. The corrected receipt comes with the same id. When an earlier call may have made an
+ * invoice, the platform takes the refusal to speak of this call only and leaves the receipt to a person. A
  * {@link io.astra.spi.i18n.RetryLaterException} says that this call sent nothing that could make an invoice, and that
  * asking again soon may succeed. Every other exception, and a call that ran out of time, means that nobody knows, and the
  * platform asks again later.
@@ -153,7 +154,10 @@ public interface RetailInvoiceProvider {
 
     enum Status {
         ISSUED,
-        /** The service has the receipt and is not done with it. The platform asks again later. */
+        /**
+         * The service has the receipt and is not done with it. The platform asks again later. People can decide nothing about it
+         * until then, so a plugin should end this as {@link #UNCLEAR} when the service has taken longer than it ever should.
+         */
         PROCESSING,
         /** An invoice may exist, and only a person can find out. The platform still asks now and then whether it has turned up. */
         UNCLEAR

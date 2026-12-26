@@ -51,7 +51,10 @@ import java.util.function.Supplier;
  *
  * <p>That holds for one account of one service only, so the claim also says where the call goes. When an earlier call went
  * elsewhere, nothing is sent: the invoice is {@code Unclear} until things are as they were or a person has looked there.
- * Only what the provider knows to have made no invoice is {@code Refused} and may be sent again.
+ * An invoice is {@code Refused} only when no request can have made one. A refusal speaks of its own request and not of an
+ * earlier one whose end nobody knows, so after such a one it is {@code Unclear} as well.
+ *
+ * <p>People decide nothing while a request is under way, so none is under way for longer than {@link #LONGEST_WORK}.
  *
  * <p><b>No shop waits for another one.</b> The run of each tenant goes on by itself, calls a limited number at once and starts
  * none after {@link #LONGEST_RUN}. A provider that does not answer thus keeps up only the shop that asked it. The shops
@@ -67,6 +70,8 @@ public class RetailInvoiceJob implements TenantJob {
 
     private static final Duration FIRST_PAUSE = Duration.ofSeconds(10);
     private static final Duration LONGEST_PAUSE = Duration.ofMinutes(10);
+    /** After this nobody waits for the provider alone any more. Providers that know their service better give up earlier. */
+    private static final Duration LONGEST_WORK = Duration.ofDays(1);
     /** While the provider takes no calls, and for an invoice that waits for something else, which wakes it when it can. */
     private static final Duration WAIT = Duration.ofSeconds(30);
 
@@ -82,7 +87,7 @@ public class RetailInvoiceJob implements TenantJob {
     private static final int MOST_WAITING = 10_000;
     private static final int LONGEST_REASON = 2000;
 
-    private static final List<String> READ = List.of("status", "next_attempt", "provider", "attempts", "tracking", "asked_at", "sent_to", "environment", "reason_code");
+    private static final List<String> READ = List.of("status", "next_attempt", "provider", "attempts", "tracking", "asked_at", "first_asked", "sent_to", "environment", "reason_code");
 
     /** What tells whether a correction is issued, or can be woken. */
     private static final List<String> CORRECTION = List.of("receipt_number", "correction", "status", "environment", "attempts");
@@ -124,8 +129,13 @@ public class RetailInvoiceJob implements TenantJob {
         Optional<Releases.Bound<RetailInvoiceProvider>> provider = database(() -> releases.plugin(RetailInvoiceSlot.SLOT, null, RetailInvoiceProvider.class));
         if (provider.isEmpty()) {
             database(() -> {
-                for (Document waiting : waiting(List.of(PosInvoiceHook.PENDING))) {
-                    docs.updateSystemFields(PosInvoiceHook.DOCTYPE, waiting.name(), waiting.version(), fields("status", PosInvoiceHook.NO_PROVIDER, "reason", null, "reason_code", null));
+                for (Document waiting : waiting(List.of(PosInvoiceHook.PENDING, PosInvoiceHook.ISSUING))) {
+                    boolean claimed = PosInvoiceHook.ISSUING.equals(waiting.getString("status"));
+                    if (claimed && next(waiting).isAfter(clock.now().toOffsetDateTime())) continue;
+                    // Nobody is left who could find out what became of it.
+                    Map<String, Object> left = PosInvoiceHook.attempts(waiting) == 0 ? fields("status", PosInvoiceHook.NO_PROVIDER, "reason", null, "reason_code", null)
+                            : because(Message.of("pos.invoice.provider-gone", "former", text(waiting.get("provider"))), "status", PosInvoiceHook.UNCLEAR, "next_attempt", null);
+                    docs.updateSystemFields(PosInvoiceHook.DOCTYPE, waiting.name(), waiting.version(), left);
                 }
                 return null;
             });
@@ -135,6 +145,7 @@ public class RetailInvoiceJob implements TenantJob {
         String release = release(provider.get());
         List<Document> due = new ArrayList<>(database(() -> mine(waiting(List.of(PosInvoiceHook.PENDING, PosInvoiceHook.NO_PROVIDER, PosInvoiceHook.ISSUING,
                 PosInvoiceHook.REFUSED, PosInvoiceHook.UNCLEAR)), now)));
+        due.removeIf(RetailInvoiceJob::onlyAPerson);
         // Another release may accept what one has refused.
         due.removeIf(d -> PosInvoiceHook.REFUSED.equals(d.getString("status")) ? release.equals(d.getString("provider")) : next(d).isAfter(now));
         if (due.isEmpty()) return;
@@ -157,7 +168,7 @@ public class RetailInvoiceJob implements TenantJob {
         for (Document d : due) {
             if (System.nanoTime() - started > LONGEST_RUN.toNanos()) return;
             boolean stays = List.of(PosInvoiceHook.REFUSED, PosInvoiceHook.UNCLEAR).contains(d.getString("status"));
-            if (stays || PosInvoiceHook.PENDING.equals(d.getString("status")) && reason.get("reason_code").equals(d.getString("reason_code"))) continue;
+            if (stays || !tooLong(d) && PosInvoiceHook.PENDING.equals(d.getString("status")) && reason.get("reason_code").equals(d.getString("reason_code"))) continue;
             Map<String, Object> waits = new LinkedHashMap<>(reason);
             waits.put("status", PosInvoiceHook.PENDING);
             write(d, waits);
@@ -183,6 +194,14 @@ public class RetailInvoiceJob implements TenantJob {
         return true;
     }
 
+    /** Refused after an earlier request may have made one. To ask again would send again. */
+    private static boolean onlyAPerson(Document d) { return PosInvoiceHook.UNCLEAR.equals(d.getString("status")) && PosInvoiceHook.attempts(d) == 0; }
+
+    private boolean tooLong(Document seen) {
+        return PosInvoiceHook.attempts(seen) > 0 && !Pos.blank(seen.get("first_asked"))
+                && OffsetDateTime.parse(seen.getString("first_asked")).plus(LONGEST_WORK).isBefore(clock.now().toOffsetDateTime());
+    }
+
     private static <T> T database(Supplier<T> step) {
         DATABASE.acquireUninterruptibly();
         try {
@@ -193,6 +212,9 @@ public class RetailInvoiceJob implements TenantJob {
     }
 
     private Optional<Document> write(Document seen, Map<String, Object> values) {
+        if (PosInvoiceHook.PENDING.equals(values.get("status")) && tooLong(seen)) {
+            values.putAll(because(Message.of("pos.invoice.too-long", "cause", values.get("reason")), "status", PosInvoiceHook.UNCLEAR));
+        }
         return database(() -> docs.updateSystemFields(PosInvoiceHook.DOCTYPE, seen.name(), seen.version(), values));
     }
 
@@ -240,7 +262,9 @@ public class RetailInvoiceJob implements TenantJob {
         try {
             request = database(() -> prepare(seen, desk));
         } catch (NotHere e) {
-            write(seen, because(e.localized(), "status", PosInvoiceHook.REFUSED, "provider", desk.release()));
+            Map<String, Object> refused = refused(seen, e.localized());
+            refused.put("provider", desk.release());
+            write(seen, refused);
             return;
         } catch (NotYet e) {
             write(seen, notAsked(seen, e.localized()));
@@ -253,7 +277,8 @@ public class RetailInvoiceJob implements TenantJob {
         // Where the call goes is written down before it is made: its answer may never come.
         boolean unclear = PosInvoiceHook.UNCLEAR.equals(seen.getString("status"));   // what a person has to do stays readable
         Document claimed = write(seen, fields("status", PosInvoiceHook.ISSUING, "reason", unclear ? seen.get("reason") : null, "reason_code", unclear ? seen.get("reason_code") : null, "provider", desk.release(), "sent_to", desk.to().id(),
-                "environment", desk.environment(), "attempts", PosInvoiceHook.attempts(seen) + 1, "asked_at", in(Duration.ZERO), "next_attempt", in(CLAIM))).orElse(null);
+                "environment", desk.environment(), "attempts", PosInvoiceHook.attempts(seen) + 1, "asked_at", in(Duration.ZERO),
+                "first_asked", PosInvoiceHook.attempts(seen) == 0 ? in(Duration.ZERO) : seen.get("first_asked"), "next_attempt", in(CLAIM))).orElse(null);
         if (claimed == null) return;   // another pod or a person was faster
         Map<String, Object> result;
         boolean issued = false;
@@ -290,18 +315,26 @@ public class RetailInvoiceJob implements TenantJob {
     private Map<String, Object> notAsked(Document seen, Message why) {
         Map<String, Object> waits = later(seen, WAIT, why);
         waits.put("attempts", PosInvoiceHook.attempts(seen));
-        for (String known : List.of("asked_at", "sent_to", "environment")) waits.put(known, seen.get(known));
+        for (String known : List.of("asked_at", "first_asked", "sent_to", "environment")) waits.put(known, seen.get(known));
         return waits;
     }
 
     private Map<String, Object> failed(PluginException e, Document seen) {
         return switch (e.reason()) {
-            // The provider says that there is no invoice.
-            case "refused" -> because(e.localized(), "status", PosInvoiceHook.REFUSED, "attempts", 0, "tracking", null, "asked_at", null, "sent_to", null, "environment", null);
+            case "refused" -> refused(seen, e.localized());
             // The plugin was not called, or says that it sent nothing.
             case "open", "rejected", "later" -> notAsked(seen, e.localized());
             default -> later(seen, pause(seen), e.localized());
         };
+    }
+
+    /** This request made no invoice. One before it may have, when nobody knows its end or a person had it sent again. */
+    private Map<String, Object> refused(Document seen, Message why) {
+        boolean mayExist = Pos.yes(seen.get("may_exist")) || !Pos.blank(seen.get("asked_at"));
+        Map<String, Object> out = mayExist ? because(Message.of("pos.invoice.resend-refused", "cause", why)) : because(why);
+        out.putAll(fields("status", mayExist ? PosInvoiceHook.UNCLEAR : PosInvoiceHook.REFUSED, "may_exist", mayExist, "attempts", 0));
+        for (String known : List.of("tracking", "asked_at", "first_asked", "sent_to", "environment")) out.put(known, null);
+        return out;
     }
 
     /** Reads all that a call needs. As long as this lasts nobody has been asked. */
@@ -377,7 +410,7 @@ public class RetailInvoiceJob implements TenantJob {
     private Map<String, Object> issued(Invoice answer, Desk desk) {
         boolean test = desk.to().test();
         Map<String, Object> done = fields("status", test ? PosInvoiceHook.ISSUED_AS_TEST : PosInvoiceHook.ISSUED, "open", test, "to_check", answer.remark() != null, "next_attempt", null,
-                "tracking", null, "asked_at", null, "series", answer.series(), "number", answer.number(), "authority_code", answer.authorityCode(), "lookup_code", answer.lookupCode(),
+                "tracking", null, "asked_at", null, "first_asked", null, "may_exist", false, "series", answer.series(), "number", answer.number(), "authority_code", answer.authorityCode(), "lookup_code", answer.lookupCode(),
                 "issued_at", Pos.text(answer.issuedAt().toZonedDateTime()));
         done.putAll(test && answer.remark() == null ? because(Message.of("pos.invoice.only-test")) : remark(answer.remark()));
         return done;

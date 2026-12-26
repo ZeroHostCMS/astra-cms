@@ -650,7 +650,8 @@ class RetailInvoiceTest {
         in(t).body("{\"resend_reason\":\"no need\"}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.nothing-to-release"));
         for (String why : List.of("SePay ticket 1", "SePay ticket 2")) {
             jobs.runFor(t);
-            assertEquals("1", invoice(t, sale).getString("attempts"));
+            assertEquals("Pending 1", said(t, sale, "status", "attempts"));
+            set(t, sale, Map.of("status", "Unclear"));   // while it is under way nobody may
             in(t).body("{\"resend_reason\":\"" + why + "\"}").put(url).then().statusCode(200).body("data.status", equalTo("Pending")).body("data.attempts", equalTo(0))
                     .body("data.tracking", nullValue()).body("data.resend_reason", nullValue());
         }
@@ -662,6 +663,99 @@ class RetailInvoiceTest {
         jobs.runFor(t);
         assertEquals("Issued", status(t, sale));
         in(t).body("{\"resend_reason\":\"again\"}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.not-now"));
+    }
+
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-under-way/accountant")
+    void nobodyDecidesAnythingWhileARequestIsUnderWay() {
+        String t = "inv-under-way";
+        shop(t, "VND", "Deduction");
+        service.background = true;
+        approvedBySomebodyElse(t, background());
+        Document sale = latte(t, shift(t, "K1", AN));
+        String url = "/api/doc/PosInvoice/" + sale.name();
+        String record = "{\"record_series\":\"1C26TSE\",\"record_number\":\"5\",\"record_reason\":\"made in the portal\"}";
+        jobs.runFor(t);
+        Map<String, Object> unanswered = new HashMap<>(Map.of("asked_at", TenantContext.call(t, () -> clock.now()).toOffsetDateTime().toString()));
+        unanswered.put("tracking", null);
+        for (Map<String, Object> known : List.<Map<String, Object>>of(Map.of(), unanswered)) {
+            set(t, sale, known);
+            int version = invoice(t, sale).version();
+            for (String decision : List.of("{\"resend_reason\":\"no answer yet\"}", record)) {
+                in(t).body(decision).put(url).then().statusCode(422).body("details.code", contains("pos.invoice.under-way"));
+            }
+            assertEquals(version, invoice(t, sale).version());
+        }
+        due(t, sale);
+        jobs.runFor(t);
+        assertEquals("Pending", status(t, sale));
+
+        // That cannot go on for ever, or nobody could ever do anything.
+        set(t, sale, Map.of("first_asked", TenantContext.call(t, () -> clock.now().minusHours(25)).toOffsetDateTime().toString(), "next_attempt", "2026-01-01T00:00:00+07:00"));
+        jobs.runFor(t);
+        assertEquals("Unclear pos.invoice.too-long", said(t, sale, "status", "reason_code"));
+        assertTrue(invoice(t, sale).getString("reason").contains("it is in the queue"), invoice(t, sale).getString("reason"));
+        in(t).body(record).put(url).then().statusCode(200).body("data.status", equalTo("Issued"));
+        assertEquals(1, service.earlier.stream().filter(e -> e.startsWith("issue")).count());
+    }
+
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-gone/accountant")
+    void whatAFormerProviderMayHaveIssuedIsLeftToAPersonWhenThereIsNoProvider() {
+        String t = "inv-gone";
+        shop(t, "VND", "Deduction");
+        String shift = shift(t, "K1", AN);
+        Document asked = latte(t, shift);
+        Document claimed = latte(t, shift);
+        Document untouched = latte(t, shift);
+        set(t, asked, Map.of("attempts", 1, "provider", "former@1.0.0"));
+        set(t, claimed, Map.of("status", "Issuing", "attempts", 1, "provider", "former@1.0.0", "next_attempt", "2026-01-01T00:00:00+07:00"));
+        jobs.runFor(t);
+        for (Document d : List.of(asked, claimed)) assertEquals("Unclear pos.invoice.provider-gone", said(t, d, "status", "reason_code"));
+        assertEquals("Pending (no provider)", status(t, untouched));
+    }
+
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-resend/accountant")
+    void aRefusalSaysNothingAboutAnEarlierRequestThatMayHaveMadeAnInvoice() {
+        String t = "inv-resend";
+        shop(t, "VND", "Deduction");
+        String shift = shift(t, "K1", AN);
+        approvedBySomebodyElse(t, vietnam("test.retail-vn"));
+        Document ordered = sell(t, shift, Map.of("buyer_name", "Công ty An", "buyer_tax_code", "123"), "LATTE 1 54000 8 4000");
+        Document unanswered = sell(t, shift, Map.of("buyer_tax_code", "123"), "LATTE 1 54000 8 4000");
+        Document plain = sell(t, shift, Map.of("buyer_tax_code", "123"), "LATTE 1 54000 8 4000");
+        String now = TenantContext.call(t, () -> clock.now()).toOffsetDateTime().toString();
+        set(t, ordered, Map.of("status", "Unclear", "attempts", 1, "provider", "test.retail-vn@1.0.0"));
+        set(t, unanswered, Map.of("attempts", 1, "provider", "test.retail-vn@1.0.0", "asked_at", now));
+        String url = "/api/doc/PosInvoice/" + ordered.name();
+        in(t).body("{\"resend_reason\":\"not in the portal\"}").put(url).then().statusCode(200).body("data.status", equalTo("Pending")).body("data.may_exist", equalTo(true));
+        in(t).body("{\"buyer_name\":\"x\"}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.may-exist"));
+        jobs.runFor(t);
+        assertEquals("Refused 0 false", said(t, plain, "status", "attempts", "may_exist"));
+        for (Document d : List.of(ordered, unanswered)) {
+            assertEquals("Unclear 0 true pos.invoice.resend-refused", said(t, d, "status", "attempts", "may_exist", "reason_code"));
+            assertTrue(invoice(t, d).getString("reason").contains("tax code of the buyer"), invoice(t, d).getString("reason"));
+        }
+        // Asking would send, so not even a new version of the plugin does; it tries only the one that was simply refused.
+        int asked = service.asked.size();
+        jobs.runFor(t);
+        assertEquals(asked, service.asked.size());
+        approvedBySomebodyElse(t, vietnam("other-einvoice-vn"));
+        jobs.runFor(t);
+        assertEquals(List.of(plain.name()), service.asked.subList(asked, service.asked.size()));
+
+        LocalDate today = TenantContext.call(t, () -> clock.today());
+        for (String change : List.of("{\"buyer_tax_code\":\"0312345678\"}", "{\"invoice_date\":\"" + today + "\"}")) {
+            in(t).body(change).put(url).then().statusCode(422).body("details.code", contains("pos.invoice.may-exist"));
+        }
+        in(t).body("{}").put(url).then().statusCode(422).body("details.code", contains("pos.invoice.release-needed"));
+        String day = in(t).body("{\"business_date\":\"" + today + "\",\"invoice_date\":\"" + today + "\",\"note\":\"x\"}").post("/api/doc/PosInvoiceDate").then().statusCode(201).extract().path("name");
+        in(t).post("/api/doc/PosInvoiceDate/" + day + "/submit").then().statusCode(200).body("data.changed", equalTo(1)).body("data.left_out", equalTo(2));
+
+        in(t).body("{\"resend_reason\":\"still not there\",\"buyer_tax_code\":\"0312345678\"}").put(url).then().statusCode(200);
+        jobs.runFor(t);
+        assertEquals("Issued false 2", said(t, ordered, "status", "may_exist") + " " + invoice(t, ordered).rows("releases").size());
     }
 
     @Test
@@ -1125,6 +1219,55 @@ class RetailInvoiceTest {
         assertTrue(!service.asked.contains(back.name()) && service.asked.subList(asked, service.asked.size()).stream().noneMatch(refused.name()::equals), service.asked.toString());
         in(t).body(made.formatted("78")).put(url + back.name()).then().statusCode(200).body("data.status", equalTo("Issued"));
         in(t).get("/api/doc/PosInvoice?open=true").then().body("name", contains(second.name()));
+    }
+
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-entered/accountant")
+    void whatIsEnteredByHandHasADateThatCanBeAndTheBuyerThatWasSent() {
+        String t = "inv-entered";
+        shop(t, "VND", "Deduction");
+        String shift = shift(t, "K1", AN);
+        Document free = latte(t, shift);
+        Document unclear = sell(t, shift, Map.of("buyer_name", "Công ty An"), "LATTE 1 54000 8 4000");
+        Document back = giveBack(t, shift, free, 1, 54_000);
+        set(t, unclear, Map.of("status", "Unclear", "attempts", 1, "provider", "former@1.0.0"));
+        LocalDate today = TenantContext.call(t, () -> clock.today());
+        String made = "{\"record_series\":\"1C26TSE\",\"record_number\":\"%s\",\"record_reason\":\"made in the portal\",\"%s\":\"%s\"}";
+        String url = "/api/doc/PosInvoice/";
+        for (Object wrong : List.of("2020-01-01", today.minusDays(1), today.plusDays(1))) {
+            in(t).body(made.formatted("1", "invoice_date", wrong)).put(url + free.name()).then().statusCode(422).body("details.code", contains("pos.invoice.date-out-of-range"));
+        }
+        in(t).body(made.formatted("1", "buyer_name", "x")).put(url + unclear.name()).then().statusCode(422).body("details.code", contains("pos.invoice.may-exist"));
+        in(t).body(made.formatted("1", "buyer_name", "x")).put(url + back.name()).then().statusCode(422).body("details.code", contains("pos.invoice.buyer-of-original"));
+
+        in(t).body(made.formatted("1", "invoice_date", today)).put(url + unclear.name()).then().statusCode(200).body("data.status", equalTo("Issued")).body("data.invoice_date", equalTo(today.toString()));
+        // Nor does it change by correcting the number afterwards.
+        in(t).body(made.formatted("2", "buyer_name", "x")).put(url + unclear.name()).then().statusCode(422).body("details.code", contains("pos.invoice.may-exist"));
+        in(t).body(made.formatted("3", "buyer_name", "Bình")).put(url + free.name()).then().statusCode(200).body("data.buyer_name", equalTo("Bình"));
+    }
+
+    @Test
+    @TestSecurity(user = BINH, roles = "/tenants/inv-number/accountant")
+    void peopleWhoEnterOneNumberAtTheSameMomentDoNotBothSucceed() throws Exception {
+        String t = "inv-number";
+        shop(t, "VND", "Deduction");
+        String shift = shift(t, "K1", AN);
+        List<Document> sales = IntStream.range(0, 4).mapToObj(i -> latte(t, shift)).toList();
+        try (ExecutorService people = Executors.newFixedThreadPool(sales.size())) {
+            for (int number = 1; number <= 10; number++) {
+                String record = "{\"record_series\":\"1C26TSE\",\"record_number\":\"" + number + "\",\"record_reason\":\"made in the portal\"}";
+                CountDownLatch start = new CountDownLatch(1);
+                List<Future<Integer>> answers = sales.stream().map(sale -> people.submit(() -> {
+                    start.await();
+                    return in(t).body(record).put("/api/doc/PosInvoice/" + sale.name()).statusCode();
+                })).toList();
+                start.countDown();
+                List<Integer> codes = new ArrayList<>();
+                for (Future<Integer> answer : answers) codes.add(answer.get(60, TimeUnit.SECONDS));
+                codes.sort(null);
+                assertEquals(List.of(200, 422, 422, 422), codes, "number " + number);
+            }
+        }
     }
 
     // --- When it was sold ---
