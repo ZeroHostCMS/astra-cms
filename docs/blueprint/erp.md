@@ -24,7 +24,7 @@ Astra ERP is the proof that the platform is general. It is built the way ERPNext
 | `erp.core` | `Company` (one per tenant), `Store`, `Warehouse`, `UoM`, `ItemGroup`, `Item`, `TaxCategory` with later rates, `Customer`, `Account`; `ExchangeRate` is in the kernel | Several companies in a tenant, fiscal years, addresses and contacts |
 | `erp.accounts` | An append-only general ledger that apps post balanced vouchers to | Journal, payment and invoice documents, period closing |
 | `erp.stock` | An append-only stock ledger with moving-average cost, `StockEntry`, `StockCount`, `StockReason`, `InventoryAccounts`, and `Recipe` for what is made to order | FIFO, batches, serial numbers, reposting of earlier dates |
-| Not in the table | `pos`: registers, shifts, sales and returns, price books, promotions | |
+| Not in the table | `pos`: registers, shifts, sales and returns, price books, promotions, and electronic invoices through a Tier 1 plugin, tried only against an imitation of the provider | |
 
 Platform features that ERP needs and the kernel already provides:
 

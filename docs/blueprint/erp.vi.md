@@ -24,7 +24,7 @@ Astra ERP là bằng chứng cho thấy nền tảng đủ tổng quát. Nó đ�
 | `erp.core` | `Company` (mỗi tenant một công ty), `Store`, `Warehouse`, `UoM`, `ItemGroup`, `Item`, `TaxCategory` kèm các thuế suất áp dụng sau, `Customer`, `Account`; `ExchangeRate` nằm trong kernel | Nhiều công ty trong một tenant, năm tài chính, địa chỉ và liên hệ |
 | `erp.accounts` | Sổ cái append-only, các app ghi chứng từ cân đối vào đó | Chứng từ kế toán, thanh toán và hóa đơn, chốt sổ |
 | `erp.stock` | Sổ kho append-only với giá vốn bình quân, `StockEntry`, `StockCount`, `StockReason`, `InventoryAccounts`, và `Recipe` cho món pha chế | FIFO, lô, số serial, tính lại các ngày trước |
-| Không có trong bảng | `pos`: quầy, ca, phiếu bán và phiếu trả, bảng giá, khuyến mãi | |
+| Không có trong bảng | `pos`: quầy, ca, phiếu bán và phiếu trả, bảng giá, khuyến mãi, và hóa đơn điện tử qua một plugin Tier 1, mới chỉ thử với bản mô phỏng của nhà cung cấp | |
 
 Những tính năng nền tảng mà ERP cần và kernel đã có sẵn:
 
