@@ -388,6 +388,26 @@ public class DocumentStore implements DocumentService {
         });
     }
 
+    /**
+     * An advisory lock, because PostgreSQL serves those in order of arrival and row locks not. It ends with the transaction,
+     * so it also works behind a pooler that hands out connections by transaction. Two documents whose keys have one hash only
+     * wait for each other, because a transaction takes a turn at one document only.
+     */
+    @Override
+    public void takeTurn(String doctype, String name, LockMode mode) {
+        if (!TenantTransactions.claimTurn(new TenantTransactions.Turn(doctype, name, mode == LockMode.EXCLUSIVE))) return;
+        inTenantTx(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement("SELECT " + (mode == LockMode.EXCLUSIVE ? "pg_advisory_xact_lock" : "pg_advisory_xact_lock_shared")
+                    + "(hashtextextended('astra_turn/' || ? || '/' || ? || '/' || ?, 0))")) {
+                ps.setString(1, TenantContext.require());
+                ps.setString(2, doctype);
+                ps.setString(3, name);
+                ps.execute();
+            }
+            return null;
+        });
+    }
+
     @Override
     public Optional<Document> update(String doctype, String name, Map<String, Object> patch) {
         return update(doctype, name, patch, null, existing -> { });

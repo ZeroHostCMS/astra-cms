@@ -2,7 +2,8 @@
 
 Tài liệu này dành cho người quyết định đưa Astra lên production và cho kỹ sư vận hành nó. Nó đo phần lõi mới: ba tier
 plugin, đường phát hành (duyệt, canary theo pod, tự rollback), luật giá là dữ liệu (Drools) và định giá xếp tầng.
-Mọi con số dưới đây là kết quả đo ngày 27/11/2026 trên code của repository này. Kết quả thô và script để đo lại nằm
+Mọi con số từ mục 1 đến mục 6 là kết quả đo ngày 27/11/2026 trên code của repository này. Mục 7 đo điểm bán hàng
+(POS), ngày 26/12/2026. Kết quả thô và script để đo lại nằm
 trong [`scripts/bench/plugin-tiers/`](../scripts/bench/plugin-tiers/). Cách lõi hoạt động được mô tả trong
 [plugin-tiers.md](plugin-tiers.md). Phần lưu trữ DocType và trần của cơ sở dữ liệu có benchmark riêng:
 [benchmark-doctype-jsonb-the-right-way.md](benchmark-doctype-jsonb-the-right-way.md).
@@ -263,3 +264,82 @@ Lưu ý về độ chính xác:
   của request, nhưng nó tạo thêm tải cho PostgreSQL.
 - Lượt đo một khách và lượt rollout chạy trên image cuối.
 - Phần A chạy với cụm k3d đã dừng.
+
+## 7. Điểm bán hàng (POS)
+
+Phần này trả lời ba câu hỏi: một kho nhận được bao nhiêu phiếu bán mỗi giây, tải bảng giá mất bao lâu, và đóng một ca
+nhiều phiếu mất bao lâu. Số liệu đo bằng [`scripts/bench/pos/run.sh`](../scripts/bench/pos/run.sh), dữ liệu là dữ liệu
+giả. Kết quả thô nằm trong
+[`results/m1pro-10c-32g-20261226`](../scripts/bench/pos/results/m1pro-10c-32g-20261226/report.md).
+
+### 7.1 Máy và cách đo
+
+| | |
+| --- | --- |
+| Ngày, phiên bản | 26/12/2026, commit `6d26d93` |
+| Máy | Apple M1 Pro 10 nhân, 32 GB, macOS 15.8.4; Docker Desktop 10 CPU, 16,7 GB |
+| Phần mềm | Server đã đóng gói (`quarkus-run.jar`, không phải dev mode), một tiến trình, JDK 25.0.2; PostgreSQL 16.15 với cấu hình mặc định của image; Redis và Keycloak thật |
+| Tải của máy | Load average 1 phút: 8,3 lúc bắt đầu, 11,2 lúc kết thúc, cao nhất 17,4. Swap đã dùng 5,6 GB trên 7,2 GB, trước và sau như nhau. Có 5 container khác đang chạy. |
+
+Máy không rảnh trong lúc đo, và server, cơ sở dữ liệu, Keycloak và chương trình đo dùng chung 10 nhân. Vì vậy đây là số
+của một laptop đang có việc khác, không phải trần của phần mềm.
+
+- Mỗi phép đo lặp lại ba lần. Bảng ghi lần đứng giữa, trong ngoặc là lần thấp nhất và lần cao nhất.
+- Thời gian tính ở phía máy gửi, trên cùng máy, từ lúc gửi request đến byte cuối của câu trả lời. Mạng của cửa hàng
+  chưa được tính.
+- Server đã được làm nóng bằng khoảng một phút bán hàng. Những request đầu tiên sau khi khởi động chậm hơn và không được
+  đo ở đây.
+- Mỗi phiếu là một request, gồm hai dòng: một ly cà phê có công thức (hạt và sữa) và một chai lấy từ kho. Không có
+  khuyến mãi, mọi phiếu trả tiền mặt. Script kiểm tra từng phiếu đã được ghi và khớp giá, và sau mỗi lượt kiểm tra số hạt
+  cà phê còn lại trong kho đúng bằng số nhập trừ số đã bán.
+
+### 7.2 Bán hàng vào một kho
+
+Mỗi bên gửi là một quầy có ca riêng, gửi phiếu tiếp theo ngay khi có câu trả lời, trong 20 giây. Mọi quầy bán từ cùng một
+kho và phiếu nào cũng trừ cùng hai nguyên liệu.
+
+| Số món trong bảng giá | Số quầy gửi cùng lúc | Phiếu/giây | 50 % phiếu xong trong (ms) | 95 % phiếu xong trong (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 1 | 37,1 (36,2–38,8) | 26,3 (25,1–26,7) | 34,2 (33,3–35,8) |
+| 30 | 4 | 138 (135–142) | 28,1 (27,6–28,3) | 36,0 (33,9–37,0) |
+| 30 | 8 | 137 (136–138) | 58,3 (58,2–59,1) | 86,6 (85,7–86,8) |
+| 300 | 1 | 35,1 (34,7–36,5) | 27,4 (26,3–28,0) | 36,7 (35,7–37,0) |
+| 300 | 4 | 135 (130–136) | 28,6 (28,5–29,0) | 37,9 (35,9–38,0) |
+| 300 | 8 | 135 (132–138) | 59,4 (58,3–61,0) | 83,3 (81,5–85,1) |
+
+Từ 4 lên 8 quầy, số phiếu mỗi giây không tăng nữa mà mỗi phiếu lâu gấp đôi. Điều này phù hợp với thiết kế: các phiếu trừ
+cùng một mặt hàng trong cùng một kho phải chờ nhau ở dòng tồn kho của mặt hàng đó. Lượt đo này không tách riêng thời gian
+chờ, nên chưa chứng minh đó là nguyên nhân duy nhất. Bảng giá 300 món thay vì 30 món làm mỗi phiếu lâu hơn khoảng 1 ms.
+
+### 7.3 Tải bảng giá
+
+Máy tính tiền hỏi phiên bản bảng giá, và chỉ tải cả bảng khi phiên bản khác bản nó đang có. Mỗi lần lặp gồm 20 lần hỏi,
+20 lần tải và 10 lần đổi giá; bảng ghi thời gian mà 50 % số lần không vượt quá, tính bằng ms.
+
+| Số món | Kích thước | Hỏi khi giá không đổi | Tải cả bảng | Lập bảng mới sau khi đổi một giá |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 | 3,6 KB | 4,3 (4,2–4,4) | 2,1 (2,0–2,2) | 6,3 (6,0–7,2) |
+| 300 | 29,9 KB | 8,8 (7,2–9,8) | 3,1 (2,6–3,8) | 11,2 (9,2–13,0) |
+
+Lần chậm nhất trong mọi lần là 138 ms, khi lập bảng mới 300 món. Server gửi bảng giá không nén, kể cả khi máy khách nhận
+gzip. Bảng giá thật có tên món dài hơn, nhiều nhóm tuỳ chọn hoặc khuyến mãi sẽ lớn hơn.
+
+### 7.4 Đóng ca
+
+| Số phiếu trong ca | Lưu số tiền đếm được (ms) | Đóng ca (ms) |
+| ---: | ---: | ---: |
+| 1.000 | 16,8 (16,7–18,0) | 40,1 (40,0–48,9) |
+| 5.000 | 46,2 (45,8–70,4) | 136 (128–145) |
+
+Đóng ca gồm cộng mọi phiếu, so tiền đếm với tiền phải có và ghi sổ cái. Lúc đóng không có phiếu nào khác đang gửi lên.
+
+### 7.5 Đo lại
+
+```bash
+scripts/bench/pos/run.sh                                                   # khoảng 10 phút sau khi build
+SENDERS="1 4 8 16" SHIFTS="1000" REPEATS=5 scripts/bench/pos/run.sh        # đổi những gì cần đo
+```
+
+Script tự khởi động PostgreSQL, Redis, Keycloak và server trên các cổng còn trống, rồi xoá tất cả khi xong. Nó không đụng
+tới bản demo đang chạy. Kết quả nằm trong `scripts/bench/pos/results/<nhãn>/`: `machine.txt` (máy, tải, swap, phiên bản),
+`report.md` (các bảng) và `raw.json` (từng lần đo).

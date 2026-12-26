@@ -776,9 +776,9 @@ class PosAgentTest {
         JsonPath before = answer("agent-buyer", "pos_shift_explain", explain);
         assertEquals("not recorded", before.getString("cash.last_count.recorded_by"));
         TenantContext.run("agent-buyer", () -> stored("PosShift", made.get("shift"), "{\"first_counted_by\":\"u-an\",\"counted_by\":\"u-manager\"}"));
-        assertNull(before.getString("wrong_device_clocks.list[0].submitted_by"));   // whoever wrote it
+        assertNull(before.getString("times_to_check.list[0].submitted_by"));   // whoever wrote it
         TenantContext.run("agent-buyer", () -> stored("PosSale", made.get("sale"), "{\"submitted_by\":\"u-manager\"}"));
-        assertEquals("u-manager", answer("agent-buyer", "pos_shift_explain", explain).getString("wrong_device_clocks.list[0].submitted_by"));
+        assertEquals("u-manager", answer("agent-buyer", "pos_shift_explain", explain).getString("times_to_check.list[0].submitted_by"));
         JsonPath after = answer("agent-buyer", "pos_shift_explain", explain);
         assertEquals("u-an u-manager", after.getString("cash.first_count.recorded_by") + " " + after.getString("cash.last_count.recorded_by"));
         Map.of("pos_shift_explain", explain, "pos_promotion_backtest", offer(HAPPY_HOUR), "pos_promotion_propose", offer(startingToday("agent-buyer")),
@@ -950,11 +950,12 @@ class PosAgentTest {
         lists.forEach((list, name) -> assertEquals(List.of(made.get(name)), e.getList(list + ".list.receipt"), list));
         assertEquals(Set.of(made.get("draft"), made.get("unfinished")), Set.copyOf(e.getList("never_submitted.list.receipt", String.class)));
         assertEquals(2, e.getInt("never_submitted.count"));
-        assertTrue(e.getList("wrong_device_clocks.list.receipt").contains(made.get("clock")));
+        assertTrue(e.getList("times_to_check.list.receipt").contains(made.get("clock")));
         assertEquals(List.of(made.get("after")), e.getList("sales_made_after_closing.list.receipt"));
         assertEquals(-5_000, e.getInt("price_mismatches.list[0].charged_less_book"));
         assertEquals("u-manager", e.getString("returns.list[0].made_by"));
-        assertEquals(Map.of("Incomplete", Map.of("count", 1, "documents", List.of(made.get("clock")))), e.getMap("stock_not_taken"));   // and not of which item
+        assertEquals(Map.of("count", 1, "documents", List.of(made.get("clock"))), e.getMap("sold_without_recipe"));   // and not which item
+        assertEquals(Map.of(), e.getMap("stock_not_taken"));
         assertEquals(List.of(25_000, 25_000), List.of(e.getInt("cash.cash_of_late_sales.value"), e.getInt("cash.cash_of_sales_after_closing.value")));
         assertDocumented(e.get(""), "answer");
 
@@ -1053,8 +1054,9 @@ class PosAgentTest {
 
         String shift = TenantContext.call("agent-stock", () -> store.get("PosSale", made.get("soda")).orElseThrow().getString("shift"));
         JsonPath explained = answer("agent-stock", "pos_shift_explain", "{\"shift\":\"" + shift + "\"}");
-        assertEquals(List.of(made.get("soda")), explained.getList("stock_not_taken.list.receipt"));
-        assertEquals("SODA NoRecipe", explained.getString("stock_not_taken.list[0].gaps[0].item") + " " + explained.getString("stock_not_taken.list[0].gaps[0].reason"));
+        assertEquals(List.of(made.get("soda")), explained.getList("sold_without_recipe.list.receipt"));
+        assertEquals(0, explained.getInt("stock_not_taken.count"));
+        assertEquals("SODA NoRecipe", explained.getString("sold_without_recipe.list[0].gaps[0].item") + " " + explained.getString("sold_without_recipe.list[0].gaps[0].reason"));
 
         String today = TenantContext.call("agent-stock", () -> clock.today()).toString();
         JsonPath period = answer("agent-stock", "pos_stock_variance", "{\"warehouse\":\"W1\",\"from\":\"" + today + "\"}");

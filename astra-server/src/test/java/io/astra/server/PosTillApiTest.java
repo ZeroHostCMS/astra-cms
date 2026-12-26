@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.astra.doctype.stock.StockLedgerStore;
 import io.astra.doctype.store.DocumentStore;
+import io.astra.doctype.store.TenantTransactions;
 import io.astra.spi.doc.DocValidationException;
 import io.astra.spi.tenant.TenantContext;
 import io.astra.spi.time.BusinessClock;
@@ -18,12 +19,19 @@ import io.restassured.specification.RequestSpecification;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,6 +66,7 @@ class PosTillApiTest {
 
     @Inject DocumentStore store;
     @Inject StockLedgerStore stock;
+    @Inject TenantTransactions tx;
     @Inject BusinessClock clock;
     @Inject ObjectMapper json;
     @Inject TestIdentityAssociation identity;
@@ -123,7 +132,17 @@ class PosTillApiTest {
     private void bind(String tenant, String register, String device) {
         int version = get(tenant, "PosRegister/" + register).statusCode(200).extract().path("version");
         in(tenant).header("If-Match", "\"" + version + "\"").body(text(Map.of("device", device))).put("/api/doc/PosRegister/" + register).then().statusCode(200)
-                .body("data.device", equalTo(device));
+                .body("data.device", equalTo(fingerprint(device)));
+    }
+
+    /** What a till calculates of its own code to find its register, by the documented form and not with the server's class. */
+    private static String fingerprint(String device) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(device.getBytes(StandardCharsets.UTF_8));
+            return "sha256:%064x".formatted(new BigInteger(1, hash));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private Response opened(String tenant, String register, String device) {
@@ -285,6 +304,215 @@ class PosTillApiTest {
         send(t, third).statusCode(409).body("code", equalTo("doc.idempotency.conflict"));
         get(t, "PosSale/" + third.get("receipt_id")).statusCode(200).body("docstatus", equalTo(1));
         opened(t, "K1", "till-1").then().body("data.first_counter", equalTo(5));
+    }
+
+    // --- Prices and times that somebody has to look at ---
+
+    /** Writes fields into a stored document past the rules of the app, as an older version of it left them. */
+    private void stored(String tenant, String doctype, String name, String fields) {
+        TenantContext.run(tenant, () -> tx.inTenantTx(conn -> {
+            try (var ps = conn.prepareStatement("UPDATE astra_doc SET data = data || ?::jsonb WHERE doctype = ? AND name = ?")) {
+                ps.setString(1, fields);
+                ps.setString(2, doctype);
+                ps.setString(3, name);
+                assertEquals(1, ps.executeUpdate());
+            }
+            return null;
+        }));
+    }
+
+    private void waterCosts(String tenant, int price) { TenantContext.run(tenant, () -> store.update("Item", "WATER", Map.of("sale_price", price)).orElseThrow()); }
+
+    /** A bottle of water in cash, with {@code rate} % VAT in the price. */
+    private Map<String, Object> water(Response shift, int counter, String book, int price, int rate) {
+        Map<String, Object> r = receipt(shift, counter);
+        r.put("price_book", book);
+        r.put("lines", List.of(Map.of("item", "WATER", "quantity", 1, "unit_price", price, "net", price, "tax_rate", rate, "tax", Math.round((double) price * rate / (100 + rate)))));
+        r.put("total", price);
+        r.put("payments", List.of(Map.of("method", "Cash", "amount", price)));
+        return r;
+    }
+
+    /** Counts whatever amount and closes the shift, as a manager may. */
+    private ValidatableResponse closed(String tenant, Response shift) {
+        put(tenant, "PosShift/" + shift.path("name"), Map.of("counted_cash", 0)).statusCode(200);
+        return in(tenant).post("/api/doc/PosShift/" + shift.path("name") + "/submit").then().statusCode(200);
+    }
+
+    @Test
+    @TestSecurity(user = MANAGER, roles = "/tenants/till-old-book/store-manager")
+    void pricesFromBeforeTheShiftAreMarkedAndTheShiftWithThem() {
+        String t = "till-old-book";
+        cafe(t);
+        bind(t, "K1", "till-1");
+        String old = book(t);
+        waterCosts(t, 12_000);
+        Response shift = opened(t, "K1", "till-1");
+        send(t, water(shift, 1, old, 10_000, 8)).statusCode(201).body("data.price_check", equalTo("OldBook")).body("data.book_total", equalTo(10_000));   // nobody has asked for the new one yet
+        String opening = book(t);
+        assertEquals(opening, shift.path("data.price_book"));
+        send(t, water(shift, 2, old, 10_000, 8)).statusCode(201).body("data.price_check", equalTo("OldBook"));
+        send(t, water(shift, 3, old, 9_000, 8)).statusCode(201).body("data.price_check", equalTo("Mismatch"));
+        send(t, water(shift, 4, opening, 12_000, 8)).statusCode(201).body("data.price_check", equalTo("OK"));
+        Map<String, Object> latte = receipt(shift, 5);   // which costs the same in both
+        latte.putAll(Map.of("price_book", old, "total", 55_000, "payments", List.of(Map.of("method", "Cash", "amount", 55_000)),
+                "lines", List.of(Map.of("item", "LATTE", "quantity", 1, "options", "SIZE:L", "unit_price", 55_000, "net", 55_000, "tax_rate", 8, "tax", 4_074))));
+        send(t, latte).statusCode(201).body("data.price_check", equalTo("OK"));
+
+        closed(t, shift).body("data.prices_to_check", equalTo(3)).body("data.times_to_check", equalTo(0)).body("data.needs_review", equalTo(true));
+        post(t, "PosShiftReview", Map.of("shift", shift.path("name"), "note", "The till had been offline since yesterday")).statusCode(201)
+                .body("data.prices_to_check", equalTo(3)).body("data.times_to_check", equalTo(0)).body("data.drafts", equalTo(0));
+        Map<String, Object> late = late(water(shift, 6, old, 10_000, 8));
+        late.put("device_time", OffsetDateTime.parse(shift.path("data.opened_at")).minusMinutes(11).toString());
+        send(t, late).statusCode(201).body("data.price_check", equalTo("OldBook")).body("data.time_differs", equalTo(true));
+        get(t, "PosShift/" + shift.path("name")).body("data.prices_to_check", equalTo(4)).body("data.times_to_check", equalTo(1));
+    }
+
+    @Test
+    @TestSecurity(user = MANAGER, roles = "/tenants/till-honest/store-manager")
+    void aMenuThatChangesDuringTheShiftMarksNothing() {
+        String t = "till-honest";
+        cafe(t);
+        bind(t, "K1", "till-1");
+        bind(t, "K2", "till-2");
+        String first = book(t);
+        waterCosts(t, 12_000);
+        String raised = book(t);
+        Response shift = opened(t, "K1", "till-1");
+        waterCosts(t, 15_000);
+        String third = book(t);
+        send(t, water(shift, 1, raised, 12_000, 8)).statusCode(201).body("data.price_check", equalTo("OK"));   // the till had no connection since it opened
+        send(t, water(shift, 2, third, 15_000, 8)).statusCode(201).body("data.price_check", equalTo("OK"));
+        waterCosts(t, 10_000);
+        assertEquals(first, book(t));   // the menu went back to a book from before the shift
+        send(t, water(shift, 3, first, 10_000, 8)).statusCode(201).body("data.price_check", equalTo("OK"));
+        closed(t, shift).body("data.prices_to_check", equalTo(0)).body("data.times_to_check", equalTo(0)).body("data.needs_review", equalTo(false));
+
+        // A shift that an earlier version opened noted no book, and its register held the code itself
+        Response before = opened(t, "K2", "till-2");
+        waterCosts(t, 20_000);
+        stored(t, "PosShift", before.path("name"), "{\"price_book\":null,\"device\":\"till-2\"}");
+        send(t, water(before, 1, raised, 12_000, 8)).statusCode(201).body("data.price_check", equalTo("OK"));
+        closed(t, before).body("data.prices_to_check", equalTo(0)).body("data.needs_review", equalTo(false));
+    }
+
+    /** A shift from the evening on, over midnight, with a new VAT rate from then, all sent only the next day. */
+    @Test
+    @TestSecurity(user = MANAGER, roles = "/tenants/till-offline-night/store-manager")
+    void aNightWithoutAConnectionAndANewVatRateMarkNothing() {
+        String t = "till-offline-night";
+        cafe(t);
+        bind(t, "K1", "till-1");
+        LocalDate today = TenantContext.call(t, () -> clock.today());
+        TenantContext.run(t, () -> store.update("TaxCategory", "VAT8", Map.of("later_rates", List.of(Map.of("first_day", today.toString(), "rate_percent", 10)))).orElseThrow());
+        String book = book(t);
+        Response shift = opened(t, "K1", "till-1");
+        ZonedDateTime midnight = TenantContext.call(t, () -> today.atTime(LocalTime.MIN).atZone(clock.zone()));
+        stored(t, "PosShift", shift.path("name"), "{\"opened_at\":\"" + midnight.minusHours(3).toOffsetDateTime() + "\"}");
+        waterCosts(t, 12_000);
+        book(t);
+        int counter = 0;
+        for (int[] c : new int[][] {{-175, 8}, {-60, 8}, {-1, 8}, {0, 10}}) {   // minutes from midnight, and the rate then
+            Map<String, Object> sale = water(shift, ++counter, book, 10_000, c[1]);
+            sale.put("device_time", midnight.plusMinutes(c[0]).toOffsetDateTime().toString());
+            send(t, sale).statusCode(201).body("data.price_check", equalTo("OK")).body("data.time_differs", equalTo(false));
+        }
+        closed(t, shift).body("data.sales_count", equalTo(4)).body("data.prices_to_check", equalTo(0)).body("data.times_to_check", equalTo(0)).body("data.needs_review", equalTo(false));
+    }
+
+    @Test
+    @TestSecurity(user = MANAGER, roles = "/tenants/till-names/store-manager")
+    void whoeverLooksAtAShiftIsToldWhoSentItsReceipts() {
+        String t = "till-names";
+        cafe(t);
+        bind(t, "K1", "till-1");
+        String book = book(t);
+        signIn(t, AN, "cashier");
+        Response shift = opened(t, "K1", "till-1");
+        send(t, sale(shift, 1, book, CASH)).statusCode(201);
+        signIn(t, MANAGER, "store-manager");
+        Map<String, Object> sent = sale(shift, 2, book, CASH);   // nothing else is unusual about it
+        send(t, sent).statusCode(201).body("data.price_check", equalTo("OK"));
+        in(t).header("Accept", "application/json, text/event-stream").body("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"pos_shift_explain\",\"arguments\":{\"shift\":\""
+                        + shift.path("name") + "\"}}}").post("/mcp").then().statusCode(200).body("result.structuredContent.sent_by_somebody_else.count", equalTo(1))
+                .body("result.structuredContent.sent_by_somebody_else.list.receipt", contains(sent.get("receipt_id"))).body("result.structuredContent.sent_by_somebody_else.list.sent_by", contains(MANAGER));
+    }
+
+    // --- What a device may send ---
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/till-code/cashier")
+    void aCashierCannotLearnTheCodeOfAnotherDevice() {
+        String t = "till-code";
+        cafe(t);
+        stored(t, "PosRegister", "K1", "{\"device\":\"till-1\"}");   // bound before there were fingerprints
+        TenantContext.run(t, () -> store.update("PosRegister", "K2", Map.of("device", "till-2")).orElseThrow());
+        get(t, "PosRegister/K2").statusCode(200).body("data.device", equalTo(fingerprint("till-2")));
+        for (String guess : List.of(fingerprint("till-2"), "till-1", "")) {
+            post(t, "PosShift", Map.of("register", "K2", "device", guess, "opening_cash", 0)).statusCode(422);
+        }
+        opened(t, "K2", "till-2").then().body("data.device", equalTo(fingerprint("till-2")));
+        opened(t, "K1", "till-1").then().body("data.device", equalTo(fingerprint("till-1")));
+        get(t, "PosRegister/K1").statusCode(200).body("data.device", equalTo(fingerprint("till-1")));
+
+        // Saving a register does not change what it is bound to, and a fingerprint is not taken for a code
+        signIn(t, MANAGER, "store-manager");
+        put(t, "PosRegister/K1", Map.of("title", "Bar", "device", fingerprint("till-1"))).statusCode(200).body("data.device", equalTo(fingerprint("till-1")));
+        put(t, "PosRegister/K1", Map.of("device", fingerprint("till-2"))).statusCode(200).body("data.device", equalTo(fingerprint(fingerprint("till-2"))));
+        Map<String, Object> free = new HashMap<>();
+        free.put("device", null);
+        put(t, "PosRegister/K1", free).statusCode(200).body("data.device", nullValue());
+    }
+
+    @Test
+    @TestSecurity(user = MANAGER, roles = "/tenants/till-texts/store-manager")
+    void textsOfADeviceHaveALimitFarAboveWhatATillSends() {
+        String t = "till-texts";
+        cafe(t);
+        put(t, "PosRegister/K1", Map.of("device", "x".repeat(101))).statusCode(422).body("details.code", contains("pos.text.too-long"));
+        String device = "x".repeat(100);
+        bind(t, "K1", device);
+        post(t, "PosShift", Map.of("register", "K1", "device", device + "x", "opening_cash", 0)).statusCode(422).body("details.code", hasItem("pos.text.too-long"));
+        Response shift = opened(t, "K1", device);
+        String book = book(t);
+        Map<String, Integer> most = Map.of("options", 2_000, "promotion", 200, "original_line", 100);
+        most.forEach((field, max) -> {
+            Map<String, Object> sale = water(shift, 1, book, 10_000, 8);
+            Map<String, Object> line = new HashMap<>((Map<String, Object>) ((List<?>) sale.get("lines")).getFirst());
+            line.put(field, "x".repeat(max + 1));
+            sale.put("lines", List.of(line));
+            send(t, sale).statusCode(422).body("details.code", hasItem("pos.text.too-long")).body("details.field", hasItem("lines[0]." + field)).body("details.message", hasItem(endsWith("has at most " + max + " characters")));
+            if (field.equals("original_line")) return;   // not in a sale
+            line.put(field, "x".repeat(max));
+            sale.put("receipt_number", receipt(shift, most.size() + max).get("receipt_number"));
+            send(t, sale).statusCode(201);
+        });
+        Map<String, Object> sale = water(shift, 1, "x".repeat(101), 10_000, 8);
+        send(t, sale).statusCode(422).body("details.code", contains("pos.text.too-long")).body("details.field", contains("price_book"));
+        sale.put("price_book", "x".repeat(100));
+        send(t, sale).statusCode(201).body("data.price_check", equalTo("UnknownBook"));
+    }
+
+    @Test
+    @TestSecurity(user = MANAGER, roles = "/tenants/till-payments/store-manager")
+    void aReceiptHasAtMostFiftyPayments() {
+        String t = "till-payments";
+        cafe(t);
+        bind(t, "K1", "till-1");
+        Response shift = opened(t, "K1", "till-1");
+        Map<String, Object> sale = water(shift, 1, book(t), 10_000, 8);
+        List<Map<String, Object>> paid = new ArrayList<>(Collections.nCopies(50, Map.of("method", "Cash", "amount", 196)));   // 9,800
+        paid.add(Map.of("method", "Cash", "amount", 200));
+        sale.put("payments", paid);
+        send(t, sale).statusCode(422).body("details.code", contains("pos.payment.too-many")).body("details.field", contains("payments"));
+        paid.set(0, Map.of("method", "Cash", "amount", 396));
+        paid.removeLast();
+        send(t, sale).statusCode(201).body("data.payments.size()", equalTo(50));
+
+        String line = get(t, "PosSale/" + sale.get("receipt_id")).extract().path("data.lines[0].row_id");
+        Map<String, Object> back = back(receipt(shift, 2), (String) sale.get("receipt_id"), line, 1);
+        back.put("payments", Collections.nCopies(51, Map.of("method", "Cash", "amount", 1)));
+        send(t, back).statusCode(422).body("details.code", contains("pos.payment.too-many"));
     }
 
     // --- The sales of a cashier who does not come back ---

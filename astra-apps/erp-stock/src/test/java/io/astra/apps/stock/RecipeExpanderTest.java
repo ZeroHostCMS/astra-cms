@@ -129,6 +129,8 @@ class RecipeExpanderTest {
         assertEquals("0.200000 L", uses(line("LATTE", "M", "1")).get("MILK"));
         assertEquals("0.200000 L", uses(line("LATTE", " ", "1")).get("MILK"));
         recipes.removeIf(r -> r.getString("size").isEmpty());
+        assertEquals(List.of(new Gap("a", "LATTE", Reason.NO_RECIPE_FOR_SIZE)), expander.of(List.of(line("LATTE", "M", "1"))).gaps());
+        recipes.clear();
         assertEquals(List.of(new Gap("a", "LATTE", Reason.NO_RECIPE)), expander.of(List.of(line("LATTE", "M", "1"))).gaps());
     }
 

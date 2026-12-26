@@ -11,9 +11,9 @@ fields:
   - { name: warehouse,      type: Link,  options: Warehouse, required: true, in-list: true, label: Sells from warehouse }   # the store's own, or one that no store owns
   - { name: takes_cash,     type: Check, default: true, label: Takes cash }
   - { name: takes_vietqr,   type: Check, default: false, label: Takes VietQR }
-  # What the till calls itself, entered when it is set up. It keeps two devices from counting for one register; it is
-  # no password.
-  - { name: device,         type: Data,  in-list: true, label: Bound device }
+  # What the till calls itself, sent when it is set up. It keeps two devices from counting for one register. Whoever knows it
+  # can open a shift here, so only its fingerprint is stored: sha256: and the SHA-256 of what was sent, in lower case.
+  - { name: device,         type: Data,  in-list: true, label: Bound device (fingerprint) }
   - { name: active,         type: Check, default: true, in-list: true, projected: true, label: Active }
 
 permissions:

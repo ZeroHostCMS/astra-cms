@@ -1,0 +1,274 @@
+# Bán hàng tại quầy cho quán cà phê và cửa hàng ăn uống nhỏ
+
+<p><a href="pos.md">English</a> · <b>Tiếng Việt</b></p>
+
+Astra có máy bán hàng chạy ngay trong trình duyệt, trên điện thoại, máy tính bảng hoặc máy tính. Máy bán đồ uống có cỡ và topping, nhận tiền mặt và VietQR, mất mạng vẫn bán được, và đếm tiền khi hết ca. Mỗi phiếu bán tự trừ nguyên liệu trong kho, mỗi ca đã đóng được ghi vào sổ cái.
+
+Trang này dành cho chủ quán và người cài đặt. Trang chỉ nói về những gì đang chạy được từ repository này. Astra đang ở giai đoạn pre-release, nên hãy đọc phần [giới hạn](#giới-hạn) trước khi dùng với tiền thật.
+
+> **Hãy hỏi kế toán.** Tài khoản, thuế suất và phương pháp tính thuế trên trang này chỉ là đề xuất, không phải tư vấn thuế. Kế toán của quán phải xác nhận từng mục trước khi bán thật.
+
+- [Dùng thử với quán demo](#dùng-thử-với-quán-demo)
+- [Thiết lập quán của bạn](#thiết-lập-quán-của-bạn)
+- [Một ngày ở quầy](#một-ngày-ở-quầy)
+- [Khi mất mạng](#khi-mất-mạng)
+- [Trả hàng](#trả-hàng)
+- [Đếm tiền và đóng ca](#đếm-tiền-và-đóng-ca)
+- [Khuyến mãi: agent đề xuất, người duyệt](#khuyến-mãi-agent-đề-xuất-người-duyệt)
+- [Hóa đơn bán lẻ](#hóa-đơn-bán-lẻ)
+- [Giới hạn](#giới-hạn)
+
+## Dùng thử với quán demo
+
+```bash
+make k3d-up && make demo-seed             # toàn bộ nền tảng và dữ liệu demo, trên Kubernetes ở máy bạn
+open http://localhost:8080/pos/           # máy bán hàng
+open http://localhost:8080/desk/          # Desk, nơi thiết lập quán
+```
+
+`make demo-seed` tạo sẵn một quán cà phê trong tenant `saigon-express`: một quầy, ba món để bán, công thức và hàng trong kho. Mật khẩu của mọi người là `Astra@123`.
+
+| Người dùng | Vai trò | Làm gì |
+| --- | --- | --- |
+| `phuc` | quản lý cửa hàng | Đăng nhập máy bán hàng trước và chọn quầy cho máy này |
+| `yen` | thu ngân | Sau đó mở ca và bán hàng |
+| `khoa` | kế toán | Tài khoản kế toán, thuế, tài khoản ngân hàng |
+| `mai` | quản trị viên | Làm được mọi việc ở trên |
+| `aibot` | `release-bot` | Tài khoản của AI agent: chỉ đề xuất, không duyệt được |
+
+Tài khoản ngân hàng của bản demo là giả. Đừng chuyển tiền vào đó.
+
+## Thiết lập quán của bạn
+
+Cần ba người, hoặc một người dùng ba tài khoản: **chủ quán** (`admin`), **kế toán** (`accountant`) và **quản lý cửa hàng** (`store-manager`). Hãy làm đúng thứ tự dưới đây, vì bước sau cần dữ liệu của bước trước.
+
+Từ bước 2 trở đi, mọi thứ được nhập trong Desk, tại `/desk/`. Các nút trong Desk là tiếng Anh: **New** để mở form mới, **Create** để lưu, **Submit** để duyệt. Tên các ô hiện theo ngôn ngữ của trình duyệt.
+
+### 1. Quán, người làm và vai trò
+
+Người vận hành nền tảng tạo quán và quản trị viên đầu tiên. `$TOKEN` là access token của quản trị viên nền tảng (`platform` trong bản demo).
+
+```bash
+BASE=http://localhost:8080
+ISSUER=$(curl -s "$BASE/api/iam/config" | jq -r .issuer)
+TOKEN=$(curl -s "$ISSUER/protocol/openid-connect/token" -d grant_type=password -d client_id=astra-dev-cli \
+  -d scope=openid -d username=platform -d 'password=Astra@123' | jq -r .access_token)
+
+curl -X POST "$BASE/api/iam/tenants" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"id":"quan-nho","name":"Quán Nhỏ","publicSignup":false}'
+curl -X POST "$BASE/api/iam/tenants/quan-nho/members" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"username":"chuquan","firstName":"Chủ","lastName":"Quán","email":"chuquan@example.com","role":"admin","temporaryPassword":"Tam-thoi-1"}'
+```
+
+Lệnh thứ hai cũng dùng để thêm những người khác, mỗi người một vai trò. Chủ quán gọi được lệnh này bằng token của chính mình. Hiện chưa có màn hình cho việc này. Người mới phải đặt mật khẩu riêng khi đăng nhập lần đầu.
+
+| Vai trò | Ai | Làm gì |
+| --- | --- | --- |
+| `admin` | Chủ quán | Mọi việc, kể cả thông tin công ty và thiết lập chung |
+| `accountant` | Kế toán | Tài khoản kế toán, thuế suất, tài khoản ngân hàng; xem mọi phiếu bán |
+| `store-manager` | Quản lý cửa hàng | Thực đơn, kho, quầy, khuyến mãi, trả hàng, đóng ca của bất kỳ ai |
+| `cashier` | Thu ngân | Bán trong ca của mình; chỉ xem được phiếu của mình, không xem được giá vốn |
+| `release-bot` | AI agent | Đề xuất khuyến mãi và giải thích ca; không duyệt được gì |
+
+Hãy cho mỗi thu ngân một tài khoản riêng, vì tiền trong ca được tính cho người mở ca. Mỗi người có một vai trò trong một quán.
+
+### 2. Công ty (chủ quán)
+
+1. **Tenant Settings**: ngôn ngữ `vi`, múi giờ `Asia/Ho_Chi_Minh`, tiền tệ `VND`. Hãy làm bước này đầu tiên. Nếu bỏ qua, ngày của quán tính theo giờ UTC, tức là ở Việt Nam ngày mới bắt đầu lúc 7 giờ sáng. Tiền tệ không đổi được sau khi sổ cái có bút toán đầu tiên.
+2. **Company**: tên pháp lý, mã số thuế, địa chỉ và phương pháp tính thuế. Chọn `Deduction` (khấu trừ) thì phiếu và sổ cái có thuế GTGT. Chọn `Direct` (trực tiếp) thì không có. Hãy hỏi kế toán quán bạn thuộc loại nào.
+
+### 3. Tài khoản kế toán (kế toán)
+
+Tạo các tài khoản trước, rồi tạo hai bản thiết lập dưới đây, đúng thứ tự này. Thiếu một trong hai thì không mở được ca.
+
+| Bản thiết lập | Ô | Tài khoản mà bản demo đề xuất |
+| --- | --- | --- |
+| **Inventory Accounts** | Hàng tồn kho | 152 |
+| | Giá vốn hàng bán | 632 |
+| | Tài khoản đối ứng khi nhập kho | 1111 |
+| | Chi phí khi xuất kho | 642 |
+| | Hàng thiếu và hàng thừa khi kiểm kho | 1381 và 3381 |
+| **Pos Accounts** | Tiền mặt, ngân hàng | 1111, 112 |
+| | Doanh thu, thuế GTGT phải nộp | 511, 33311 |
+| | Tiền thiếu và tiền thừa khi đóng ca | 1381 và 3381 |
+| | Chênh lệch lớn nhất thu ngân được đóng ca | 20.000 đồng |
+
+Đây là các số mà `make demo-seed` nhập vào. Chúng chỉ là đề xuất, kế toán của bạn phải xác nhận.
+
+Có thể thêm các **Stock Reason** (lý do nhập xuất kho), ví dụ "Nợ nhà cung cấp" với tài khoản 331. Khi đó người nhập hàng chỉ chọn lý do, không phải chọn tài khoản.
+
+### 4. Tài khoản nhận tiền VietQR (kế toán hoặc chủ quán)
+
+**Pos Bank Account**: mã ngân hàng 6 số (BIN), số tài khoản và chủ tài khoản. Để trống ô cửa hàng thì mọi cửa hàng dùng chung tài khoản này. Hãy kiểm tra cả ba hai lần, vì khách sẽ chuyển tiền vào đây. Máy chủ ghi lại ai đã sửa và sửa lúc nào; quản lý cửa hàng không sửa được.
+
+### 5. Thuế (quản lý cửa hàng hoặc chủ quán; kế toán sửa được)
+
+Mỗi **Tax Category** (loại thuế) có một thuế suất, và có thể ghi trước các thuế suất áp dụng sau, kèm ngày bắt đầu.
+
+> **Trước ngày 1/1/2027.** Theo cách chúng tôi đọc quy định vào ngày 25/12/2026, thuế suất GTGT giảm còn 8% hết hạn vào ngày 31/12/2026, và từ hôm sau là 10%, trừ khi có văn bản mới. Hãy nhập ngay bây giờ: thuế suất `8`, và trong phần *Thuế suất áp dụng sau* nhập ngày bắt đầu `2027-01-01` với thuế suất `10`. Sau đó cho mỗi máy bán hàng nối mạng một lần để tải bảng giá mới. Từ lúc đó máy tự đổi thuế suất lúc nửa đêm, kể cả khi mất mạng. Máy nào chưa tải thì vẫn tính 8%. Kế toán phải xác nhận hàng nào chịu thuế suất nào.
+
+Giá bán đã gồm thuế và giữ nguyên khi thuế suất đổi. Muốn thu thêm thì bạn phải tự sửa giá.
+
+### 6. Cửa hàng và kho (quản lý cửa hàng)
+
+1. **Store** (cửa hàng): mã, tên và địa chỉ in trên phiếu.
+2. **Warehouse** (kho): nơi để nguyên liệu, ví dụ quầy pha chế. Chọn cửa hàng mà kho thuộc về.
+
+### 7. Đơn vị, món và tùy chọn (quản lý cửa hàng)
+
+1. **UoM** (đơn vị tính): lít, mililít, kilôgam, gam, ly, chai. Đánh dấu *Cho phép số lẻ* cho những gì chia nhỏ được.
+2. **Item Group** (nhóm mặt hàng): cà phê, đồ uống khác, nguyên liệu. Mỗi nhóm là một thẻ trên máy bán hàng.
+3. **Item** (mặt hàng):
+   - Nguyên liệu, ví dụ sữa: chọn *Có theo dõi tồn kho*, đơn vị tồn kho là lít, và trong *Các đơn vị khác* nhập 1 mililít = 0,001.
+   - Món pha chế, ví dụ latte: chọn *Có bán*, nhập giá và loại thuế, **không** chọn *Có theo dõi tồn kho*.
+   - Hàng bán nguyên như chai nước: chọn cả *Có theo dõi tồn kho* và *Có bán*.
+4. **Modifier Group** (nhóm tùy chọn): cỡ, đường, topping. Mỗi lựa chọn có thể làm giá thay đổi. *Mã cỡ trong công thức* quyết định dùng công thức của cỡ nào, còn *Ảnh hưởng đến nguyên liệu* cho biết, ví dụ, "ít sữa" chỉ dùng một nửa.
+
+Mã đã đặt thì không đổi được, vì phiếu cũ còn dùng. Không bán món nào nữa thì bỏ dấu *Đang dùng*.
+
+### 8. Công thức và hàng có sẵn (quản lý cửa hàng)
+
+1. **Recipe** (công thức): một ly cần những gì, ví dụ 18 g cà phê và 200 ml sữa. Cỡ nào tốn nhiều hơn thì tạo thêm công thức cho cỡ đó. Bấm **Submit**, vì bản nháp chưa được dùng.
+2. **Stock Entry** loại *Nhập kho*: số hàng đang có, kèm giá của một đơn vị. Bấm **Submit**. Nếu quán tính thuế theo phương pháp khấu trừ, hãy nhập giá chưa có thuế.
+
+Món chưa có công thức vẫn bán được, nhưng kho không bị trừ gì. Khi đóng ca, ca cho biết có bao nhiêu phiếu như vậy (*Số phiếu có món không có công thức*). Riêng điều này không làm ca bị đánh dấu cần xem lại, nên quán không dùng công thức sẽ không bị nhắc mỗi ngày. Món chỉ có công thức cho cỡ khác thì vẫn làm ca bị đánh dấu, vì khi đó còn thiếu công thức.
+
+### 9. Quầy (quản lý cửa hàng)
+
+**Pos Register** (quầy thu ngân): tiền tố của số phiếu (`K1` cho ra số `K1-261231-0042`), cửa hàng, kho, và quầy nhận tiền mặt, VietQR hay cả hai. Mỗi quầy gắn với một máy.
+
+Sau đó mở `/pos/` trên máy đó, đăng nhập bằng tài khoản quản lý và chọn quầy. Rồi đăng xuất. Máy đã sẵn sàng cho thu ngân đầu tiên.
+
+### Dành cho người cài đặt
+
+- **HTTPS.** Trình duyệt chỉ cho trang này những gì nó cần khi địa chỉ là `https://` hoặc `localhost`. Mở qua địa chỉ mạng `http://` thì không ai đăng nhập được; máy bán hàng báo điều này ngay khi mở.
+- **Địa chỉ.** Thêm địa chỉ của nơi cài đặt, kết thúc bằng `/pos/`, vào các địa chỉ chuyển hướng của client `astra-pos` trong Keycloak, và làm tương tự với địa chỉ kết thúc bằng `/desk/` cho `astra-desk`.
+- **Keycloak đang chạy sẵn** nhận client này qua `scripts/keycloak-sync-realm.sh`.
+- **Realm trong repository chỉ dành cho demo.** Mật khẩu trong đó ai cũng biết, và client `astra-dev-cli` đổi mật khẩu lấy token. Đừng dùng nó cho quán thật.
+- **Màn hình chính.** Hãy thêm máy bán hàng vào màn hình chính của thiết bị, để trình duyệt ít có khả năng xóa dữ liệu hơn. Mục *Tình trạng gửi phiếu* cho biết trình duyệt đã hứa giữ dữ liệu hay chưa.
+- **Trước khi nâng cấp, hãy đóng mọi ca.** Ca còn mở trong lúc máy chủ được nâng cấp lên phiên bản này không giữ chỗ ở quầy, nên có người mở được thêm một ca nữa ở quầy đó.
+
+## Một ngày ở quầy
+
+1. **Đăng nhập** bằng tài khoản của mình, và xác nhận đúng là tên mình.
+2. **Mở ca**: đếm tiền trong ngăn kéo rồi nhập vào. Bước này cần có mạng.
+3. **Bán hàng**: chạm vào món, chọn tùy chọn, rồi *Thêm vào đơn*, hoặc *Thêm và thu tiền* nếu khách chỉ mua một ly.
+4. **Thu tiền**:
+   - *Tiền mặt*: chạm vào số tiền khách đưa. Máy hiện số tiền thối lại.
+   - *VietQR*: đưa mã cho khách quét. **Hãy xem điện thoại nhận tiền của quán**, thấy tiền vào rồi mới bấm *Tôi đã thấy tiền vào*. Máy không biết tiền đã vào chưa, và không có ngân hàng nào báo cho máy.
+   - *Chia nhiều cách trả*: một phần tiền mặt, một phần chuyển khoản.
+5. **In** phiếu cho khách hoặc phiếu pha chế qua trình duyệt. Phiếu có ghi rõ đây không phải là hóa đơn thuế.
+
+Nếu khách cần hóa đơn có tên, hãy bấm *Khách lấy hóa đơn* trước khi thu tiền rồi nhập thông tin.
+
+Chỉ người mở ca mới bán được trong ca đó. Giá hoặc khuyến mãi mới đến máy đang có mạng trong vòng 15 phút, khi mở ca, hoặc khi có mạng lại.
+
+## Khi mất mạng
+
+Sau khi đã mở một lần lúc có mạng, máy mở được và bán được khi mất mạng. Phiếu được lưu trên máy trước khi đưa cho khách. Có mạng lại thì máy tự gửi các phiếu, và mỗi phiếu chỉ được tính một lần, dù được gửi nhiều lần.
+
+| Mất mạng vẫn làm được | Phải có mạng |
+| --- | --- |
+| Bán hàng, đủ giá và khuyến mãi | Đăng nhập |
+| Thu tiền mặt, hiện mã VietQR | Mở ca và đóng ca |
+| In phiếu | Trả hàng |
+
+Phía trên màn hình có số phiếu đang chờ gửi. Hãy nhớ ba điều:
+
+- **Phiếu chưa gửi chỉ có trên máy đó.** Mất máy, hỏng máy hoặc xóa dữ liệu trình duyệt là mất phiếu.
+- **Phiếu chỉ được gửi khi trang đang mở và thu ngân của phiếu đang đăng nhập.** Hãy để trang mở cho đến khi không còn phiếu nào chờ. Nếu thu ngân không quay lại, quản lý gửi thay được.
+- **Muốn biết tiền VietQR đã vào chưa, bạn cần một đường mạng khác**, ví dụ điện thoại có 4G. Không có thì hãy thu tiền mặt.
+
+Nếu máy chủ không nhận một phiếu, máy giữ phiếu lại, báo là cần xem, và vẫn gửi tiếp các phiếu khác.
+
+## Trả hàng
+
+Chỉ quản lý cửa hàng hoặc quản trị viên nhận trả hàng được. Cần có mạng và có ca đang mở.
+
+1. Đăng nhập bằng tài khoản quản lý, mở *Phiếu đã bán* và tìm theo số phiếu.
+2. Bấm *Trả hàng*, chọn món khách trả và cách trả lại tiền.
+3. **Chờ máy báo *Đã lưu phiếu trả hàng* rồi mới đưa tiền cho khách.** Nếu mất kết nối giữa chừng, máy sẽ báo đừng trả tiền.
+
+Hàng đóng gói được nhập lại kho, đồ đã pha chế thì không. Quản lý đổi được điều này cho từng dòng. Dù một phiếu được trả bao nhiêu lần, khách không bao giờ nhận lại nhiều hơn số đã trả. Phiếu trả hàng không hủy được.
+
+## Đếm tiền và đóng ca
+
+1. Gửi hết phiếu. Rồi mở *Đếm tiền và đóng ca*. Máy ngừng bán.
+2. Đếm hết tiền mặt trong ngăn kéo, kể cả tiền đầu ca, rồi nhập tổng số.
+3. Bấm *Đóng ca*. Đến lúc này máy mới cho biết đáng lẽ phải có bao nhiêu.
+
+**Khi tiền không khớp:**
+
+- Lệch ít, không quá mức trong *Pos Accounts*, thì vẫn đóng được ca, và khoản lệch được ghi là tiền thiếu hoặc tiền thừa.
+- Lệch quá mức đó, máy chỉ báo là không khớp, không nói lệch bao nhiêu. Thu ngân được sửa số đếm **một lần**.
+- Sau đó quản lý phải đăng nhập, đếm lại và đóng ca. Quản lý đóng được ca dù lệch bao nhiêu.
+- Nếu có phiếu bán hoặc phiếu trả sau khi đếm, phải đếm lại.
+
+Ca đã đóng thì không sửa được nữa. Phiếu đến sau đó vẫn được nhận, số phiếu có thêm `-L` ở cuối và được ghi sổ riêng, còn ca được đánh dấu *Cần xem lại*. Quản lý, kế toán hoặc quản trị viên kiểm tra rồi duyệt một **Pos Shift Review** ghi lại điều đã thấy.
+
+Ca cũng được đánh dấu khi có phiếu chưa được duyệt, khi có hàng đáng lẽ phải trừ kho mà chưa trừ, và trong hai trường hợp sau. Ca và bản xem lại đều cho biết mỗi loại có bao nhiêu phiếu:
+
+- *Số phiếu chưa xác nhận được giá.* Giá khác với bảng giá, máy chủ không kiểm tra được, hoặc máy bán theo thực đơn đã thay đổi trước khi mở ca. Trong danh sách phiếu bán, cột kiểm tra giá cho biết là trường hợp nào.
+- *Số phiếu có giờ không khớp.* Đồng hồ của thiết bị sai quá 10 phút, hoặc phiếu ghi giờ bán trước khi mở ca.
+
+Không nhất thiết có ai làm sai: máy mất kết nối lâu hoặc chưa chỉnh đồng hồ cũng gây ra điều này. Một ngày mất kết nối không làm ca bị đánh dấu, kể cả khi thực đơn thay đổi trong ngày. Thực đơn đổi qua đổi lại thì có thể: khi có người sửa thực đơn về lại như trước, ví dụ hết giờ giá buổi tối hoặc món đã hết hàng nên lại bị tắt, phiếu bán theo thực đơn kia mà đến sau đó vẫn bị đánh dấu dù giá đúng. Nếu giá thay đổi theo giờ, hãy dùng khuyến mãi có giờ áp dụng: cách này không làm thực đơn thay đổi. Hãy so các phiếu với thực đơn của ngày hôm đó và hỏi thu ngân.
+
+Vì vậy có thể có hai phiếu in cùng một số. Hãy so giờ và tổng tiền.
+
+## Khuyến mãi: agent đề xuất, người duyệt
+
+Quản lý cửa hàng nhập và duyệt **Pos Promotion** trong Desk: giảm theo phần trăm hoặc theo số tiền, mua N tặng M, hoặc giá combo, cho những món, cửa hàng, ngày và giờ đã chọn.
+
+AI agent có thể soạn sẵn khuyến mãi. Agent dùng **tài khoản riêng** với vai trò `release-bot`. Đừng bao giờ đưa cho agent token của quản lý hay chủ quán, vì với token đó nó duyệt được.
+
+```bash
+scripts/mcp-claude.sh aibot saigon-express     # kết nối Claude Code làm agent của quán demo
+```
+
+Kết nối có hiệu lực khoảng một giờ; hết giờ thì chạy lại lệnh. Với quán của bạn, trước tiên hãy đăng nhập Desk một lần bằng tài khoản của agent để đặt mật khẩu. Script lấy mật khẩu đó từ `DEMO_PASSWORD` và cần client `astra-dev-cli`, nên chỉ dùng để thử.
+
+1. Hãy hỏi, ví dụ: "Nếu tháng trước giảm 10% cho latte từ 14 đến 17 giờ thì có lợi không? Hãy đề xuất khuyến mãi đó."
+2. Agent tính lại giá các phiếu đã bán với khuyến mãi đó (`pos_promotion_backtest`) và lưu một bản nháp (`pos_promotion_propose`). Bản nháp được đánh dấu là do agent soạn.
+3. **Người quyết định.** Hãy xem bản nháp trong Desk. Muốn biết lãi gộp và có bán dưới giá vốn hay không, hãy kết nối bằng tài khoản của chính bạn và chạy `pos_promotion_backtest` cho bản nháp.
+4. Bấm **Submit** để duyệt. Sau đó máy bán hàng mới áp dụng. Bấm **Cancel** để dừng sớm.
+
+Cách tính này giả định khách vẫn mua y như cũ. **Đây không phải là dự báo.** Mỗi lần tính nhiều nhất 90 ngày và 10.000 phiếu.
+
+Tài khoản có vai trò `release-bot` mà duyệt thì bị máy chủ từ chối, và không có tool nào duyệt thay cho ai. Agent cũng liệt kê được các dữ kiện của một ca (`pos_shift_explain`), nhưng không nói vì sao thiếu tiền.
+
+## Hóa đơn bán lẻ
+
+<!-- retail-invoices: nội dung phần này đến cùng plugin hóa đơn. Giữ nguyên tiêu đề, trang khác có link tới đây. -->
+
+> **Sẽ được bổ sung.** Phiếu của máy bán hàng không phải là hóa đơn thuế. Máy lưu thông tin khách nhập để lấy hóa đơn cùng với phiếu bán, nhưng phiên bản này không xuất hóa đơn. Cho đến khi phần này được bổ sung, hãy xuất hóa đơn theo quy định bằng cách mà kế toán của bạn hướng dẫn.
+
+## Giới hạn
+
+**Bán hàng và tiền**
+
+- Phiếu chưa gửi sẽ mất nếu mất máy hoặc xóa dữ liệu trình duyệt.
+- Phiếu chỉ được gửi khi trang đang mở và có người đăng nhập: thu ngân của phiếu, hoặc quản lý gửi thay.
+- Không có ngân hàng nào xác nhận tiền VietQR. Thu ngân là người xác nhận đã thấy tiền vào.
+- Tiền trả lại cho một đơn chưa bán xong không để lại dấu vết nào, cả trên máy lẫn trên máy chủ. Nếu vì vậy mà tiền của hai ca bị lệch, những người liên quan phải tự giải thích.
+- Ca có hơn 20.000 phiếu thì không đóng được.
+- Bán một ly có hai tùy chọn, trả tiền mặt, cần 7 lần chạm nếu đi qua đơn hàng, hoặc 6 lần nếu dùng *Thêm và thu tiền*. Bấm *Đơn mới* là thêm một lần nữa.
+
+**Trước năm mới và trước khi nâng cấp**
+
+- Thuế suất GTGT 10% phải được nhập trước ngày 1/1/2027, và đến lúc đó mọi máy bán hàng phải đã tải bảng giá mới.
+- Mọi ca phải được đóng trước khi nâng cấp máy chủ lên phiên bản này.
+
+**Chưa thử bao giờ**
+
+- Safari và iOS, cũng như bất kỳ điện thoại hay máy tính bảng thật nào. Máy bán hàng mới được thử trong Chrome trên máy tính, ở kích thước màn hình của điện thoại và máy tính bảng.
+- Máy in phiếu thật.
+- Trình đọc màn hình.
+- Quét mã VietQR bằng app ngân hàng. Mã được tạo theo định dạng đã công bố, nhưng chưa app ngân hàng nào đọc thử. Hãy thử trước với một số tiền nhỏ.
+
+**Chưa có**
+
+- Đơn mua hàng và công nợ nhà cung cấp, quản lý bàn và tách hóa đơn cho từng khách, tích điểm, đơn từ app giao đồ ăn, két tiền tự mở và cân.
+- Quản lý chỉ phụ trách một cửa hàng: hiện quản lý cửa hàng xem được mọi cửa hàng của doanh nghiệp.
+- Màn hình để thêm người.
+
+Danh sách đầy đủ, kèm code và test, nằm ở [Những gì đang chạy](what-runs-today.vi.md). Cách chạy test của máy bán hàng nằm trong [CONTRIBUTING.md](../CONTRIBUTING.md#tests) (tiếng Anh).

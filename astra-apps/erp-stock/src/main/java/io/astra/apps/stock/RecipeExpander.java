@@ -52,14 +52,21 @@ public class RecipeExpander implements Consumption {
          * recipe before a replacement or the one after it, never neither.
          */
         Optional<Document> recipe(String item, String size) {
-            Map<String, Document> bySize = recipes.computeIfAbsent(item, i -> {
+            Map<String, Document> bySize = bySize(item);
+            Document own = bySize.get(Recipes.sizeKey(size));
+            return Optional.ofNullable(own != null ? own : bySize.get(""));
+        }
+
+        /** Why {@link #recipe} found none: nobody wrote one, or only for other sizes. */
+        Reason noRecipe(String item) { return bySize(item).isEmpty() ? Reason.NO_RECIPE : Reason.NO_RECIPE_FOR_SIZE; }
+
+        private Map<String, Document> bySize(String item) {
+            return recipes.computeIfAbsent(item, i -> {
                 Map<String, Document> found = new HashMap<>();
                 // newest first, so of two sizes that differ only in spelling the latest recipe counts
                 Recipes.active(docs, i).forEach(r -> found.putIfAbsent(Recipes.sizeKey(r.getString("size")), r));
                 return found;
             });
-            Document own = bySize.get(Recipes.sizeKey(size));
-            return Optional.ofNullable(own != null ? own : bySize.get(""));
         }
     }
 
@@ -93,7 +100,7 @@ public class RecipeExpander implements Consumption {
             masters.recipe(item.name(), line.size()).ifPresentOrElse(recipe -> {
                 for (Document.Row row : recipe.rows("ingredients")) withWaste.put(row.getString("item"), withWaste(row));
                 made(recipe, BigDecimal.ONE, shares, own);
-            }, () -> gap(item.name(), Reason.NO_RECIPE));
+            }, () -> gap(item.name(), masters.noRecipe(item.name())));
         }
 
         private void change(Change change) {
@@ -104,7 +111,7 @@ public class RecipeExpander implements Consumption {
             }
             Document recipe = Recipes.stocked(item) ? null : masters.recipe(item.name(), null).orElse(null);
             if (recipe == null && !Recipes.stocked(item)) {
-                gap(item.name(), Reason.NO_RECIPE);
+                gap(item.name(), masters.noRecipe(item.name()));
                 return;
             }
             BigDecimal factor = Units.factor(item, change.unit()).orElse(null);

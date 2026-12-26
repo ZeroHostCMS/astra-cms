@@ -65,7 +65,7 @@ A cashier sells quickly on a tablet or phone browser, with or without internet.
 - [x] `pricing.js` passes the same cases as `PriceCalculator`.
 - [x] Browser walkthrough: go offline, sell 5 times, reload, reconnect; the server has exactly 5 sales.
 - [x] Killing the tab during a sync neither loses nor repeats a sale.
-- [ ] A drink with two modifiers paid in cash takes at most 6 taps. Accepted at 7 taps for now; to be judged with staff at a counter.
+- [x] A drink with two modifiers paid in cash takes at most 6 taps: 6 with "Add and pay", 7 through the order.
 - [x] No access token is stored in the service worker cache.
 - [x] Item and customer text is written with `textContent`, never as HTML.
 

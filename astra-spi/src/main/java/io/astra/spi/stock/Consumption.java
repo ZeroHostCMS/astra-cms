@@ -107,8 +107,10 @@ public interface Consumption {
     enum Reason {
         /** There is no such item. */
         UNKNOWN_ITEM,
-        /** The item is neither kept in stock nor has an active recipe for the size sold. */
+        /** The item is neither kept in stock nor has an active recipe for any size. It may be meant so: nobody tracks it. */
         NO_RECIPE,
+        /** The item has active recipes, but none for the size sold and none without a size. */
+        NO_RECIPE_FOR_SIZE,
         /** An ingredient of a recipe is no longer kept in stock. */
         NOT_STOCKED,
         /** The item does not list the unit, or no longer does. */

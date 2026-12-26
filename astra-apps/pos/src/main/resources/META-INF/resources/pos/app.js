@@ -249,7 +249,7 @@ function setLanguage(language) {
   app.t = textsFor(language);
   remembered.set('language', language);
   document.documentElement.lang = language;
-  setFormat(language, app.state?.book?.currency);
+  setFormat(language, app.till?.state.book?.currency);
   app.till?.setLanguage(language);
   if (current) show(true);
 }
@@ -328,6 +328,11 @@ function shortcuts(e) {
   if (e.key === '/' && !e.target.closest('input, textarea') || e.key === 'F9') current?.screen.shortcut?.(e.key, e);
 }
 
+function showInsecure() {
+  fill(element('main'), start.insecureScreen(app, () => { setLanguage(app.language === 'vi' ? 'en' : 'vi'); showInsecure(); }));
+  document.title = `${app.t.insecureTitle} · ${app.t.appName}`;
+}
+
 let silent;
 async function main() {
   // Without its styles the till is no use to anybody: until they are there, the page says that a file is missing.
@@ -337,6 +342,11 @@ async function main() {
   app.t = textsFor(app.language);
   document.documentElement.lang = app.language;
   guardDoubleTaps(document);
+  if (!window.isSecureContext) {
+    showInsecure();
+    element('main').querySelector('h1').focus({ preventScroll: true });
+    return;
+  }
   fill(element('main'), h('div', { class: 'center' }, h('img', { src: 'icon.svg', alt: '', width: 72, height: 72 }), spinner(app.t.starting)));
   // IndexedDB can stay silent for good, for example when the disk is full or another window holds it. It is still waited for.
   silent = setTimeout(() => fill(element('main'), h('div', { class: 'center', role: 'alert' }, icon('alert'), h('h1', null, app.t.storageSilent), h('p', null, app.t.storageSilentText),
