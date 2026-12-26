@@ -206,6 +206,13 @@ Packed goods go back into stock, drinks that were made do not. The manager can c
 
 A closed shift is final. A receipt that arrives later is accepted, gets `-L` behind its number and is posted on its own, and the shift is marked *To be reviewed*. A manager, an accountant or an admin looks into it and submits a **Pos Shift Review** with what they found.
 
+The shift is marked as well when receipts were never submitted, when goods were not taken from stock, and in these two cases. The shift and its review say how many receipts there are of each:
+
+- *Receipts whose price was not confirmed.* The price differs from the price book, the server could not check it, or the till sold by a menu that had changed before the shift was opened. In the list of sales, *Price check* tells which.
+- *Receipts whose time does not fit.* The clock of the device was wrong by more than 10 minutes, or the receipt says it was made before the shift.
+
+Nobody has to have done anything wrong: a till that was without a connection for long, or whose clock is not set, does this too. An ordinary day without a connection does not mark the shift. Compare the receipts with the menu of that day and ask the cashier.
+
 Two receipts can have the same number on paper because of this. Compare the time and the total.
 
 ## Promotions: an agent proposes, a person approves

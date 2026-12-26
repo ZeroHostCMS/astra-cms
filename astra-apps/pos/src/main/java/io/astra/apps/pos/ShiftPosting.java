@@ -41,7 +41,7 @@ class ShiftPosting {
         Document accounts = accounts();
         // At one moment: the receipts and what they cost belong together. One more than allowed tells a list that was cut off.
         List<List<Document>> read = docs.findTogether(List.of(
-                new Selection(Pos.SALE, Map.of("shift", shift.name(), "docstatus", "1"), List.of("kind", "total", "tax", "payments"), Pos.MOST_RECEIPTS + 1),
+                new Selection(Pos.SALE, Map.of("shift", shift.name(), "docstatus", "1"), List.of("kind", "total", "tax", "payments", "price_check", "time_differs"), Pos.MOST_RECEIPTS + 1),
                 new Selection(Pos.COST, Map.of("shift", shift.name()), List.of("stock_check", "value", "account"), Pos.MOST_RECEIPTS + 1),
                 new Selection(Pos.SALE, Map.of("shift", shift.name(), "docstatus", "0"), List.of("kind", "payments"), Pos.MOST_RECEIPTS)));
         List<Document> receipts = read.get(0);
@@ -66,11 +66,14 @@ class ShiftPosting {
         long open = costs.stream().filter(c -> !"Complete".equals(c.getString("stock_check"))).count();
         // A return without payments only shows a manager what would be given back. With them, money may have left the drawer.
         long drafts = read.get(2).stream().filter(d -> !PosSaleHook.isReturn(d) || !d.rows("payments").isEmpty()).count();
+        long prices = receipts.stream().filter(ShiftPosting::priceToCheck).count();
+        long times = receipts.stream().filter(ShiftPosting::timeToCheck).count();
         shift.set("expected_cash", expected).set("cash_difference", difference)
                 .set("sales_count", totals.sales()).set("sales_total", totals.salesTotal())
                 .set("returns_count", totals.returns()).set("returns_total", totals.returnsTotal())
                 .set("cash_total", totals.cash()).set("vietqr_total", totals.bank())
-                .set("stock_open", open).set("drafts", drafts).set("needs_review", open > 0 || drafts > 0);
+                .set("stock_open", open).set("drafts", drafts).set("prices_to_check", prices).set("times_to_check", times)
+                .set("needs_review", open > 0 || drafts > 0 || prices > 0 || times > 0);
         post(shift, LocalDate.parse(shift.getString("business_date")), totals.voucher(used(accounts), difference),
                 Message.of("pos.ledger.shift", "shift", shift.name(), "register", shift.getString("register")));
     }
@@ -91,9 +94,16 @@ class ShiftPosting {
         review.put(kind + "sales", amount(shift.get(kind + "sales")).intValueExact() + 1);
         review.put(kind + "total", amount(shift.get(kind + "total")).add(receipt.total()));
         review.put(kind + "cash", amount(shift.get(kind + "cash")).add(receipt.cash()));
+        if (priceToCheck(sale)) review.put("prices_to_check", amount(shift.get("prices_to_check")).intValueExact() + 1);
+        if (timeToCheck(sale)) review.put("times_to_check", amount(shift.get("times_to_check")).intValueExact() + 1);
         review.put("needs_review", true);
         docs.updateSystemFields(Pos.SHIFT, shift.name(), shift.version(), review).orElseThrow();   // the caller has it alone
     }
+
+    /** Whether the price of a sale was not found to be right. Returns are priced by the server and have no such check. */
+    static boolean priceToCheck(Document receipt) { return !Pos.blank(receipt.get("price_check")) && !"OK".equals(receipt.getString("price_check")); }
+
+    static boolean timeToCheck(Document receipt) { return Pos.yes(receipt.get("time_differs")); }
 
     private void post(Document doc, LocalDate date, List<GeneralLedger.Entry> entries, Message remarks) {
         ledger.post(doc.doctype(), doc.name(), date, entries, messages.text(remarks, tenant.defaultLocale()));

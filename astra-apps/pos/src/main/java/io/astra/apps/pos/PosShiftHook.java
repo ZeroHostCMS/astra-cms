@@ -47,6 +47,7 @@ public class PosShiftHook implements DocLifecycleHook {
     @Inject BusinessClock clock;
     @Inject Caller caller;
     @Inject ShiftPosting posting;
+    @Inject PriceBookContent menu;
 
     @Override
     public String doctype() { return Pos.SHIFT; }
@@ -74,6 +75,7 @@ public class PosShiftHook implements DocLifecycleHook {
         boolean manager = Pos.manages(caller);
         if (!manager && !Objects.equals(shift.owner(), caller.userId())) throw new LocalizedException(403, Message.of("pos.shift.not-yours"));
         docs.lock(Pos.ACCOUNTS, Pos.ACCOUNTS_NAME, LockMode.SHARED);
+        docs.takeTurn(Pos.SHIFT, shift.name(), LockMode.EXCLUSIVE);
         docs.lock(Pos.SHIFT, shift.name(), LockMode.EXCLUSIVE);
         if (docs.get(Pos.SHIFT, shift.name()).orElseThrow().docstatus() != 0) throw DocValidationException.of("pos.shift.closed", "field", "docstatus", "shift", shift.name());
         if (Pos.blank(shift.get("counted_cash"))) throw DocValidationException.of("pos.shift.not-counted", "field", "counted_cash");
@@ -93,7 +95,8 @@ public class PosShiftHook implements DocLifecycleHook {
         List<Message> errors = new ArrayList<>();
         if (!Pos.active(register.get("active"))) errors.add(Message.of("pos.shift.register-inactive", "field", "register", "register", name));
         // One device counts the receipts of a register, or two receipts could get one number.
-        if (Pos.blank(register.get("device")) || !register.getString("device").equals(shift.getString("device"))) {
+        Pos.checkLength("device", shift.get("device"), DeviceCode.MOST_TEXT, errors);
+        if (!DeviceCode.matches(register.getString("device"), shift.getString("device"))) {
             errors.add(Message.of("pos.shift.device-other", "field", "device", "register", name));
         }
         PosRegisterHook.checkPlace(docs, register, "register", "register", errors);
@@ -106,6 +109,10 @@ public class PosShiftHook implements DocLifecycleHook {
             errors.add(Message.of("pos.shift.already-open", "field", "register", "register", name));
         }
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
+        // A register that was bound before fingerprints still shows the code: its hook replaces it.
+        if (!DeviceCode.isFingerprint(register.getString("device"))) docs.update(Pos.REGISTER, name, Map.of("device", shift.getString("device"))).orElseThrow();
+        shift.set("device", DeviceCode.fingerprint(shift.getString("device")));
+        shift.set("price_book", currentBook());
         for (String field : List.of("store", "warehouse")) shift.set(field, register.getString(field));
         for (String field : List.of("takes_cash", "takes_vietqr")) shift.set(field, Pos.yes(register.get(field)));
         shift.set(OPEN_REGISTER, name);
@@ -113,6 +120,15 @@ public class PosShiftHook implements DocLifecycleHook {
         shift.set("business_date", clock.today().toString());
         shift.set("first_counter", firstCounter(name, clock.today()));
         shift.set("opened_at", now());
+    }
+
+    /** Which prices are right from now on, so that a sale with older ones is noticed. Without a menu there is none, and a shift opens all the same. */
+    private String currentBook() {
+        try {
+            return menu.version();
+        } catch (DocValidationException noBook) {
+            return null;
+        }
     }
 
     private String now() { return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(clock.now().truncatedTo(ChronoUnit.SECONDS)); }
@@ -160,7 +176,10 @@ public class PosShiftHook implements DocLifecycleHook {
         boolean manager = Pos.manages(caller);
         Optional<String> other = changedBesidesCount(stored, shift);
         if (!manager && other.isPresent()) throw new LocalizedException(403, Message.of("pos.shift.only-count", "field", other.get()));
+        // Read before waiting: whoever counted has not seen the cash of a sale that is still being saved, and has to count again.
         int receipts = posting.receipts(shift.name());
+        docs.takeTurn(Pos.SHIFT, shift.name(), LockMode.EXCLUSIVE);   // or sales without a pause would keep this waiting
+        docs.lock(Pos.SHIFT, shift.name(), LockMode.EXCLUSIVE);
         boolean sameAmount = same(stored.get(COUNT), shift.get(COUNT));
         // Whoever corrects another field has not counted, though the amount is among what is saved.
         String user = caller.userId() == null ? shift.owner() : caller.userId();

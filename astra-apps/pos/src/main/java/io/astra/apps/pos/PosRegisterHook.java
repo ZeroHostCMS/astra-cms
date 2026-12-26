@@ -36,8 +36,19 @@ public class PosRegisterHook implements DocLifecycleHook {
         if (!Pos.yes(register.get("takes_cash")) && !Pos.yes(register.get("takes_vietqr"))) {
             errors.add(Message.of("pos.register.no-payment-method", "field", "takes_cash"));
         }
+        Pos.checkLength("device", register.get("device"), DeviceCode.MOST_TEXT, errors);
         if (Pos.active(register.get("active"))) checkPlace(docs, register, "store", "warehouse", errors);
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
+        keepFingerprint(register);
+    }
+
+    /** Everybody who sells reads registers, and whoever knows the code of a device can open a shift in its place. */
+    private void keepFingerprint(Document register) {
+        String device = register.getString("device");
+        if (Pos.blank(device)) return;
+        String stored = register.name() == null ? null : docs.get(Pos.REGISTER, register.name()).orElseThrow().getString("device");
+        // Only what is stored already is taken for a fingerprint. Sent as a code it is hashed like any other, so it opens nothing.
+        if (!device.equals(stored) || !DeviceCode.isFingerprint(stored)) register.set("device", DeviceCode.fingerprint(device));
     }
 
     /**

@@ -206,6 +206,13 @@ Hàng đóng gói được nhập lại kho, đồ đã pha chế thì không. Q
 
 Ca đã đóng thì không sửa được nữa. Phiếu đến sau đó vẫn được nhận, số phiếu có thêm `-L` ở cuối và được ghi sổ riêng, còn ca được đánh dấu *Cần xem lại*. Quản lý, kế toán hoặc quản trị viên kiểm tra rồi duyệt một **Pos Shift Review** ghi lại điều đã thấy.
 
+Ca cũng được đánh dấu khi có phiếu chưa được duyệt, khi có hàng chưa trừ kho, và trong hai trường hợp sau. Ca và bản xem lại đều cho biết mỗi loại có bao nhiêu phiếu:
+
+- *Số phiếu chưa xác nhận được giá.* Giá khác với bảng giá, máy chủ không kiểm tra được, hoặc máy bán theo thực đơn đã thay đổi trước khi mở ca. Trong danh sách phiếu bán, cột kiểm tra giá cho biết là trường hợp nào.
+- *Số phiếu có giờ không khớp.* Đồng hồ của thiết bị sai quá 10 phút, hoặc phiếu ghi giờ bán trước khi mở ca.
+
+Không nhất thiết có ai làm sai: máy mất kết nối lâu hoặc chưa chỉnh đồng hồ cũng gây ra điều này. Một ngày mất kết nối bình thường không làm ca bị đánh dấu. Hãy so các phiếu với thực đơn của ngày hôm đó và hỏi thu ngân.
+
 Vì vậy có thể có hai phiếu in cùng một số. Hãy so giờ và tổng tiền.
 
 ## Khuyến mãi: agent đề xuất, người duyệt

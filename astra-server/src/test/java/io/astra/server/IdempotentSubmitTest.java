@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -672,6 +673,64 @@ class IdempotentSubmitTest {
                 release.countDown();
             }
         }
+    }
+
+    @Test
+    void whoComesAfterAWaitingExclusiveTurnWaitsBehindIt() throws Exception {
+        List<String> order = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch holds = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Integer> first = new AtomicReference<>();
+        AtomicReference<Integer> second = new AtomicReference<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
+            try {
+                Future<Object> one = pool.submit(() -> inTurn("is-turn", "T1", LockMode.SHARED, first, () -> {
+                    holds.countDown();
+                    await(release);
+                    return order.add("shared");
+                }));
+                await(holds);
+                Future<Object> two = pool.submit(() -> inTurn("is-turn", "T1", LockMode.EXCLUSIVE, second, () -> order.add("exclusive")));
+                awaitBlockedBy(first.get());
+                Future<Object> three = pool.submit(() -> inTurn("is-turn", "T1", LockMode.SHARED, new AtomicReference<>(), () -> order.add("shared later")));
+                awaitBlockedBy(second.get());
+                // Neither another tenant nor another document waits
+                inTurn("is-turn-2", "T1", LockMode.EXCLUSIVE, new AtomicReference<>(), () -> order.add("other tenant"));
+                inTurn("is-turn", "T2", LockMode.EXCLUSIVE, new AtomicReference<>(), () -> order.add("other document"));
+                release.countDown();
+                for (Future<Object> f : List.of(one, two, three)) f.get();
+            } finally {
+                release.countDown();
+            }
+        }
+        assertEquals(List.of("other tenant", "other document", "shared", "exclusive", "shared later"), order);
+    }
+
+    private <T> T inTurn(String tenant, String name, LockMode mode, AtomicReference<Integer> backend, Callable<T> then) {
+        return TenantContext.call(tenant, () -> tx.inTenantTx(conn -> {
+            backend.set(backend(conn));
+            store.takeTurn("TestSale", name, mode);
+            return then.call();
+        }));
+    }
+
+    @Test
+    void aTransactionTakesATurnAtOneDocumentOnlyAndNoStrongerOneLater() {
+        TenantContext.run("is-turns", () -> {
+            assertThrows(IllegalStateException.class, () -> store.takeTurn("TestSale", "T1", LockMode.SHARED));   // outside a transaction
+            tx.inTenantTx(conn -> {
+                store.takeTurn("TestSale", "T1", LockMode.SHARED);
+                store.takeTurn("TestSale", "T1", LockMode.SHARED);
+                assertThrows(IllegalStateException.class, () -> store.takeTurn("TestSale", "T1", LockMode.EXCLUSIVE));
+                assertThrows(IllegalStateException.class, () -> store.takeTurn("TestSale", "T2", LockMode.SHARED));
+                return null;
+            });
+            tx.inTenantTx(conn -> {
+                store.takeTurn("TestSale", "T2", LockMode.EXCLUSIVE);   // another transaction, another turn
+                store.takeTurn("TestSale", "T2", LockMode.SHARED);
+                return null;
+            });
+        });
     }
 
     @Test
