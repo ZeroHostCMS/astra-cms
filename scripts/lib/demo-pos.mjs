@@ -1,5 +1,5 @@
 // The café demo: a day at the till of the store CAFE1, then a promotion that is proposed with the account of an
-// AI agent and approved with that of a person. No model runs and nobody presses anything: the script does both.
+// AI agent and approved with that of a person. No model runs, and Enter only continues: the script does both.
 // Started by scripts/demo-pos.sh. The till is the real page in a browser; what an agent or an approver does goes to the
 // server directly, with the token of that user. Every step checks its figures on the server and ends the demo when one is wrong.
 import assert from 'node:assert/strict';
@@ -219,7 +219,8 @@ const [open] = await openShifts();
 if (open) throw new Error(`Register ${REGISTER} still has the open shift ${open.name}, perhaps from a demo that was stopped. Close it first: ${BASE}/pos/ as ${MANAGER}, or count and submit the PosShift in ${BASE}/desk/`);
 const { data: { device: held } } = await api(MANAGER, 'GET', `/api/doc/PosRegister/${REGISTER}`);
 console.log(`This script does what the people of the café would do, with their accounts: ${CASHIER} (cashier), ${MANAGER} (store manager) and ${AGENT} (AI agent).`);
-if (held) console.log(`Register ${REGISTER} is bound to a device, which loses it now. Receipts that still wait on that device are not looked for.`);
+if (held) console.log(`Register ${REGISTER} is bound to a device, which loses it now. Receipts that still wait on that device are not looked for. Ctrl+C stops here.`);
+if (held) await wait(`Enter: take ${REGISTER} from its device`);
 await bind(null);
 const left = { bound: false, promotion: null };
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, headless: process.env.HEADED !== '1' });

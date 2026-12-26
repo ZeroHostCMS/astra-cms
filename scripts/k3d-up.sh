@@ -9,7 +9,7 @@
 #   ASTRA_K3D_CLUSTER   name of the cluster (astra)
 #   ASTRA_K3D_PORT      port on this machine (8080)
 #   ASTRA_IMAGE_TAG     tag of the three images (dev); another cluster needs another tag
-#   ASTRA_KUBECONFIG    new file for the access to the cluster, instead of adding it to your kubeconfig and switching to it.
+#   ASTRA_KUBECONFIG    full path of a new file for the access to the cluster, instead of adding it to your kubeconfig and switching to it.
 #                       Another cluster needs it.
 # Set the same variables for scripts/demo-reset.sh, scripts/keycloak-sync-realm.sh and `make k3d-down`, and KUBECONFIG to the
 # same file for the other scripts, or they work on the usual cluster.
@@ -41,6 +41,7 @@ if [[ $CLUSTER != astra ]]; then
   [[ -n ${ASTRA_KUBECONFIG:-} ]] || refuse "The cluster '${CLUSTER}' needs ASTRA_KUBECONFIG, a new file for the access to it; your kubeconfig stays with the usual cluster"
   [[ $TAG != dev ]] || refuse "The cluster '${CLUSTER}' needs an ASTRA_IMAGE_TAG other than dev, which are the images of the usual cluster"
 fi
+require_address "$PUBLIC_URL" "$PORT"   # an address left over from the other stack would lead there
 OWN_KUBECONFIG=()
 MARK="# Written by scripts/k3d-up.sh for the cluster ${CLUSTER}; it is replaced on every run."
 if [[ -n ${ASTRA_KUBECONFIG:-} ]]; then

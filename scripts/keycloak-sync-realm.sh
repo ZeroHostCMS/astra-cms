@@ -14,22 +14,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 BASE="${1:-http://localhost:8080}"; BASE="${BASE%/}"
 REALM_FILE="${ASTRA_REALM_FILE:-deploy/keycloak/realm/astra-realm.json}"   # scripts/k3d-up.sh has a copy for another port
-KC="${BASE}/auth/admin/realms/astra"
-# Without KC_ADMIN_PASSWORD the password is that of a cluster, which must be the one behind BASE: the usual one, or the one of
-# ASTRA_K3D_CLUSTER and ASTRA_KUBECONFIG. Where no cluster answers it is the password of a local Keycloak.
-if [[ -z ${KC_ADMIN_PASSWORD:-} ]]; then
-  source scripts/lib/k3d-context.sh
-  if second_stack; then require_k3d_context; fi
-  KC_ADMIN_PASSWORD="$(kubectl -n astra get secret astra-keycloak -o jsonpath='{.data.admin-password}' 2>/dev/null | base64 -d || true)"
-  if [[ -n $KC_ADMIN_PASSWORD ]]; then
-    require_k3d_context
-    if [[ $BASE =~ ^http://(localhost|127\.0\.0\.1)(:([0-9]+))?$ && ${BASH_REMATCH[3]:-80} != "$(k3d_port)" ]]; then
-      echo "${BASE} is not the address of ${K3D_CONTEXT}, which has port $(k3d_port). Name the address of that cluster, or set KC_ADMIN_PASSWORD for another Keycloak" >&2; exit 1
-    fi
-    echo "Keycloak of the cluster ${K3D_CONTEXT} at ${BASE}"
-  elif second_stack; then echo "The cluster ${K3D_CONTEXT} does not tell the password of its Keycloak" >&2; exit 1
-  else KC_ADMIN_PASSWORD=astra-local-admin; fi
-fi
+source scripts/lib/k3d-context.sh
+find_keycloak_password "$BASE"
+# BASE is what browsers use. The changes to a second stack go to its own port on this machine, which no other stack can have.
+ORIGIN="$BASE"
+if second_stack; then ORIGIN="http://localhost:$(k3d_port)"; fi
+KC="${ORIGIN}/auth/admin/realms/astra"
 ADMIN_TOKEN=""
 
 # kc METHOD URL [BODY] — Keycloak admin call; prints the body, sets KC_CODE. Retries while the ingress
@@ -49,12 +39,12 @@ kc() {
 
 # Wait for the admin API: Keycloak may have just restarted behind the ingress.
 for _ in $(seq 90); do
-  ADMIN_TOKEN="$(curl -sf "${BASE}/auth/realms/master/protocol/openid-connect/token" -d grant_type=password -d client_id=admin-cli \
+  ADMIN_TOKEN="$(curl -sf "${ORIGIN}/auth/realms/master/protocol/openid-connect/token" -d grant_type=password -d client_id=admin-cli \
     -d username=admin --data-urlencode "password=${KC_ADMIN_PASSWORD}" | jq -r .access_token 2>/dev/null || true)"
   [[ -n $ADMIN_TOKEN && $ADMIN_TOKEN != null ]] && curl -sf -o /dev/null -H "Authorization: Bearer ${ADMIN_TOKEN}" "$KC" && break
   ADMIN_TOKEN=""; sleep 2
 done
-[[ -n $ADMIN_TOKEN ]] || { echo "Keycloak admin API not reachable at ${BASE}/auth" >&2; exit 1; }
+[[ -n $ADMIN_TOKEN ]] || { echo "Keycloak admin API not reachable at ${ORIGIN}/auth" >&2; exit 1; }
 
 # Clients and roles: partial import skips the ones that exist.
 kc POST "${KC}/partialImport" "$(jq -c '{ifResourceExists: "SKIP", clients, roles}' "$REALM_FILE")" \
@@ -106,8 +96,8 @@ echo "service accounts: realm roles in step with the realm file"
 for f in deploy/keycloak/realm/*.json; do
   [[ $f == deploy/keycloak/realm/astra-realm.json ]] && continue
   name="$(jq -r .realm "$f")"
-  kc GET "${BASE}/auth/admin/realms/${name}" >/dev/null
-  if [[ $KC_CODE == 404 ]]; then kc POST "${BASE}/auth/admin/realms" "$(jq -c . "$f")" >/dev/null; echo "realm ${name}: created"
+  kc GET "${ORIGIN}/auth/admin/realms/${name}" >/dev/null
+  if [[ $KC_CODE == 404 ]]; then kc POST "${ORIGIN}/auth/admin/realms" "$(jq -c . "$f")" >/dev/null; echo "realm ${name}: created"
   else echo "realm ${name}: present"; fi
 done
 
@@ -133,9 +123,9 @@ while IFS= read -r alias; do
   issuer="${BASE}/auth/realms/${idp_realm}"
   kc PUT "${KC}/identity-provider/instances/${alias}" "$(jq -c --arg i "$issuer" \
     '.config.idpEntityId = $i | .config.singleSignOnServiceUrl = ($i + "/protocol/saml")' <<<"$cur")" >/dev/null
-  sp="$(kc GET "${BASE}/auth/admin/realms/${idp_realm}/clients?clientId=$(jq -r '.config.entityId | @uri' <<<"$cur")" | jq -c '.[0] // empty')"
+  sp="$(kc GET "${ORIGIN}/auth/admin/realms/${idp_realm}/clients?clientId=$(jq -r '.config.entityId | @uri' <<<"$cur")" | jq -c '.[0] // empty')"
   if [[ -n $sp ]]; then
-    kc PUT "${BASE}/auth/admin/realms/${idp_realm}/clients/$(jq -r .id <<<"$sp")" "$(jq -c \
+    kc PUT "${ORIGIN}/auth/admin/realms/${idp_realm}/clients/$(jq -r .id <<<"$sp")" "$(jq -c \
       --arg u "${BASE}/auth/realms/astra/broker/${alias}/endpoint*" '.redirectUris = ((.redirectUris // []) + [$u] | unique)' <<<"$sp")" >/dev/null
   fi
   echo "SAML broker ${alias}: IdP ${issuer}, broker endpoint ${BASE}/auth/realms/astra/broker/${alias}/endpoint"

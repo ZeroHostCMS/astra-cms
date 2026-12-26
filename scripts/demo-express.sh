@@ -14,6 +14,7 @@ PAUSE="${PAUSE:-1}"
 T=saigon-express
 cd "$(dirname "$0")/.."
 source scripts/lib/demo-common.sh
+source scripts/lib/k3d-context.sh
 AS=demo   # the signed-in Keycloak user for the next calls; scenes switch it to show roles
 # Scene 8 runs the kernel jar, which targets Java 25; on macOS prefer an installed JDK 25.
 if JDK25=$(/usr/libexec/java_home -v 25 2>/dev/null); then export PATH="$JDK25/bin:$PATH"; fi
@@ -39,13 +40,14 @@ api() {
 as() { AS=$1; say "Signed in as ${1}"; }
 # The database behind BASE: DB=k3d when the k3d stack serves localhost:8080, DB=compose for `make dev`, DB=none to skip SQL.
 if [[ -z ${DB:-} ]]; then
-  if [[ $BASE == *:8080* ]] && kubectl -n astra get pod postgres-0 >/dev/null 2>&1; then DB=k3d
+  if second_stack || { [[ $BASE == *:8080* ]] && kubectl -n astra get pod postgres-0 >/dev/null 2>&1; }; then DB=k3d
   elif docker compose -f deploy/docker/docker-compose.yml ps --status running postgres 2>/dev/null | grep -q postgres; then DB=compose
   else DB=none; fi
 fi
+if [[ $DB == k3d ]]; then require_stack "$BASE"; fi
 psql_app() {
   case $DB in
-    k3d)     kubectl -n astra exec -i postgres-0 -- env PGPASSWORD=astra_app psql -h localhost -U astra_app -d astra "$@" ;;
+    k3d)     kube -n astra exec -i postgres-0 -- env PGPASSWORD=astra_app psql -h localhost -U astra_app -d astra "$@" ;;
     compose) docker compose -f deploy/docker/docker-compose.yml exec -T -e PGPASSWORD=astra_app postgres psql -U astra_app -d astra "$@" ;;
   esac
 }
@@ -305,15 +307,15 @@ scene13() {
 # The CDC worker of the stack behind BASE: k3d Deployment or Docker Compose service.
 cdc_scale() { # cdc_scale 0|1
   if [[ $DB == k3d ]]; then
-    kubectl -n astra scale deployment/astra-cdc --replicas="$1" >/dev/null
-    if [[ $1 == 0 ]]; then kubectl -n astra wait --for=delete pod -l app=astra-cdc --timeout=60s >/dev/null 2>&1 || true
-    else kubectl -n astra rollout status deployment/astra-cdc --timeout=60s >/dev/null; fi
+    kube -n astra scale deployment/astra-cdc --replicas="$1" >/dev/null
+    if [[ $1 == 0 ]]; then kube -n astra wait --for=delete pod -l app=astra-cdc --timeout=60s >/dev/null 2>&1 || true
+    else kube -n astra rollout status deployment/astra-cdc --timeout=60s >/dev/null; fi
   else
     docker compose -f deploy/docker/docker-compose.yml --profile cdc "$([[ $1 == 0 ]] && echo stop || echo start)" cdc >/dev/null
   fi
 }
 cdc_logs() {
-  if [[ $DB == k3d ]]; then kubectl -n astra logs deployment/astra-cdc --tail="$1"; else docker compose -f deploy/docker/docker-compose.yml logs --tail="$1" cdc; fi
+  if [[ $DB == k3d ]]; then kube -n astra logs deployment/astra-cdc --tail="$1"; else docker compose -f deploy/docker/docker-compose.yml logs --tail="$1" cdc; fi
 }
 
 # wait_replica WAYBILL LSN INTERVAL — polls the CARE replica with X-Required-LSN until 200, at most 30 s
@@ -360,13 +362,13 @@ scene14() {
 
 # sql_super SQL — the stack's PostgreSQL as superuser (BMS schema belongs to another role than the kernel's)
 sql_super() {
-  if [[ $DB == k3d ]]; then kubectl -n astra exec -i postgres-0 -- psql -U "$(kubectl -n astra get secret astra-db -o jsonpath='{.data.superuser}' | base64 -d)" -d astra -c "$1"
+  if [[ $DB == k3d ]]; then kube -n astra exec -i postgres-0 -- psql -U "$(kube -n astra get secret astra-db -o jsonpath='{.data.superuser}' | base64 -d)" -d astra -c "$1"
   else docker compose -f deploy/docker/docker-compose.yml exec -T postgres psql -U astra -d astra -c "$1"; fi
 }
 redis_cli() {
-  if [[ $DB == k3d ]]; then kubectl -n astra exec -i deploy/redis -- redis-cli "$@"; else docker compose -f deploy/docker/docker-compose.yml exec -T redis redis-cli "$@"; fi
+  if [[ $DB == k3d ]]; then kube -n astra exec -i deploy/redis -- redis-cli "$@"; else docker compose -f deploy/docker/docker-compose.yml exec -T redis redis-cli "$@"; fi
 }
-seata_logs() { [[ $DB == k3d ]] && kubectl -n astra logs deploy/astra-server --all-pods=true --since=2m 2>/dev/null | grep -E "Global transaction" | tail -"$1"; }
+seata_logs() { [[ $DB == k3d ]] && kube -n astra logs deploy/astra-server --all-pods=true --since=2m 2>/dev/null | grep -E "Global transaction" | tail -"$1"; }
 
 scene15() {
   title 15 "Seata: one submit, three resources, all or nothing"
