@@ -184,7 +184,7 @@ const isBlank = (value) => value === undefined || value === null || value === ''
  * @returns {Promise<EventTarget & Till>}
  */
 export async function createTill(env = browser()) {
-  const { store, now, elapsed, random } = env;
+  const { store, now, elapsed, random, sha256 } = env;
   const till = new EventTarget();
   let language = 'vi';
   let started = false;
@@ -197,6 +197,7 @@ export async function createTill(env = browser()) {
 
   // What is in memory of the stored data. The store is right when they differ: other tabs write to it too.
   let device = null;
+  let fingerprint = null;       // what the server tells of a device instead of its name
   let offset;                   // seconds that the device was ahead when that was last measured
   let confirmed;                // the same as the server last said it, whatever was concluded from jumps of the clock since
   let measuredAt;               // now() less elapsed() at that moment; it changes only when the clock is set or the device sleeps
@@ -610,7 +611,7 @@ export async function createTill(env = browser()) {
     const user = requireUser();
     const at = tenant;
     await nameDevice();
-    const bound = (await everything('PosRegister', {})).map(registerOf).filter((r) => r.device === device);
+    const bound = (await everything('PosRegister', {})).map(registerOf).filter((r) => isHere(r.device));
     const register = bound.find((r) => r.name === shop?.register?.name) ?? bound[0] ?? null;
     const next = { register, store: null, company: null, bank: null, timeZone: session.user().memberships.find((m) => m.tenant === at).timeZone };
     if (register) {
@@ -683,7 +684,7 @@ export async function createTill(env = browser()) {
   async function takeOver({ name, owner, data: d }, user, at) {
     const currency = book.content.currency;
     // This device's name lies beside its counters. A shift opened under another one began before they were lost.
-    const remembers = d.device === device;
+    const remembers = isHere(d.device);
     const local = { name, tenant: at, register: d.register, store: d.store, timeZone: shop.timeZone, currency,
       cashier: owner === user.id ? user : { id: owner, name: people[owner] ?? owner, tenant: at, tenants: [at], roles: [] },
       businessDate: d.business_date, openedAt: d.opened_at, openingCash: fromServer(d.opening_cash, currency), counts: Number(d.counts ?? 0),
@@ -711,7 +712,14 @@ export async function createTill(env = browser()) {
       await tx.put('meta', 'device', fresh);
       return fresh;
     });
+    fingerprint ??= 'sha256:' + [...await sha256(device)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
   }
+
+  /**
+   * Whether the device of a register or a shift is this one. Whoever knows the name of a device can open a shift at its register, so
+   * the server tells only a fingerprint; what was saved before it did so still has the name. Call nameDevice() first.
+   */
+  const isHere = (stored) => Boolean(stored) && (stored === fingerprint || stored === device);
 
   // --- Work that nobody asked for ---
 
@@ -798,7 +806,7 @@ export async function createTill(env = browser()) {
     requireUser();
     await nameDevice();
     return (await everything('PosRegister', {})).map(registerOf).filter((r) => r.active)
-      .map((r) => ({ name: r.name, title: r.title, store: r.store, bound: r.device !== null, boundHere: r.device === device }));
+      .map((r) => ({ name: r.name, title: r.title, store: r.store, bound: r.device !== null, boundHere: isHere(r.device) }));
   });
 
   offer('bindRegister', (name) => inTurn(async () => {
@@ -811,9 +819,9 @@ export async function createTill(env = browser()) {
     const all = await everything('PosRegister', {});
     const bind = (doc, to) => data('PUT', pathOf('PosRegister', doc.name), { device: to }, { 'If-Match': `"${doc.version}"` });
     // A device has one register: the others would wait for a device that does not come.
-    for (const other of all) if (other.data.device === device && other.name !== name) await bind(other, null);
+    for (const other of all) if (isHere(other.data.device) && other.name !== name) await bind(other, null);
     const register = all.find((r) => r.name === name) ?? await get('PosRegister', name);
-    if (register.data.device !== device) {
+    if (!isHere(register.data.device)) {
       await store.write((tx) => forgetPromisesOf(tx, tenant, name));
       await bind(register, device);
     }
