@@ -51,6 +51,7 @@ public class PosShiftReviewHook implements DocLifecycleHook {
     public void onSubmit(Document review) {
         if (Pos.isAgent(caller)) throw new LocalizedException(403, Message.of("pos.review.agent-reviews"));
         String name = review.getString("shift");
+        docs.takeTurn(Pos.SHIFT, name, LockMode.EXCLUSIVE);
         docs.lock(Pos.SHIFT, name, LockMode.EXCLUSIVE);
         Document shift = docs.get(Pos.SHIFT, name).orElseThrow();
         requireMarked(shift);

@@ -74,6 +74,7 @@ public class PosShiftHook implements DocLifecycleHook {
         boolean manager = Pos.manages(caller);
         if (!manager && !Objects.equals(shift.owner(), caller.userId())) throw new LocalizedException(403, Message.of("pos.shift.not-yours"));
         docs.lock(Pos.ACCOUNTS, Pos.ACCOUNTS_NAME, LockMode.SHARED);
+        docs.takeTurn(Pos.SHIFT, shift.name(), LockMode.EXCLUSIVE);
         docs.lock(Pos.SHIFT, shift.name(), LockMode.EXCLUSIVE);
         if (docs.get(Pos.SHIFT, shift.name()).orElseThrow().docstatus() != 0) throw DocValidationException.of("pos.shift.closed", "field", "docstatus", "shift", shift.name());
         if (Pos.blank(shift.get("counted_cash"))) throw DocValidationException.of("pos.shift.not-counted", "field", "counted_cash");
@@ -160,7 +161,10 @@ public class PosShiftHook implements DocLifecycleHook {
         boolean manager = Pos.manages(caller);
         Optional<String> other = changedBesidesCount(stored, shift);
         if (!manager && other.isPresent()) throw new LocalizedException(403, Message.of("pos.shift.only-count", "field", other.get()));
+        // Read before waiting: whoever counted has not seen the cash of a sale that is still being saved, and has to count again.
         int receipts = posting.receipts(shift.name());
+        docs.takeTurn(Pos.SHIFT, shift.name(), LockMode.EXCLUSIVE);   // or sales without a pause would keep this waiting
+        docs.lock(Pos.SHIFT, shift.name(), LockMode.EXCLUSIVE);
         boolean sameAmount = same(stored.get(COUNT), shift.get(COUNT));
         // Whoever corrects another field has not counted, though the amount is among what is saved.
         String user = caller.userId() == null ? shift.owner() : caller.userId();

@@ -28,11 +28,11 @@ import java.util.Optional;
  * when it is malformed, and whatever else is wrong with it (its prices, its promotion, the stock) is written down for
  * the manager instead.
  *
- * <p><b>Order of locks.</b> InventoryAccounts shared; the shift, shared for a receipt and exclusively to close it or for a
+ * <p><b>Order of locks.</b> InventoryAccounts shared; the turn at the shift and then the shift, shared for a receipt and exclusively to close it or for a
  * late sale; for a late sale the register; the receipt itself, and for a return the original sale; the stock ledger; the
  * receipt number, which the name of PosSaleCost claims; and for a late sale or a closing the general ledger. Documents
  * that move stock take the accounts and then the two ledgers, and so fit in. Whoever opens a shift holds the register and
- * waits for none of the others. Before it has its locks, a sale holds nothing that any of them waits for:
+ * waits for none of the others. Whoever counts takes the turn and the shift alone and nothing else. Before it has its locks, a sale holds nothing that any of them waits for:
  * only its idempotency key and its own new row, which a repeat of the same sale waits for with empty hands.
  */
 @ApplicationScoped
@@ -74,7 +74,9 @@ public class PosSaleHook implements DocLifecycleHook {
         if (!Pos.blank(sale.get("shift"))) {
             // From here until the sale is committed the shift cannot be closed: a sale is in the totals or refused, never
             // missed. A late sale is counted on the shift, so it needs it alone.
-            docs.lock(Pos.SHIFT, sale.getString("shift"), late ? LockMode.EXCLUSIVE : LockMode.SHARED);
+            LockMode mode = late ? LockMode.EXCLUSIVE : LockMode.SHARED;
+            docs.takeTurn(Pos.SHIFT, sale.getString("shift"), mode);   // or sales without a pause would keep a count or a closing waiting
+            docs.lock(Pos.SHIFT, sale.getString("shift"), mode);
         }
         // Late sales of two shifts of one register and day can have one number, and must not claim the same new one.
         if (late) docs.lock(Pos.REGISTER, sale.getString("register"), LockMode.EXCLUSIVE);

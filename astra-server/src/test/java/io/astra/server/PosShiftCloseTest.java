@@ -879,7 +879,7 @@ class PosShiftCloseTest {
         List<Map<String, Object>> sales = IntStream.rangeClosed(1, 100).mapToObj(i -> water("close-race", shift, i)).toList();
         CountDownLatch some = new CountDownLatch(20);
         List<Map<String, Object>> refused = Collections.synchronizedList(new ArrayList<>());
-        // Two senders that pause between sales: sales that overlap without any gap would hold up the closing until the last one
+        // Two senders that pause between sales: with a receipt after every count, the shift could not be closed before the last one
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
             List<Future<?>> all = new ArrayList<>();
             for (Map<String, Object> sale : sales) {
@@ -985,6 +985,133 @@ class PosShiftCloseTest {
         }
         assertEquals(plain(-58 * 9_259), balance("close-mix", "5111"));
         assertBooksAgree("close-mix");
+    }
+
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-turn/store-manager")
+    void aCountHasItsTurnBeforeSalesThatCameLater() throws Exception {
+        shop("close-turn");
+        String shift = shift("close-turn", "K1", AN);
+        Map<String, Object> first = water("close-turn", shift, 1);
+        Map<String, Object> later = sale("close-turn", shift, 2, 21_000, 0, "BREAD 1 21000 5 1000 0");   // for one item they would wait for each other in the stock ledger
+        CountDownLatch holds = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        SaleGate.AT.put("close-turn", () -> {
+            SaleGate.AT.remove("close-turn");   // only the first sale stops
+            holds.countDown();
+            try {
+                assertTrue(release.await(60, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try (ExecutorService pool = Executors.newFixedThreadPool(3)) {
+            try {
+                Future<Integer> one = pool.submit(() -> send("close-turn", first).statusCode());
+                assertTrue(holds.await(60, TimeUnit.SECONDS));
+                Future<Integer> count = pool.submit(() -> count("close-turn", shift, OPENING + 10_000).extract().statusCode());
+                awaitWaiting(1, count);
+                Future<Integer> two = pool.submit(() -> send("close-turn", later).statusCode());
+                awaitWaiting(2, two);   // behind the count, though the first sale would share the shift with it
+                release.countDown();
+                assertEquals(List.of(201, 200, 201), List.of(one.get(60, TimeUnit.SECONDS), count.get(60, TimeUnit.SECONDS), two.get(60, TimeUnit.SECONDS)));
+            } finally {
+                release.countDown();
+            }
+        }
+        submit("close-turn", shift).then().statusCode(422).body("details.code", contains("pos.shift.receipts-after-count"));   // it had seen neither
+        close("close-turn", shift, OPENING + 31_000);
+        figures(shiftNow("close-turn", shift), "sales_count 2", "cash_difference 0");
+        assertBooksAgree("close-turn");
+    }
+
+    /** Waits until so many transactions wait for another one, and fails when {@code last} gets its answer without waiting. */
+    private void awaitWaiting(int expected, Future<Integer> last) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (true) {
+            int waiting = TenantContext.call("close-turn", () -> tx.inTenantTx(conn -> {
+                try (var rs = conn.createStatement().executeQuery("SELECT count(*) FROM pg_stat_activity WHERE usename = current_user AND cardinality(pg_blocking_pids(pid)) > 0")) {
+                    rs.next();
+                    return rs.getInt(1);
+                }
+            }));
+            if (waiting >= expected) return;
+            assertFalse(last.isDone(), "did not wait");
+            assertTrue(System.nanoTime() < end, waiting + " wait");
+            Thread.sleep(20);
+        }
+    }
+
+    /** Holds for any change to the order of locks: with a late sale that takes the register before the shift, it fails. */
+    @Test
+    @TestSecurity(user = AN, roles = "/tenants/close-all/store-manager")
+    void everythingThatHoldsAShiftAtOnceNeverDeadlocks() throws Exception {
+        shop("close-all");
+        String closed = shift("close-all", "K1", AN);
+        sold("close-all", water("close-all", closed, 1));
+        close("close-all", closed, OPENING + 10_000);
+        long before = deadlocks("close-all");
+        for (int round = 1; round <= 6; round++) {
+            List<Callable<Integer>> work = new ArrayList<>();
+            String old = closed;
+            for (String shift : List.of(shift("close-all", "K1", AN), shift("close-all", "K2", AN))) {
+                Document original = sold("close-all", water("close-all", shift, round * 100));
+                for (int i = 1; i <= 3; i++) {
+                    Map<String, Object> sale = water("close-all", shift, round * 100 + i);
+                    work.add(() -> {
+                        Response r = send("close-all", sale);
+                        return answer(r, "pos.shift.closed") == 422 ? answer(send("close-all", late(sale)), "none") : 201;
+                    });
+                }
+                for (int i = 4; i <= 5; i++) {   // two for one bottle: one of them comes too late in any case
+                    Map<String, Object> back = giveBack("close-all", shift, round * 100 + i, original, 10_000, 0, true);
+                    work.add(() -> {
+                        answer(send("close-all", back), "pos.shift.closed", "pos.return.too-many-pieces");
+                        return 201;
+                    });
+                }
+                work.add(() -> closeBetweenSales("close-all", shift, OPENING) + 1);
+                closed = shift;
+            }
+            for (int i = 6; i <= 7; i++) {
+                Map<String, Object> sale = late(water("close-all", old, round * 100 + i));
+                work.add(() -> answer(send("close-all", sale), "none"));
+            }
+            work.add(() -> {
+                Response review = in("close-all").body("{\"shift\":\"" + old + "\",\"note\":\"seen\"}").post("/api/doc/PosShiftReview");
+                if (answer(review, "pos.review.not-needed") == 201) {
+                    answer(in("close-all").post("/api/doc/PosShiftReview/" + review.path("name") + "/submit"), "pos.review.sales-arrived");
+                }
+                return 201;
+            });
+            String account = round % 2 == 0 ? "157" : "156";
+            work.add(() -> TenantContext.call("close-all", () -> {
+                store.update("InventoryAccounts", "inventory-accounts", Map.of("warehouses", List.of(Map.of("warehouse", "W2", "inventory_account", account)))).orElseThrow();
+                return 201;
+            }));
+            assertEquals(Collections.nCopies(work.size(), 201), atOnce(work));
+        }
+        assertEquals(before, deadlocks("close-all"));
+        assertBooksAgree("close-all");
+    }
+
+    /** The status, which must be a success or a refusal with one of {@code codes}. */
+    private static int answer(Response r, String... codes) {
+        if (r.statusCode() / 100 == 2) return r.statusCode();
+        assertEquals(422, r.statusCode(), r.asString());
+        List<String> refused = r.path("details.code");
+        assertTrue(Arrays.asList(codes).containsAll(refused), r.asString());
+        return 422;
+    }
+
+    private long deadlocks(String tenant) throws Exception {
+        Thread.sleep(1_500);   // the database counts them a moment later
+        return TenantContext.call(tenant, () -> tx.inTenantTx(conn -> {
+            try (var rs = conn.createStatement().executeQuery("SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()")) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }));
     }
 
     /** Copies a document of the tenant {@code copies} times, past every rule of the app. */
