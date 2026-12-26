@@ -41,7 +41,7 @@ Nền tảng chỉ đưa cho plugin các giá trị của chính nó, và chỉ 
 
 ### Khi đổi tài khoản hoặc môi trường
 
-Hóa đơn đang xử lý thuộc về client ID và môi trường đã nhận yêu cầu. Sau khi đổi, hóa đơn đó chuyển sang `Unclear`, vì tài khoản mới không biết đến nó. Nhập lại các giá trị cũ thì hệ thống tự làm tiếp; nếu không, hãy kiểm tra ở nơi cũ trước rồi quyết định như mô tả [bên dưới](#khi-có-thể-đã-có-hóa-đơn). Để tránh việc này, hãy đợi đến khi không còn hóa đơn nào trong `GET /api/doc/PosInvoice?open=true` có `attempts` lớn hơn 0. Đổi secret của cùng client ID thì không ảnh hưởng gì.
+Hóa đơn đang xử lý thuộc về client ID và môi trường đã nhận yêu cầu. Sau khi đổi, hóa đơn đó chuyển sang `Unclear`, vì tài khoản mới không biết đến nó. Nhập lại các giá trị cũ thì hệ thống tự làm tiếp; nếu không, hãy kiểm tra ở nơi cũ trước rồi quyết định như mô tả [bên dưới](#khi-có-thể-đã-có-hóa-đơn). Hãy đợi hơn hai giờ sau khi đổi rồi mới cho gửi lại, vì SePay có thể vẫn đang xử lý yêu cầu đầu tiên; trong trường hợp này máy chủ không ngăn bạn. Để tránh việc này, hãy đợi đến khi không còn hóa đơn nào trong `GET /api/doc/PosInvoice?open=true` có `attempts` lớn hơn 0. Đổi secret của cùng client ID thì không ảnh hưởng gì.
 
 ## Chạy thử một lần với sandbox của SePay
 
@@ -56,7 +56,7 @@ Chưa ai làm việc này. Hãy làm trước khi phát hành hóa đơn thật 
 7. Bán thêm một phiếu cho người mua có mã số thuế, một phiếu có giảm giá và một phiếu có combo, rồi nhận trả lại một phần của mỗi phiếu. So sánh lại và đưa kết quả cho kế toán xem.
 8. Đọc `reason` để tìm những điểm khác với tài liệu. Nếu SePay trả lời khác với tài liệu thì phải sửa plugin.
 9. Tìm hiểu SePay không tìm thấy một yêu cầu đang xử lý trong bao lâu. Gửi một hóa đơn qua API của SePay với `reference_code` do bạn tự đặt, rồi gọi `GET /v1/invoices/{reference_code}` vài giây một lần cho đến khi hết lỗi 404. Sau đó gửi lại cùng `reference_code`, một lần khi vẫn còn lỗi 404 và một lần sau đó, và xem SePay có từ chối bằng lỗi 409 hay không. Người [cho gửi lại một hóa đơn](#khi-có-thể-đã-có-hóa-đơn) cần biết cả hai điều này.
-10. Xem chi tiết hóa đơn của phiếu trả qua API của SePay: `total_amount` và `tax_amount` có phải là số âm không? Các trang của SePay không nói rõ. Nếu không phải số âm, mọi phiếu trả đều có `to_check`, và phải sửa plugin. Hãy xem cả `buyer`, với người mua có mã số thuế và với người mua không cho thông tin gì: có đúng tên và mã số thuế đã gửi không? Nếu không, mọi hóa đơn như vậy đều có `to_check` với `other-buyer` hoặc `buyer-missing`.
+10. Xem chi tiết hóa đơn của phiếu trả qua API của SePay: `total_amount` và `tax_amount` có phải là số âm không? Các trang của SePay không nói rõ. Nếu không phải số âm, mọi phiếu trả đều có `to_check`, và phải sửa plugin. Hãy xem cả `buyer`, với một công ty, một chi nhánh có dấu gạch trong mã số thuế, một cá nhân và một người mua không cho thông tin gì: có đúng tên và mã số thuế đã gửi không? Nếu không, mọi hóa đơn như vậy đều có `to_check` với `other-buyer` hoặc `buyer-missing`.
 
 ### Những điều cần hỏi SePay
 
@@ -124,7 +124,7 @@ Kế toán nhập ngày hôm nay vào `invoice_date` của `PosInvoice` rồi l�
 
 Điều này cũng đúng khi không nhận được trả lời nào. Khi đó plugin tìm hóa đơn trong 130 phút, lâu hơn thời gian SePay nói là cần để xử lý một yêu cầu. Nếu sau đó SePay vẫn trả về lỗi 404, tài liệu chuyển sang `Unclear`. Lỗi 404 không chứng minh rằng chưa có hóa đơn, vì SePay nói có thể đã lập hóa đơn mà không xác nhận được. Khi SePay báo đã có hóa đơn nhưng không tìm thấy, hoặc cơ quan thuế không tiếp nhận hóa đơn, tài liệu cũng chuyển sang `Unclear` sau 130 phút. Plugin vẫn tìm mười phút một lần, và hóa đơn nào xuất hiện thì được tự động ghi nhận.
 
-Trong lúc một yêu cầu đang được xử lý, không ai gửi lại hoặc nhập hóa đơn được; máy chủ từ chối cho đến khi tài liệu ở trạng thái `Issued`, `Refused` hoặc `Unclear`. Việc này kéo dài nhiều nhất một ngày, dù nhà cung cấp trả lời thế nào. Khi có thể đã có hóa đơn, người mua và ngày ghi trên hóa đơn giữ nguyên như đã gửi.
+Trong lúc một yêu cầu đang được xử lý, không ai gửi lại hoặc nhập hóa đơn được; máy chủ từ chối cho đến khi tài liệu ở trạng thái `Issued`, `Refused` hoặc `Unclear`. Việc này kéo dài nhiều nhất một ngày, dù nhà cung cấp trả lời thế nào. Khi cửa hàng không còn nhà cung cấp nào, việc này kết thúc sau lần gọi cuối hơn hai giờ một chút. Khi có thể đã có hóa đơn, người mua và ngày ghi trên hóa đơn giữ nguyên như đã gửi.
 
 Hãy hỏi nhà cung cấp theo mã phiếu, cũng là tên của tài liệu. Sau đó kế toán hoặc quản trị viên làm một trong hai việc:
 

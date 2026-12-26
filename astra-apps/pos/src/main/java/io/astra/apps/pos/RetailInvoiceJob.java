@@ -72,6 +72,8 @@ public class RetailInvoiceJob implements TenantJob {
     private static final Duration LONGEST_PAUSE = Duration.ofMinutes(10);
     /** After this nobody waits for the provider alone any more. Providers that know their service better give up earlier. */
     private static final Duration LONGEST_WORK = Duration.ofDays(1);
+    /** Longer than a service works on a request. Without a provider to ask, a request counts as under way for this long after the last call. */
+    private static final Duration LONGEST_UNASKED = Duration.ofMinutes(130);
     /** While the provider takes no calls, and for an invoice that waits for something else, which wakes it when it can. */
     private static final Duration WAIT = Duration.ofSeconds(30);
 
@@ -130,10 +132,11 @@ public class RetailInvoiceJob implements TenantJob {
         if (provider.isEmpty()) {
             database(() -> {
                 for (Document waiting : waiting(List.of(PosInvoiceHook.PENDING, PosInvoiceHook.ISSUING))) {
-                    boolean claimed = PosInvoiceHook.ISSUING.equals(waiting.getString("status"));
-                    if (claimed && next(waiting).isAfter(clock.now().toOffsetDateTime())) continue;
+                    boolean asked = PosInvoiceHook.attempts(waiting) > 0;
+                    // The next attempt was set by the last call, to some minutes after it. The service may still be working on that one.
+                    if (asked && next(waiting).isAfter(clock.now().minus(LONGEST_UNASKED).toOffsetDateTime())) continue;
                     // Nobody is left who could find out what became of it.
-                    Map<String, Object> left = PosInvoiceHook.attempts(waiting) == 0 ? fields("status", PosInvoiceHook.NO_PROVIDER, "reason", null, "reason_code", null)
+                    Map<String, Object> left = !asked ? fields("status", PosInvoiceHook.NO_PROVIDER, "reason", null, "reason_code", null)
                             : because(Message.of("pos.invoice.provider-gone", "former", text(waiting.get("provider"))), "status", PosInvoiceHook.UNCLEAR, "next_attempt", null);
                     docs.updateSystemFields(PosInvoiceHook.DOCTYPE, waiting.name(), waiting.version(), left);
                 }

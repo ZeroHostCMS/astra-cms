@@ -41,7 +41,7 @@ The platform hands a plugin only its own values, and only those of the tenant it
 
 ### When you change the account or the environment
 
-An invoice that is under way belongs to the client ID and the environment it was sent to. After a change it becomes `Unclear`, because the new account would not know it. Enter the former values again and it goes on by itself, or look there first and decide as described [below](#when-an-invoice-may-exist). To avoid this, wait until no invoice in `GET /api/doc/PosInvoice?open=true` has `attempts` above zero. A new secret for the same client ID changes nothing.
+An invoice that is under way belongs to the client ID and the environment it was sent to. After a change it becomes `Unclear`, because the new account would not know it. Enter the former values again and it goes on by itself, or look there first and decide as described [below](#when-an-invoice-may-exist). Wait more than two hours after the change before you have anything sent again, because SePay may still be working on the first request; here the server does not hold you back. To avoid this, wait until no invoice in `GET /api/doc/PosInvoice?open=true` has `attempts` above zero. A new secret for the same client ID changes nothing.
 
 ## Try it once against SePay's own sandbox
 
@@ -56,7 +56,7 @@ Nobody has done this yet. Do it before the first real invoice.
 7. Sell once more with a buyer who has a tax code, once with a discount and once with a combo, and give a part of each back. Compare again, and show the results to the accountant.
 8. Look for differences from the documentation in `reason`. The plugin has to be corrected when SePay answers otherwise than its pages say.
 9. Find out how long SePay does not find a request that it is working on. Send an invoice through SePay's API with a `reference_code` of your own, and ask for `GET /v1/invoices/{reference_code}` every few seconds until the 404 ends. Then send the same `reference_code` again, once while the 404 lasts and once afterwards, and see whether SePay refuses it with a 409. Whoever [has an invoice sent again](#when-an-invoice-may-exist) needs to know both.
-10. Look at the details of the return's invoice in SePay's API: are `total_amount` and `tax_amount` below zero? SePay's pages do not say so. If they are not, every return gets `to_check`, and the plugin has to be corrected. Look at `buyer` as well, for a buyer with a tax code and for one without any details: does it say the name and the tax code that were sent? If not, all such invoices get `to_check` with `other-buyer` or `buyer-missing`.
+10. Look at the details of the return's invoice in SePay's API: are `total_amount` and `tax_amount` below zero? SePay's pages do not say so. If they are not, every return gets `to_check`, and the plugin has to be corrected. Look at `buyer` as well, for a company, for a branch whose tax code has a dash, for a person and for a buyer without any details: does it say the name and the tax code that were sent? If not, all such invoices get `to_check` with `other-buyer` or `buyer-missing`.
 
 ### Questions for SePay
 
@@ -124,7 +124,7 @@ The accountant enters today as `invoice_date` in the `PosInvoice` and saves. For
 
 This also holds when no answer came at all. The plugin then looks for the invoice for 130 minutes, which is longer than SePay says it works on a request. If SePay still answers with a 404 after that, the document becomes `Unclear`. The 404 does not prove that there is no invoice, because SePay says that it may have made one without being able to confirm it. When SePay says that an invoice exists and does not find it, or the tax authority does not accept it, the document becomes `Unclear` after 130 minutes as well. The plugin goes on looking every ten minutes, and an invoice that turns up is taken over by itself.
 
-While a request is under way, nobody can send again or enter an invoice; the server refuses it until the document is `Issued`, `Refused` or `Unclear`. That lasts a day at most, whatever the provider answers. As long as an invoice may exist, the buyer and the date stay as they were sent.
+While a request is under way, nobody can send again or enter an invoice; the server refuses it until the document is `Issued`, `Refused` or `Unclear`. That lasts a day at most, whatever the provider answers. When the shop has no provider any more, it ends a little over two hours after the last call. As long as an invoice may exist, the buyer and the date stay as they were sent.
 
 Ask the provider about the receipt ID, which is the name of the document. Then an accountant or an admin does one of these:
 
