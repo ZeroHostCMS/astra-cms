@@ -194,7 +194,7 @@ Then open `/pos/` on that device, sign in as the store manager and choose the re
 - **An existing Keycloak** gets the client from `scripts/keycloak-sync-realm.sh`.
 - **The realm in this repository is for demos.** Its passwords are public, and its client `astra-dev-cli` exchanges a password for a token. Do not use it for a real shop.
 - **Home screen.** Add the till to the home screen of the device, so that the browser is less likely to clear its data. *Sending status* on the till says whether the browser has promised to keep it.
-- **Before an upgrade, close every shift.** A shift that stays open while the server is upgraded to this version does not hold its register, so somebody could open a second one beside it.
+- **Upgrading an older Astra CMS.** Read [Upgrading a running system](internationalisation.md#upgrading-a-running-system) first, and back up the database.
 
 ## A day at the till
 
@@ -341,10 +341,9 @@ Read [When an invoice may exist](retail-invoices.md#when-an-invoice-may-exist) b
 - A shift with more than 20,000 receipts cannot be closed.
 - A cash sale of a drink with two options takes 7 taps through the order, or 6 with *Add and pay*. *New order* is one more.
 
-**Before the new year and before an upgrade**
+**Before the new year**
 
 - The VAT rate of 10% has to be entered before 1 January 2027, and every till has to have fetched the new prices by then.
-- Every shift has to be closed before an upgrade of the server to this version.
 
 **Never tried**
 

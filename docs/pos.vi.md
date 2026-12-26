@@ -194,7 +194,7 @@ Sau đó mở `/pos/` trên máy đó, đăng nhập bằng tài khoản quản 
 - **Keycloak đang chạy sẵn** nhận client này qua `scripts/keycloak-sync-realm.sh`.
 - **Realm trong repository chỉ dành cho demo.** Mật khẩu trong đó ai cũng biết, và client `astra-dev-cli` đổi mật khẩu lấy token. Đừng dùng nó cho quán thật.
 - **Màn hình chính.** Hãy thêm máy bán hàng vào màn hình chính của thiết bị, để trình duyệt ít có khả năng xóa dữ liệu hơn. Mục *Tình trạng gửi phiếu* cho biết trình duyệt đã hứa giữ dữ liệu hay chưa.
-- **Trước khi nâng cấp, hãy đóng mọi ca.** Ca còn mở trong lúc máy chủ được nâng cấp lên phiên bản này không giữ chỗ ở quầy, nên có người mở được thêm một ca nữa ở quầy đó.
+- **Nâng cấp từ một bản Astra CMS cũ.** Hãy đọc [Nâng cấp hệ thống đang chạy](internationalisation.vi.md#nâng-cấp-hệ-thống-đang-chạy) trước, và sao lưu cơ sở dữ liệu.
 
 ## Một ngày ở quầy
 
@@ -341,10 +341,9 @@ Trước khi làm lần đầu, hãy đọc [Khi có thể đã có hóa đơn](
 - Ca có hơn 20.000 phiếu thì không đóng được.
 - Bán một ly có hai tùy chọn, trả tiền mặt, cần 7 lần chạm nếu đi qua đơn hàng, hoặc 6 lần nếu dùng *Thêm và thu tiền*. Bấm *Đơn mới* là thêm một lần nữa.
 
-**Trước năm mới và trước khi nâng cấp**
+**Trước năm mới**
 
 - Thuế suất GTGT 10% phải được nhập trước ngày 1/1/2027, và đến lúc đó mọi máy bán hàng phải đã tải bảng giá mới.
-- Mọi ca phải được đóng trước khi nâng cấp máy chủ lên phiên bản này.
 
 **Chưa thử bao giờ**
 
