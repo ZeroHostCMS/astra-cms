@@ -36,6 +36,9 @@ public class PriceBookContent {
     @Inject TenantProfile profile;
     @Inject BusinessClock clock;
 
+    /** The version that a till gets when it asks now, whether or not that book was stored yet. */
+    String version() { return PosPriceBookHook.digest(compose()); }
+
     /** Everything is read as it was at one moment: a new price never comes without the promotion that was saved with it. */
     Map<String, Object> compose() {
         List<Selection> selections = List.of(

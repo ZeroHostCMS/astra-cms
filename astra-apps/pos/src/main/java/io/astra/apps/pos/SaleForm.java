@@ -10,6 +10,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalInt;
 import java.util.regex.Pattern;
 
@@ -27,11 +28,20 @@ final class SaleForm {
     private static final int FIRST_YEAR = 1900;
     private static final int LAST_YEAR = 9999;
 
+    /**
+     * The most characters of each text that a device sends and that is not checked otherwise. A till sends 32 for the
+     * version of its price book and 36 for a line of the original, and lets a cashier type up to 300 about a buyer.
+     */
+    private static final Map<String, Integer> RECEIPT_TEXTS = Map.of("price_book", 100, "buyer_name", 500, "buyer_tax_code", 500, "buyer_address", 500, "buyer_email", 500);
+    /** One option has at most 61 characters: 2,000 are more than thirty of the longest on one line. */
+    private static final Map<String, Integer> LINE_TEXTS = Map.of("options", 2_000, "promotion", 200, "original_line", 100);
+
     private SaleForm() { }
 
     /** @param user who saw a transfer that is said to have been seen */
     static void check(Document sale, Document shift, String user) {
         List<Message> errors = new ArrayList<>();
+        checkTexts(sale, errors);
         checkReceipt(sale, shift, errors);
         if (sale.rows("lines").isEmpty()) errors.add(Message.of("doctype.field.required", "field", "lines"));
         if (PosSaleHook.isReturn(sale)) {
@@ -48,6 +58,16 @@ final class SaleForm {
         }
         checkPayments(sale, shift, user, errors);
         if (!errors.isEmpty()) throw DocValidationException.of(errors);
+    }
+
+    /** Fields that this server does not have are simply not there. */
+    private static void checkTexts(Document sale, List<Message> errors) {
+        RECEIPT_TEXTS.forEach((field, max) -> Pos.checkLength(field, sale.get(field), max, errors));
+        int i = 0;
+        for (Document.Row line : sale.rows("lines")) {
+            String at = "lines[" + i++ + "].";
+            LINE_TEXTS.forEach((field, max) -> Pos.checkLength(at + field, line.get(field), max, errors));
+        }
     }
 
     private static void checkReceipt(Document sale, Document shift, List<Message> errors) {

@@ -322,7 +322,7 @@ class PosShiftCloseTest {
         sellAndReturn("close-direct", shift, false);
         close("close-direct", shift, OPENING + 62_000);
         assertEquals(List.of("1111 debit 62000", "1121 debit 41000", "152 credit 66000", "5111 credit 103000", "632 debit 66000"), voucher("close-direct", shift));
-        figures(shiftNow("close-direct", shift), "cash_difference 0", "drafts 0", "needs_review false");
+        figures(shiftNow("close-direct", shift), "cash_difference 0", "drafts 0", "prices_to_check 4", "needs_review true");   // these sales name no price book
         assertBooksAgree("close-direct");
     }
 
@@ -373,7 +373,7 @@ class PosShiftCloseTest {
         sold("close-stock", sale("close-stock", two, 4, 20_000, 0, "TEA 1 20000 - 0 0"));
         close("close-stock", one, OPENING + 10_000);
         close("close-stock", two, OPENING + 30_000 - 10_000 + 10_000 + 20_000);
-        figures(shiftNow("close-stock", one), "stock_open 0", "needs_review false");
+        figures(shiftNow("close-stock", one), "stock_open 0", "prices_to_check 1", "needs_review true");   // by the price alone: the sale names no price book
         figures(shiftNow("close-stock", two), "stock_open 1", "needs_review true");
         assertBooksAgree("close-stock");
     }

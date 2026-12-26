@@ -43,8 +43,12 @@ fields:
   - { name: store,          type: Link,     options: Store, read-only: true, projected: true, label: Store }
   - { name: business_date,  type: Date,     read-only: true, in-list: true, projected: true, label: Business date }   # the shift's
   - { name: received_at,    type: Datetime, read-only: true, label: Received by the server at }
-  - { name: time_differs,   type: Check,    read-only: true, projected: true, label: Device clock wrong by more than 10 minutes }   # not set for a sale that only arrived late
-  - { name: price_check,    type: Select,   options: [OK, Mismatch, UnknownBook, UnknownRules, NotPriceable], read-only: true, projected: true, label: Price check }
+  # The device's clock was wrong by more than 10 minutes, or the sale says it was made more than 10 minutes before its shift
+  # was opened. Not set for a sale that only arrived late.
+  - { name: time_differs,   type: Check,    read-only: true, projected: true, label: Time does not fit }
+  # OldBook: right by its own price book, but another one had replaced that before the shift was opened, and asks something
+  # else for these goods. A till that was without a connection for long may do this.
+  - { name: price_check,    type: Select,   options: [OK, Mismatch, OldBook, UnknownBook, UnknownRules, NotPriceable], read-only: true, projected: true, label: Price check }
   - { name: book_total,     type: Currency, read-only: true, label: Total by the price book }   # empty when there was nothing to calculate it with
 
 permissions:
@@ -81,6 +85,6 @@ translations:
       store: Cửa hàng
       business_date: Ngày kinh doanh
       received_at: Máy chủ nhận lúc
-      time_differs: Đồng hồ thiết bị sai quá 10 phút
-      price_check: { label: Kiểm tra giá, options: { OK: Khớp, Mismatch: Lệch, UnknownBook: Không có bảng giá này, UnknownRules: Máy chủ không có quy tắc tính giá này, NotPriceable: Bảng giá không tính được } }
+      time_differs: Giờ bán không khớp
+      price_check: { label: Kiểm tra giá, options: { OK: Khớp, Mismatch: Lệch, OldBook: Theo bảng giá cũ hơn lúc mở ca, UnknownBook: Không có bảng giá này, UnknownRules: Máy chủ không có quy tắc tính giá này, NotPriceable: Bảng giá không tính được } }
       book_total: Tổng tiền theo bảng giá

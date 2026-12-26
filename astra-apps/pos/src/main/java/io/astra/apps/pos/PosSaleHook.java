@@ -93,7 +93,7 @@ public class PosSaleHook implements DocLifecycleHook {
             SaleForm.requirePaid(sale);
             stamp(sale, shift);
             Optional<PriceBook> book = prices.book(sale.getString("price_book"));
-            prices.check(sale, book);
+            prices.check(sale, shift, book);
             if (late) {
                 sale.set("receipt_number", lateNumber(sale.getString("receipt_number")));
                 posting.late(sale, shift, stock.take(sale, shift, book, clock.today()));
@@ -166,12 +166,22 @@ public class PosSaleHook implements DocLifecycleHook {
         sale.set("printed_number", sale.getString("receipt_number"));   // before a late sale is given another one
         sale.set("late", shift.docstatus() != 0);   // said of an open shift it means nothing
         sale.set("after_closing", shift.docstatus() != 0 && madeAfter(sale, OffsetDateTime.parse(shift.getString("closed_at"))));
-        sale.set("time_differs", clockIsWrong(sale));
+        sale.set("time_differs", timeDoesNotFit(sale, shift));
     }
 
     /** Whether the sale was made after {@code closed}, by more than clocks may differ. Its time is already less {@code clock_offset}. */
     private static boolean madeAfter(Document sale, OffsetDateTime closed) {
         return OffsetDateTime.parse(sale.getString("device_time")).isAfter(closed.plus(CLOCKS_MAY_DIFFER));
+    }
+
+    /**
+     * Whether the time of the sale has to be looked at. Nothing is sold before the shift is opened, which takes a connection,
+     * so the device knew the server's time by then. Promotions and prices are those of {@code device_time}: an earlier one
+     * could claim an offer that was over.
+     */
+    private static boolean timeDoesNotFit(Document sale, Document shift) {
+        return clockIsWrong(sale)
+                || OffsetDateTime.parse(sale.getString("device_time")).isBefore(OffsetDateTime.parse(shift.getString("opened_at")).minus(CLOCKS_MAY_DIFFER));
     }
 
     /**
